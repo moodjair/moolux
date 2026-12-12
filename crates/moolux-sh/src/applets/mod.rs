@@ -1,6 +1,6 @@
 //! Multi-call applets: every command here is reachable as `/bin/<name>` (symlink to `sh`).
 
-mod archive;
+pub(crate) mod archive;
 mod devices;
 mod disks;
 // Script commands: awk, expr, bc, mktemp, timeout, nohup, pgrep, pkill, watch, cmp, comm, file.
@@ -19,6 +19,7 @@ mod system;
 mod text;
 mod longopts;
 mod datecmd;
+mod diffcmd;
 mod find;
 mod grep;
 mod gnu2;
@@ -188,6 +189,7 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
         .or_else(|| (name == "ls").then(|| ls::run(args)))
         .or_else(|| (name == "find").then(|| find::run(args)))
         .or_else(|| (name == "grep").then(|| grep::run(args)))
+        .or_else(|| (name == "diff").then(|| diffcmd::run(args)))
         .or_else(|| gnu2::run(name, args))
         .or_else(|| (name == "date").then(|| datecmd::run(args)))
         .or_else(|| sums::run(name, args))
@@ -212,7 +214,7 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
     let _ = io::stdout().flush();
     Some(res.unwrap_or_else(|e| {
         eprintln!("{}: {}", name, e);
-        if name == "grep" || name == "test" || name == "[" {
+        if name == "grep" || name == "test" || name == "[" || name == "diff" {
             2
         } else {
             1

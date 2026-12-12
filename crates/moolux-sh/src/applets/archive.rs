@@ -670,14 +670,14 @@ fn add_tree<W: Write>(tar: &mut ::tar::Builder<W>, disk: &Path, stored: &Path, c
 // ───────────── diff ─────────────
 
 #[derive(Debug, PartialEq, Clone, Copy)]
-enum Op {
+pub(super) enum Op {
     Same,
     Del,
     Add,
 }
 
 /// The shortest edit script between two lists of lines.
-fn edit_script(a: &[&str], b: &[&str]) -> Vec<(Op, usize)> {
+pub(super) fn edit_script(a: &[&str], b: &[&str]) -> Vec<(Op, usize)> {
     let (mut pre, mut post) = (0, 0);
     while pre < a.len() && pre < b.len() && a[pre] == b[pre] {
         pre += 1;
@@ -895,6 +895,73 @@ fn parse_patch(text: &str) -> Result<Vec<FilePatch>, String> {
     let mut files = Vec::new();
     let mut i = 0;
     while i < lines.len() {
+        // Context diff: "*** old" / "--- new" / "***************" / "*** a,b ****" ...
+        if lines[i].starts_with("*** ") && i + 1 < lines.len() && lines[i + 1].starts_with("--- ") {
+            let name = |l: &str| l[4..].split('\t').next().unwrap_or("").trim().to_string();
+            let mut fp = FilePatch { old_name: name(lines[i]), new_name: name(lines[i + 1]), hunks: Vec::new() };
+            i += 2;
+            while i < lines.len() && lines[i] == "***************" {
+                i += 1;
+                let head = lines.get(i).copied().unwrap_or("");
+                let r = head.trim_start_matches("*** ").trim_end_matches(" ****");
+                let start: usize = r.split(',').next().and_then(|x| x.parse().ok()).ok_or("**** Only garbage was found in the patch input.")?;
+                i += 1;
+                let (mut old_sec, mut new_sec): (Vec<(char, String)>, Vec<(char, String)>) = (Vec::new(), Vec::new());
+                while i < lines.len() && !lines[i].starts_with("--- ") {
+                    let l = lines[i];
+                    if l.starts_with('\\') {
+                        i += 1;
+                        continue;
+                    }
+                    old_sec.push((l.chars().next().unwrap_or(' '), l.get(2..).unwrap_or("").to_string()));
+                    i += 1;
+                }
+                i += 1; // "--- c,d ----"
+                while i < lines.len() && !lines[i].starts_with("***************") && !lines[i].starts_with("*** ") {
+                    let l = lines[i];
+                    if l.starts_with('\\') {
+                        i += 1;
+                        continue;
+                    }
+                    new_sec.push((l.chars().next().unwrap_or(' '), l.get(2..).unwrap_or("").to_string()));
+                    i += 1;
+                }
+                let ctx = |sec: &Vec<(char, String)>| sec.iter().filter(|x| x.0 == ' ').map(|x| x.1.clone()).collect::<Vec<_>>();
+                let old: Vec<String> = if old_sec.is_empty() { ctx(&new_sec) } else { old_sec.iter().filter(|x| x.0 != '+').map(|x| x.1.clone()).collect() };
+                let new: Vec<String> = if new_sec.is_empty() { ctx(&old_sec) } else { new_sec.iter().filter(|x| x.0 != '-').map(|x| x.1.clone()).collect() };
+                fp.hunks.push(Hunk { old_start: start.max(1), old, new });
+            }
+            files.push(fp);
+            continue;
+        }
+        // Normal diff: "3c3" / "2a3,4" / "5,6d4" with "< " and "> " lines (no file names).
+        let normal = |l: &str| -> Option<(usize, char)> {
+            let pos = l.find(['a', 'c', 'd'])?;
+            let (a, rest) = (&l[..pos], &l[pos + 1..]);
+            let ok = |x: &str| !x.is_empty() && x.split(',').all(|p| p.parse::<usize>().is_ok());
+            if ok(a) && ok(rest) { Some((a.split(',').next()?.parse().ok()?, l.as_bytes()[pos] as char)) } else { None }
+        };
+        if let Some((start, op)) = normal(lines[i]) {
+            let mut fp = FilePatch { old_name: String::new(), new_name: String::new(), hunks: Vec::new() };
+            while i < lines.len() {
+                let Some((st, op2)) = normal(lines[i]) else { break };
+                let _ = (start, op);
+                i += 1;
+                let (mut old, mut new) = (Vec::new(), Vec::new());
+                while i < lines.len() && (lines[i].starts_with("< ") || lines[i] == "---" || lines[i].starts_with("> ") || lines[i].starts_with('\\')) {
+                    let l = lines[i];
+                    if let Some(x) = l.strip_prefix("< ") {
+                        old.push(x.to_string());
+                    } else if let Some(x) = l.strip_prefix("> ") {
+                        new.push(x.to_string());
+                    }
+                    i += 1;
+                }
+                fp.hunks.push(Hunk { old_start: if op2 == 'a' { st + 1 } else { st }, old, new });
+            }
+            files.push(fp);
+            continue;
+        }
         if !(lines[i].starts_with("--- ") && i + 1 < lines.len() && lines[i + 1].starts_with("+++ ")) {
             i += 1;
             continue;
@@ -932,7 +999,7 @@ fn parse_patch(text: &str) -> Result<Vec<FilePatch>, String> {
         files.push(fp);
     }
     if files.is_empty() {
-        return Err("patch: no unified diff found".into());
+        return Err("**** Only garbage was found in the patch input.".into());
     }
     Ok(files)
 }
@@ -947,6 +1014,11 @@ fn parse_range(s: &str) -> Result<(usize, usize), String> {
 
 /// Apply the hunks to `lines`, looking near where each says it belongs.
 fn apply(lines: &mut Vec<String>, hunks: &[Hunk], reverse: bool) -> Vec<usize> {
+    apply_noisy(lines, hunks, reverse, true, &mut Vec::new())
+}
+
+/// Like `apply`, also telling where hunks landed away from their place.
+fn apply_noisy(lines: &mut Vec<String>, hunks: &[Hunk], reverse: bool, _quiet: bool, notes: &mut Vec<String>) -> Vec<usize> {
     let mut failed = Vec::new();
     let mut shift: isize = 0;
     for (n, h) in hunks.iter().enumerate() {
@@ -958,6 +1030,10 @@ fn apply(lines: &mut Vec<String>, hunks: &[Hunk], reverse: bool) -> Vec<usize> {
         });
         match found {
             Some(at) => {
+                let off = at as isize - expect as isize;
+                if off != 0 {
+                    notes.push(format!("Hunk #{} succeeded at {} (offset {} line{}).", n + 1, at + 1, off, if off.abs() == 1 { "" } else { "s" }));
+                }
                 lines.splice(at..at + from.len(), to.iter().cloned());
                 shift = at as isize - (h.old_start as isize - 1) + (to.len() as isize - from.len() as isize);
             }
@@ -999,6 +1075,11 @@ struct PatchOpts {
     dry: bool,
     /// The FILE argument: the user's own choice, so taken as it is.
     file: Option<String>,
+    quiet: bool,
+    backup: bool,
+    numbered: bool,
+    skip_applied: bool,
+    out: Option<String>,
 }
 
 /// Apply each file's hunks; names from the patch are looked up under `root`.
@@ -1014,7 +1095,10 @@ fn patch_files(root: &Path, files: &[FilePatch], o: &PatchOpts) -> Res {
             Some(f) => f.clone(),
             None if deleting => pick(before),
             None if creating => pick(after),
-            None => pick(&fp.new_name),
+            None => {
+                let (po, pn) = (pick(&fp.old_name), pick(&fp.new_name));
+                if root.join(&po).exists() || !root.join(&pn).exists() { po } else { pn }
+            }
         };
         if name.is_empty() {
             return Err(format!("patch: cannot work out the file name from '{}' (try -p1)", fp.new_name));
@@ -1040,15 +1124,52 @@ fn patch_files(root: &Path, files: &[FilePatch], o: &PatchOpts) -> Res {
             status = 1;
             continue;
         }
-        let original = if creating { String::new() } else { fs::read_to_string(&path).map_err(|e| format!("patch: {}: {}", name, e))? };
+        let original = if creating { String::new() } else { fs::read_to_string(&path).map_err(|e| format!("{}: {}", name, emsg(&e)))? };
         let mut lines: Vec<String> = original.lines().map(String::from).collect();
-        let failed = apply(&mut lines, &fp.hunks, o.reverse);
-        if failed.is_empty() {
-            println!("patching file {}", name);
-        } else {
+        if !o.quiet {
+            println!("{} file {}{}", if o.dry { "checking" } else { "patching" }, o.out.as_deref().unwrap_or(&name), o.out.as_ref().map(|_| format!(" (read from {})", name)).unwrap_or_default());
+        }
+        let mut notes = Vec::new();
+        let before_lines = lines.clone();
+        let failed = apply_noisy(&mut lines, &fp.hunks, o.reverse, o.quiet, &mut notes);
+        if !failed.is_empty() {
+            // Already applied (or reversed)?
+            let mut probe = before_lines.clone();
+            let flipped = apply_noisy(&mut probe, &fp.hunks, !o.reverse, true, &mut Vec::new());
+            if flipped.is_empty() {
+                if o.skip_applied {
+                    println!("Reversed (or previously applied) patch detected!  Skipping patch.");
+                } else {
+                    println!("Reversed (or previously applied) patch detected!  {} -R? [n] ", if o.reverse { "Ignore" } else { "Assume" });
+                    println!("Apply anyway? [n] ");
+                    println!("Skipping patch.");
+                }
+                println!("{} out of {} hunk{} ignored -- saving rejects to file {}.rej", fp.hunks.len(), fp.hunks.len(), if fp.hunks.len() == 1 { "" } else { "s" }, name);
+                status = 1;
+                continue;
+            }
+        }
+        if !o.quiet {
+            for n in &notes {
+                println!("{}", n);
+            }
+        }
+        if !failed.is_empty() {
             status = 1;
+            let mut rej = String::new();
             for h in &failed {
-                eprintln!("patch: Hunk #{} FAILED for {}", h, name);
+                println!("Hunk #{} FAILED at {}.", h, fp.hunks[h - 1].old_start);
+                rej.push_str(&format!("***************\n*** {},{} ****\n", fp.hunks[h - 1].old_start, fp.hunks[h - 1].old.len()));
+                for l in &fp.hunks[h - 1].old {
+                    rej.push_str(&format!("- {}\n", l));
+                }
+                for l in &fp.hunks[h - 1].new {
+                    rej.push_str(&format!("+ {}\n", l));
+                }
+            }
+            println!("{} out of {} hunk{} FAILED -- saving rejects to file {}.rej", failed.len(), fp.hunks.len(), if fp.hunks.len() == 1 { "" } else { "s" }, name);
+            if !o.dry {
+                let _ = fs::write(format!("{}.rej", path.display()), rej);
             }
             continue;
         }
@@ -1070,7 +1191,23 @@ fn patch_files(root: &Path, files: &[FilePatch], o: &PatchOpts) -> Res {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             fs::create_dir_all(dir).map_err(|e| format!("patch: {}: {}", dir.display(), e))?;
         }
-        let written = if creating {
+        if o.backup && !creating && o.out.is_none() {
+            let mut n = 1;
+            let backup = if o.numbered {
+                while path.with_file_name(format!("{}.~{}~", path.file_name().unwrap().to_string_lossy(), n)).exists() {
+                    n += 1;
+                }
+                path.with_file_name(format!("{}.~{}~", path.file_name().unwrap().to_string_lossy(), n))
+            } else {
+                path.with_file_name(format!("{}.orig", path.file_name().unwrap().to_string_lossy()))
+            };
+            let _ = fs::copy(&path, &backup);
+        }
+        let path = match &o.out {
+            Some(f) => PathBuf::from(f),
+            None => path,
+        };
+        let written = if creating && o.out.is_none() {
             fs::OpenOptions::new().write(true).create_new(true).open(&path).and_then(|mut f| f.write_all(out.as_bytes()))
         } else {
             fs::write(&path, out)
@@ -1081,29 +1218,63 @@ fn patch_files(root: &Path, files: &[FilePatch], o: &PatchOpts) -> Res {
 }
 
 fn patch(args: &[String]) -> Res {
-    // The one long option, taken out before the letters are read.
+    // Long options are turned into the short ones before the letters are read.
     let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
-    let mut rest = args.to_vec();
+    let mut rest: Vec<String> = Vec::new();
     let mut dry = false;
-    for i in (0..end).rev() {
-        if rest[i] == "--dry-run" {
-            rest.remove(i);
-            dry = true;
+    let mut numbered = false;
+    for (i, a) in args.iter().enumerate() {
+        if i >= end {
+            rest.push(a.clone());
+            continue;
         }
+        let m = match a.as_str() {
+            "--dry-run" => {
+                dry = true;
+                continue;
+            }
+            "--reverse" => "-R".to_string(),
+            "--quiet" | "--silent" => "-s".into(),
+            "--forward" => "-N".into(),
+            "--unified" | "--force" | "--batch" | "--ignore-whitespace" | "--remove-empty-files" | "--no-backup-if-mismatch" | "--posix" => continue,
+            "--backup" => "-b".into(),
+            "--version-control=numbered" | "--version-control=t" => {
+                numbered = true;
+                continue;
+            }
+            s if s.starts_with("--strip=") => format!("-p{}", &s[8..]),
+            s if s.starts_with("--input=") => format!("-i{}", &s[8..]),
+            s if s.starts_with("--output=") => format!("-o{}", &s[9..]),
+            s if s.starts_with("--directory=") => format!("-d{}", &s[12..]),
+            s if s.starts_with("--fuzz=") => format!("-F{}", &s[7..]),
+            s if s.starts_with("--version-control=") => continue,
+            "--strip" | "--input" | "--output" | "--directory" | "--fuzz" => format!("-{}", &a[2..3].replace('s', "p")),
+            _ => a.clone(),
+        };
+        rest.push(m);
     }
-    let o = Opts::parse(&rest, "Rpu", "ipN").map_err(|e| format!("patch: {}", e))?;
+    let o = Opts::parse(&rest, "RuNsbfElt", "ipoVdFrB").map_err(|e| e.to_string())?;
+    if o.value('V').map(|v| v == "numbered" || v == "t").unwrap_or(false) {
+        numbered = true;
+    }
     let opts = PatchOpts {
         strip: o.value('p').and_then(|v| v.parse().ok()).unwrap_or(0),
         reverse: o.has('R'),
         dry,
         file: o.args.first().cloned(),
+        quiet: o.has('s'),
+        backup: o.has('b') || numbered,
+        numbered,
+        skip_applied: o.has('N'),
+        out: o.value('o').map(String::from),
     };
     let mut text = String::new();
-    let patch_file = o.value('i').unwrap_or("-");
-    input(patch_file)
+    let patch_file = o.value('i').map(String::from).or_else(|| o.args.get(1).cloned()).unwrap_or_else(|| "-".to_string());
+    input(&patch_file)
         .and_then(|mut r| r.read_to_string(&mut text))
-        .map_err(|e| format!("patch: {}: {}", patch_file, e))?;
-    patch_files(Path::new(""), &parse_patch(&text)?, &opts)
+        .map_err(|e| format!("{}: {}", patch_file, emsg(&e)))?;
+    let root = o.value('d').map(PathBuf::from).unwrap_or_default();
+    patch_files(&root, &parse_patch(&text)?, &opts)
 }
 
 #[cfg(test)]
@@ -1171,7 +1342,7 @@ mod tests {
     }
 
     fn patched(root: &Path, text: &str, strip: usize, reverse: bool) -> i32 {
-        let o = PatchOpts { strip, reverse, dry: false, file: None };
+        let o = PatchOpts { strip, reverse, dry: false, file: None, quiet: false, backup: false, numbered: false, skip_applied: false, out: None };
         patch_files(root, &parse_patch(text).unwrap(), &o).unwrap()
     }
 
@@ -1208,7 +1379,7 @@ mod tests {
         }
         assert!(!outside.join("new").exists() && !outside.join("nothing").exists());
         // A FILE argument is the user's own choice and is not checked.
-        let o = PatchOpts { strip: 0, reverse: false, dry: false, file: Some(absolute) };
+        let o = PatchOpts { strip: 0, reverse: false, dry: false, file: Some(absolute), quiet: false, backup: false, numbered: false, skip_applied: false, out: None };
         let files = parse_patch("--- ../x\n+++ ../x\n@@ -1 +1 @@\n-keep\n+chosen\n").unwrap();
         assert_eq!(patch_files(&root, &files, &o).unwrap(), 0);
         assert_eq!(read(&victim), "chosen\n");
