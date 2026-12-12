@@ -21,6 +21,7 @@ mod longopts;
 mod datecmd;
 mod diffcmd;
 mod find;
+mod fsops;
 mod grep;
 mod gnu2;
 mod ls;
@@ -190,6 +191,7 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
         .or_else(|| (name == "find").then(|| find::run(args)))
         .or_else(|| (name == "grep").then(|| grep::run(args)))
         .or_else(|| (name == "diff").then(|| diffcmd::run(args)))
+        .or_else(|| fsops::run(name, args))
         .or_else(|| gnu2::run(name, args))
         .or_else(|| (name == "date").then(|| datecmd::run(args)))
         .or_else(|| sums::run(name, args))
