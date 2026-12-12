@@ -174,7 +174,7 @@ impl<'a> Parser<'a> {
             '.' => Ok(Re::Any),
             '^' if self.ere || first => Ok(Re::Bol),
             '$' if self.ere || self.i >= self.s.len() || self.at_alt() || self.at_close() => Ok(Re::Eol),
-            '*' if first && !self.ere => Ok(Re::Lit('*')),
+            '*' if first && !self.perl => Ok(Re::Lit('*')),
             '[' => self.parse_set(),
             '(' if self.ere && self.perl && self.peek() == Some('?') => self.parse_special_group(),
             '(' if self.ere => {

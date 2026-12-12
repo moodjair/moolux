@@ -19,6 +19,8 @@ mod system;
 mod text;
 mod longopts;
 mod datecmd;
+mod find;
+mod grep;
 mod gnu2;
 mod ls;
 mod sed;
@@ -184,6 +186,8 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
     }
     let res = (name == "sed").then(|| sed::run(args))
         .or_else(|| (name == "ls").then(|| ls::run(args)))
+        .or_else(|| (name == "find").then(|| find::run(args)))
+        .or_else(|| (name == "grep").then(|| grep::run(args)))
         .or_else(|| gnu2::run(name, args))
         .or_else(|| (name == "date").then(|| datecmd::run(args)))
         .or_else(|| sums::run(name, args))
