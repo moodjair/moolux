@@ -558,7 +558,7 @@ Open a URL or file in the matching MooLux desktop application."),
 
 /// The page for a command name (or any of its other names).
 pub fn page(name: &str) -> Option<&'static str> {
-    PAGES.iter().find(|(names, _)| names.split(' ').any(|n| n == name)).map(|(_, text)| *text)
+    PAGES.iter().chain(crate::help_gnu::PAGES).find(|(names, _)| names.split(' ').any(|n| n == name)).map(|(_, text)| *text)
 }
 
 /// `man COMMAND` / `help COMMAND`. Returns the exit status.
@@ -616,7 +616,7 @@ mod tests {
     #[test]
     fn pages_stay_short() {
         let mut seen = std::collections::HashSet::new();
-        for (names, text) in PAGES {
+        for (names, text) in PAGES.iter().chain(crate::help_gnu::PAGES) {
             for n in names.split(' ') {
                 assert!(seen.insert(n), "{} has two pages", n);
             }

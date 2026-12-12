@@ -10,13 +10,22 @@ mod compare;
 mod extras;
 mod procs;
 mod fetch;
-mod files;
+pub mod files;
 mod logins;
 mod locale;
 mod modules;
 mod pack;
 mod system;
 mod text;
+mod longopts;
+mod datecmd;
+mod gnu2;
+mod ls;
+mod sed;
+mod sums;
+mod sysutils;
+mod textutils;
+
 
 pub use system::{fmt_time, user_name};
 
@@ -48,6 +57,11 @@ pub const APPLETS: &[&str] = &[
     "hexdump", "xxd", "od", "strings",
     "tree", "tac", "rev", "nl", "fold", "paste", "join", "split",
     "dig", "xdg-open",
+    // GNU extras (sums.rs, textutils.rs, sysutils.rs)
+    "md5sum", "sha1sum", "sha224sum", "sha384sum", "sha512sum", "base64", "base32", "dd", "chgrp", "split", "paste", "join",
+    "nl", "fold", "tac", "rev", "shuf", "od", "hexdump", "xxd", "stty", "tty", "nice", "renice", "install", "nproc", "lsof",
+    "groups", "getent", "column", "expand", "unexpand", "printenv", "mkfifo", "mknod", "truncate", "fallocate", "tsort",
+    "factor", "numfmt", "logname", "hostid",
 ];
 
 pub fn is_applet(name: &str) -> bool {
@@ -168,7 +182,14 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
     if !is_applet(name) {
         return None;
     }
-    let res = files::run(name, args)
+    let res = (name == "sed").then(|| sed::run(args))
+        .or_else(|| (name == "ls").then(|| ls::run(args)))
+        .or_else(|| gnu2::run(name, args))
+        .or_else(|| (name == "date").then(|| datecmd::run(args)))
+        .or_else(|| sums::run(name, args))
+        .or_else(|| textutils::run(name, args))
+        .or_else(|| sysutils::run(name, args))
+        .or_else(|| files::run(name, args))
         .or_else(|| text::run(name, args))
         .or_else(|| archive::run(name, args))
         .or_else(|| disks::run(name, args))
@@ -193,4 +214,18 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
             1
         }
     }))
+}
+
+/// An I/O error as GNU tools print it: without Rust's "(os error N)" suffix.
+pub fn emsg(e: &dyn std::fmt::Display) -> String {
+    let s = e.to_string();
+    match s.rfind(" (os error ") {
+        Some(i) if s.ends_with(')') => s[..i].to_string(),
+        _ => s,
+    }
+}
+
+/// Sizes such as `10`, `2K`, `3MB` (shared by truncate, fallocate and split).
+pub fn textutils_size(s: &str) -> Result<u64, String> {
+    textutils::size_arg(s)
 }

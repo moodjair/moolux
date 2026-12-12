@@ -21,3 +21,5 @@ tar = { workspace = true }
 libc = { workspace = true }
 rustix = { workspace = true, features = ["event", "fs", "mount", "process", "pty", "stdio", "system", "termios", "thread", "time"] }
 sha2 = { workspace = true }
+sha1 = { workspace = true }
+md5 = "0.8"

@@ -1,6 +1,7 @@
 mod applets;
 mod cmds;
 mod fbview;
+mod help_gnu;
 mod help_pages;
 mod line_edit;
 mod mc;
@@ -164,6 +165,11 @@ fn main() {
         .and_then(|n| n.to_str())
         .unwrap_or("sh");
 
+    if matches!(name, "sh" | "bash") && args.len() == 1 && args[0] == "--applets" {
+        // One name per line; scripts/build-initramfs.sh links each into /bin.
+        applets::APPLETS.iter().for_each(|a| println!("{}", a));
+        return;
+    }
     let status = applets::run(name, &args).unwrap_or_else(|| shell_main(&args));
     let _ = io::stdout().flush();
     process::exit(status);
