@@ -269,13 +269,13 @@ mod tests {
         let all: Vec<Entry> = INDEX.lines().filter_map(parse_line).collect();
         // Every line of the index parsed (a typo would silently drop a program).
         assert_eq!(all.len(), INDEX.lines().filter(|l| !l.trim().is_empty()).count());
-        for name in ["rg", "fd", "dust", "procs", "tokei", "hyperfine", "zoxide", "just", "gping", "cloudflared"] {
+        for name in ["rg", "fd", "dust", "procs", "tokei", "hyperfine", "zoxide", "just", "gping", "cloudflared", "tn5250"] {
             assert!(all.iter().any(|e| e.name == name), "{} is missing", name);
         }
         for e in &all {
             assert!(e.url.starts_with("https://"), "{}: not HTTPS", e.name);
-            // cloudflared is released as the bare program, not in an archive.
-            assert!(e.url.ends_with(".tar.gz") || e.url.ends_with(".zip") || e.name == "cloudflared", "{}: unsupported archive", e.name);
+            // cloudflared and our tn5250 are released as the bare program, not in an archive.
+            assert!(e.url.ends_with(".tar.gz") || e.url.ends_with(".zip") || e.name == "cloudflared" || e.name == "tn5250", "{}: unsupported archive", e.name);
         }
         let mut sums: Vec<&str> = all.iter().map(|e| e.sha256.as_str()).collect();
         sums.sort();

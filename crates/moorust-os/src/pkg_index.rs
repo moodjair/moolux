@@ -13,4 +13,5 @@ eza 0.23.5 e06eebab74b73d6b7d51a796a353824b001bea82df077706382e100815d28904 eza 
 procs 0.14.12 81964faf9d5cd0e9f399d5d0954fb6fe4d4d9f7d3cbec4507633df5a45b11713 procs https://github.com/dalance/procs/releases/download/v0.14.12/procs-v0.14.12-x86_64-linux.zip ps modern dengan warna dan pencarian\n\
 tokei 12.1.2 331e77046935d655dce8d97ebb943fcc7e9684586dadf3d197f3df5e760cd31b tokei https://github.com/XAMPPRocky/tokei/releases/download/v12.1.2/tokei-x86_64-unknown-linux-musl.tar.gz hitung baris kode per bahasa\n\
 cloudflared 2026.12.0 55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64 Cloudflare Tunnel\n\
+tn5250 0.18.0 3877374f0b86c4d7a52ca16b0d7886f614ccb3d3bca1ddeb1f46fac04a428a13 tn5250 https://github.com/moodjair/moorust/releases/download/tn5250-0.18.0/tn5250 terminal 5250 untuk IBM i (AS400)\n\
 ";
