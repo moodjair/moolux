@@ -1,9 +1,42 @@
 # MooLux OS — Comprehensive Engineering Backlog & Roadmap (`TODO.md`)
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
-> This backlog was compiled from a full audit of `origin/main` (`ae7371b`, 18 crates, ~104k LOC Rust, 612 unit tests).
-> Work through priorities from **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
+> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-06]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
+
+---
+
+## Active Queue for Claude (Assigned by Antigravity)
+
+- [ ] **[Q-01] Quick MooLux 7.0 Bug & Flaky-Test Fixes**
+  - `scripts/build-initramfs.sh` (around line 138): add `chmod 0755 "$ROOTFS_DIR/bin/sound"` (fixes `0775` group-writable mode).
+  - `crates/moolux-init/src/main.rs` (line 449): spawn `/bin/bt daemon` via `oom_score(&mut command("/bin/bt"), OOM_HELPER)` instead of raw `Command::new("/bin/bt")` so it does not inherit PID 1's `oom_score_adj = -1000`.
+  - `scripts/push-update.sh`: compute the bundle and initrd path from `EDITION` (`gui` → `moolux` / `initramfs-gui.cpio.gz`, `cli` → `moolux-cli` / `initramfs.cpio.gz`) and `KERNEL_FLAVOR` (`lts` vs `virt` `-vm`) instead of hardcoding `moolux-$(cat VERSION).bundle` and `build/lts/initramfs-gui.cpio.gz`.
+  - `tests/qemu.py` (`sound()`, line 1245): increase `bt audio-test /tmp/buds.sbc 5` to `7` seconds so preceding serial commands do not consume ~4.74s of the 5s window and fail `the rest of the file came out of the speakers` (`0.5 < rest < 5.5`) with `5.74s`.
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` and `python3 tests/qemu.py sound`.
+
+- [ ] **[Q-02] P0 Crypto Hardening (`sae.rs` & `crypt.rs`)**
+  - `crates/moolux-wifi/src/sae.rs` (`password_element()`): run the P-256 point decompression check on every iteration up to `MIN_ROUNDS` even after `found.is_some()` (keeping the first valid point) to eliminate the hunting-and-pecking timing side-channel.
+  - `crates/moolux-os/src/crypt.rs`: loop `libc::getrandom` on `EINTR` / short reads (matching `crates/moolux-web/src/session.rs`) and zeroize the Argon2id derived key bytes after initializing `ChaCha20Poly1305`.
+  - *Verify:* `cargo test -p moolux-wifi -p moolux-os --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-03] Distinct App Icons for All Software Add-ons (`moolux-desk`)**
+  - `crates/moolux-desk/src/ui.rs` (`pub fn icon`) and `crates/moolux-desk/src/server/menu.rs` (`fn icon`): add distinct icons for `vscode`, `onlyoffice`, `antigravity`, `artcraft`, `chrome`, `chromium`, `firefox`, `vlc`, `remmina`, and `tn5250j` so add-ons no longer fall back to generic `"edit"` (`menu.rs:88`), scaling cleanly at 20px, 32–40px, and 64px.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-04] PNG/JPEG Wallpaper Support + Default MooLux 7.0 Wallpaper (`moolux-desk`)**
+  - `crates/moolux-desk/src/settings.rs` and `crates/moolux-desk/src/server.rs`: allow `background=` in `~/.desk.conf` / `/etc/desk.conf` to select a built-in default MooLux 7.0 wallpaper, one of the 5 solid colors, or a user PNG/JPEG file decoded and scaled to screen size via `moolux-picture` (cached in `State`). Add a file picker in Settings → Screen and a **"Set as Background"** action on image files in `desk files` (`files.rs`) and `desk view` (`viewer.rs`).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-05] Desktop Layout Switcher: Classic (Cinnamon) vs. Modern (GNOME / COSMIC) (`moolux-desk`)**
+  - Add `layout=classic|modern` in `~/.desk.conf` / `/etc/desk.conf` with a live toggle in Settings → Screen.
+  - `classic` (default): current bottom panel, 2-column bottom-left Start menu, taskbar window list, desktop icons.
+  - `modern`: slim Top Bar (`Activities / Apps` on left, centered Clock/Calendar + Notification bell, status indicators on right), centered Floating Bottom Dock (pinned favorites + running windows with active indicator dot), and Fullscreen App Grid on `Super` / `Activities` (dimmed screen with centered search bar and 64px icon grid).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-06] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - Once `[Q-01]`–`[Q-05]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 ---
 

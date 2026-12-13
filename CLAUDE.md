@@ -17,6 +17,16 @@ Refer to:
 - **PID 1 discipline:** `/init` must handle `SIGCHLD` zombie reaping and must not return from `main()` without calling `reboot(2)`.
 - **Auto-push after verification:** Once changes compile cleanly and pass QEMU verification, commit and `git push` directly to `origin main` on GitHub.
 
+## Antigravity (Analyst) ↔ Claude (Executor) Queue Protocol
+- **Role split:** **Antigravity** acts as the Analyst, Architect, and Code Reviewer; **Claude Code** acts as the Executor and Builder.
+- **Primary work queue:** Always check `## Active Queue for Claude (Assigned by Antigravity)` at the top of [TODO.md](./TODO.md) first (or run `./scripts/claude-watch.sh` on the host).
+- **Continuous execution loop for Claude:**
+  1. Run `git pull --rebase` on `main` before picking a task so you have Antigravity's latest instructions.
+  2. Pick the first unchecked `- [ ] **[Q-XX]**` ticket in `## Active Queue for Claude (Assigned by Antigravity)` in `TODO.md`.
+  3. Implement the ticket according to its file/line spec, run the verification commands listed in the ticket (and `./tests/run.sh` or targeted `tests/qemu.py` groups), and preserve all core invariants.
+  4. Mark the ticket `- [x] **[Q-XX]**` in `TODO.md`, commit cleanly, merge to `main`, and `git push origin main` (remove any temporary worktree/branch once merged).
+  5. Re-read `TODO.md` after pushing; if more `- [ ] **[Q-XX]**` items remain (or new ones were added by Antigravity), continue to the next ticket automatically.
+
 ## Current Status
 v0.8.0 Complete (MooLux CLI): server features (`service`, `box`, logs, SNTP, console login, kernel signature check), Phase 4 router, persistent storage, BIOS/UEFI ISO, key-only SSH by default, shell/coreutils, net tools, nano/mc/top.
 - Run `./tests/run.sh` before committing; add a test for every new behaviour (`tests/host.py`, `tests/qemu.py`).
