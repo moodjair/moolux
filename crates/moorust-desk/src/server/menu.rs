@@ -84,6 +84,7 @@ fn icon(args: &[String]) -> &str {
         ["app", "remmina", ..] => "network",
         ["app", "firefox", ..] => "browser",
         ["app", "vlc", ..] => "play",
+        ["app", "tn5250j", ..] => "term",
         ["app", ..] => "edit",
         [] => "logout",
         _ => args[0].as_str(),

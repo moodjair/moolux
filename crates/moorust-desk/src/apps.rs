@@ -1,5 +1,5 @@
 //! Programs added from Software that run on a Debian of their own: VS Code, ArtCraft,
-//! Remmina, VLC, OnlyOffice, Firefox. That Debian is an overlay over the Chromium add-on (so nothing
+//! Remmina, VLC, OnlyOffice, Firefox, tn5250j. That Debian is an overlay over the Chromium add-on (so nothing
 //! of it is copied again), kept in /data/apps; its packages are fetched on this machine by
 //! its own `apt`, which checks the publisher's signature, only when somebody asks for them.
 //! A program runs as the logged-in user, in a view of the file system with that user's
@@ -28,6 +28,9 @@ enum Source {
     Repository { line: &'static str, key: &'static str },
     /// ArtCraft Launcher's signed release on GitHub.
     ArtCraft,
+    /// A Java program from its project's release, pinned by SHA-256 here; the packages are
+    /// what it runs on. Unpacked into /opt/ID.
+    Jar { version: &'static str, url: &'static str, sha256: &'static str },
 }
 
 pub struct App {
@@ -48,7 +51,7 @@ pub struct App {
     command: Option<&'static str>,
 }
 
-pub const APPS: [App; 6] = [
+pub const APPS: [App; 7] = [
     App {
         id: "artcraft",
         name: "ArtCraft Launcher",
@@ -132,7 +135,28 @@ pub const APPS: [App; 6] = [
         env: &[("MOZ_ENABLE_WAYLAND", "1"), ("GTK_CSD", "0")],
         command: Some("firefox"),
     },
+    App {
+        id: "tn5250j",
+        name: "tn5250j",
+        about: "IBM i (AS/400) 5250 terminal, from github.com/tn5250j, with Java. About 500 MB",
+        group: "Internet",
+        need: 900,
+        // Java Swing draws on X11, so it gets an X server of its own like VLC.
+        packages: &["default-jre", "xwayland", "openbox"],
+        source: Source::Jar {
+            version: "0.8.0-beta2",
+            url: "https://github.com/tn5250j/tn5250j/releases/download/0.8.0-beta2/tn5250j-0.8.0-beta2.tgz",
+            sha256: "2d5dd15fbfd7324702e3c2438cd29d81162e737c08a7d982404648b2aa1fadca",
+        },
+        program: "/usr/local/bin/moorust-x11",
+        args: &["tn5250j"],
+        env: &[],
+        command: Some("tn5250j"),
+    },
 ];
+
+/// What `moorust-x11 tn5250j` finds in the PATH.
+const TN5250J: &str = "#!/bin/sh\nexec java -jar /opt/tn5250j/tn5250j.jar \"$@\"\n";
 
 /// ArtCraft Linux Release Signing Key, 2B76 741B 414A AD6C D33E 6312 13A0 05C0 B9D7 C3ED.
 const ARTCRAFT_KEY: &str = include_str!("../../../scripts/keys/artcraft.asc");
@@ -331,6 +355,19 @@ fn fetch_artcraft() -> Result<&'static str, String> {
     Ok("/var/cache/artcraft-launcher.deb")
 }
 
+/// Download a program's archive, check it, and unpack it into /opt/ID of the Debian.
+fn unpack_jar(id: &str, url: &str, sha256: &str) -> Result<(), String> {
+    let (inner, folder) = (format!("/var/cache/{}.tgz", id), format!("/opt/{}", id));
+    let file = format!("{}{}", MERGED, inner);
+    crate::addons::fetch(url, &file)?;
+    crate::addons::check_sum(&file, sha256)?;
+    let _ = fs::remove_dir_all(format!("{}{}", MERGED, folder));
+    fs::create_dir_all(format!("{}{}", MERGED, folder)).map_err(|e| format!("{}: {}", folder, e))?;
+    let unpacked = inside(&["/usr/bin/tar", "-xzf", &inner, "-C", &folder, "--strip-components=1", "--no-same-owner"]);
+    let _ = fs::remove_file(&file);
+    unpacked.map(|_| ())
+}
+
 /// The installed and the newest version from `apt-cache policy`.
 fn policy(said: &str) -> Option<(&str, &str)> {
     let field = |name: &str| said.lines().find_map(|l| l.trim().strip_prefix(name)).map(str::trim);
@@ -348,7 +385,11 @@ pub fn updates() -> Result<Vec<(&'static str, String)>, String> {
     prepare()?;
     inside(&["/usr/bin/apt-get", "update"])?;
     for app in mine {
-        if let Source::ArtCraft = app.source {
+        if let Source::Jar { version: new, .. } = app.source {
+            if version(app.id).as_deref() != Some(new) {
+                found.push((app.id, new.to_string()));
+            }
+        } else if let Source::ArtCraft = app.source {
             let (name, _) = latest_artcraft()?;
             let (new, old) = (artcraft_version(&name), version(app.id).unwrap_or_default());
             if old.split('-').next() != Some(new) {
@@ -389,6 +430,10 @@ pub fn install(app: &App) -> Result<(), String> {
     }
     args.extend(&packages);
     inside(&args)?;
+    if let Source::Jar { url, sha256, .. } = app.source {
+        unpack_jar(app.id, url, sha256)?;
+        write("/usr/local/bin/tn5250j", TN5250J, 0o755)?;
+    }
     let _ = inside(&["/usr/bin/apt-get", "clean"]);
     let _ = fs::remove_file(format!("{}/var/cache/artcraft-launcher.deb", MERGED));
     // The repository's own package may add a second line for the same repository.
@@ -399,7 +444,10 @@ pub fn install(app: &App) -> Result<(), String> {
             }
         }
     }
-    let version = inside(&["/usr/bin/dpkg-query", "-W", "-f", "${Version}", app.packages[0]])?;
+    let version = match app.source {
+        Source::Jar { version, .. } => version.to_string(),
+        _ => inside(&["/usr/bin/dpkg-query", "-W", "-f", "${Version}", app.packages[0]])?,
+    };
     fs::write(marker(app.id), version.trim()).map_err(|e| e.to_string())?;
     if let Some(command) = app.command {
         fs::create_dir_all("/data/bin").map_err(|e| e.to_string())?;
@@ -422,6 +470,10 @@ pub fn remove(app: &App) -> Result<(), String> {
         return fs::remove_dir_all(DATA).map_err(|e| format!("{}: {}", DATA, e));
     }
     mount_root()?;
+    if let Source::Jar { .. } = app.source {
+        let _ = fs::remove_dir_all(format!("{}/opt/{}", MERGED, app.id));
+        let _ = fs::remove_file(format!("{}/usr/local/bin/{}", MERGED, app.id));
+    }
     let mine: Vec<&str> = app.packages.iter().copied().filter(|p| !others.iter().any(|o| o.packages.contains(p))).collect();
     let _ = fs::remove_file(format!("{}/etc/apt/sources.list.d/{}.list", MERGED, app.id));
     let mut args = vec!["/usr/bin/apt-get", "remove", "--purge", "--autoremove", "-y"];
@@ -510,7 +562,7 @@ pub fn user_entries(home: &str) -> Vec<(String, PathBuf)> {
 /// `desk app ID [FILE...]`, or `desk app artcraft --entry FILE.desktop` for what the
 /// launcher installed.
 pub fn run(args: &[String]) -> Result<(), String> {
-    let app = args.first().and_then(|a| find(a)).ok_or("usage: desk app artcraft|vscode|remmina|vlc|onlyoffice|firefox [FILE...]")?;
+    let app = args.first().and_then(|a| find(a)).ok_or("usage: desk app artcraft|vscode|remmina|vlc|onlyoffice|firefox|tn5250j [FILE...]")?;
     if version(app.id).is_none() {
         return Err(format!("{} is not installed: see Software in the menu", app.name));
     }
@@ -657,6 +709,17 @@ mod tests {
     fn artcraft_list() {
         let sums = "aa  artcraft-launcher-1.0-linux-aarch64.deb\nbb  artcraft-launcher-1.0-linux-x86_64.deb\ncc  artcraft-launcher-1.0-linux-x86_64.deb.asc\n";
         assert_eq!(artcraft_package(sums), Some(("artcraft-launcher-1.0-linux-x86_64.deb", "bb")));
+    }
+
+    #[test]
+    fn pinned_programs() {
+        for app in &APPS {
+            if let Source::Jar { url, sha256, version } = app.source {
+                assert!(url.starts_with("https://") && url.contains(version) && sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()));
+                assert_eq!(app.args, [app.id]);
+            }
+        }
+        assert!(TN5250J.starts_with("#!/bin/sh\n") && TN5250J.contains("\"$@\""));
     }
 
     #[test]
