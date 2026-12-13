@@ -392,6 +392,26 @@ fn policy(said: &str) -> Option<(&str, &str)> {
     Some((field("Installed:")?, field("Candidate:")?))
 }
 
+/// `VERSION SHA256 URL` as `moorust pkg app` prints it.
+fn parse_pin(line: &str) -> Option<(String, String, String)> {
+    let mut words = line.split_whitespace();
+    let (version, sha256, url) = (words.next()?, words.next()?, words.next()?);
+    (sha256.len() == 64 && url.starts_with("https://")).then(|| (version.to_string(), url.to_string(), sha256.to_string()))
+}
+
+/// The version, address and checksum to install of a pinned program: what a newer signed
+/// list says (`moorust pkg check` fetches it), or else what this system was built with.
+fn pinned(id: &str, version: &str, url: &str, sha256: &str) -> (String, String, String) {
+    Command::new("/bin/moorust")
+        .args(["pkg", "app", id])
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| parse_pin(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_else(|| (version.to_string(), url.to_string(), sha256.to_string()))
+}
+
 /// The installed programs whose publisher has a newer version: id and version.
 pub fn updates() -> Result<Vec<(&'static str, String)>, String> {
     let mine: Vec<&App> = APPS.iter().filter(|a| version(a.id).is_some()).collect();
@@ -402,10 +422,15 @@ pub fn updates() -> Result<Vec<(&'static str, String)>, String> {
     mount_root()?;
     prepare()?;
     inside(&["/usr/bin/apt-get", "update"])?;
+    // Without a list (no network, no update key) the built-in versions still count.
+    if mine.iter().any(|a| matches!(a.source, Source::Archive { .. })) {
+        let _ = Command::new("/bin/moorust").args(["pkg", "check"]).stdin(Stdio::null()).output();
+    }
     for app in mine {
-        if let Source::Archive { version: new, .. } = app.source {
-            if version(app.id).as_deref() != Some(new) {
-                found.push((app.id, new.to_string()));
+        if let Source::Archive { version: built_in, url, sha256 } = app.source {
+            let (new, ..) = pinned(app.id, built_in, url, sha256);
+            if version(app.id).as_deref() != Some(new.as_str()) {
+                found.push((app.id, new));
             }
         } else if let Source::ArtCraft = app.source {
             let (name, _) = latest_artcraft()?;
@@ -448,8 +473,11 @@ pub fn install(app: &App) -> Result<(), String> {
     }
     args.extend(&packages);
     inside(&args)?;
-    if let Source::Archive { url, sha256, .. } = app.source {
-        unpack_archive(app.id, url, sha256)?;
+    let mut archive_version = None;
+    if let Source::Archive { version, url, sha256 } = app.source {
+        let (version, url, sha256) = pinned(app.id, version, url, sha256);
+        unpack_archive(app.id, &url, &sha256)?;
+        archive_version = Some(version);
         if app.id == "tn5250j" {
             write("/usr/local/bin/tn5250j", TN5250J, 0o755)?;
         }
@@ -464,9 +492,9 @@ pub fn install(app: &App) -> Result<(), String> {
             }
         }
     }
-    let version = match app.source {
-        Source::Archive { version, .. } => version.to_string(),
-        _ => inside(&["/usr/bin/dpkg-query", "-W", "-f", "${Version}", app.packages[0]])?,
+    let version = match archive_version {
+        Some(version) => version,
+        None => inside(&["/usr/bin/dpkg-query", "-W", "-f", "${Version}", app.packages[0]])?,
     };
     fs::write(marker(app.id), version.trim()).map_err(|e| e.to_string())?;
     if let Some(command) = app.command {
@@ -730,6 +758,14 @@ mod tests {
     fn artcraft_list() {
         let sums = "aa  artcraft-launcher-1.0-linux-aarch64.deb\nbb  artcraft-launcher-1.0-linux-x86_64.deb\ncc  artcraft-launcher-1.0-linux-x86_64.deb.asc\n";
         assert_eq!(artcraft_package(sums), Some(("artcraft-launcher-1.0-linux-x86_64.deb", "bb")));
+    }
+
+    #[test]
+    fn pin_from_the_list() {
+        let sha = "c".repeat(64);
+        let (version, url, sum) = parse_pin(&format!("2.0 {sha} https://x.example/a.tgz\n")).unwrap();
+        assert_eq!((version.as_str(), url.as_str(), sum), ("2.0", "https://x.example/a.tgz", sha.clone()));
+        assert!(parse_pin("").is_none() && parse_pin(&format!("2.0 {sha} http://x.example/a")).is_none());
     }
 
     #[test]
