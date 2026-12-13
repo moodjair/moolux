@@ -21,6 +21,13 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 
 ## P0 — Security, Cryptography & Correctness (Fix First)
 
+### 0. Stop Auto-Bundling Host SSH Public Keys into Release Images (`scripts/build-initramfs.sh`)
+- **Context:** `scripts/build-initramfs.sh` (lines 200–210) automatically bundles `$HOME/.ssh/*.pub` from the build host into `/etc/ssh/authorized_keys` whenever `AUTHORIZED_KEYS` is unset. Because `sshd` runs by default and `moolux install` (`keep_settings()` in `crates/moolux-os/src/install.rs`) copies `/etc/ssh` onto installed disks with port `22/tcp` open, distributing ISOs/bundles built this way leaves the builder's personal `ssh-ed25519` public key (and email comment) as an unintended `root` SSH backdoor on every user's machine. (Keep `/usr/lib/moolux/update.pub` intact — that Ed25519 public key is only for verifying signed updates and `pkg-index`.)
+- **Tasks:**
+  - [ ] Make SSH key bundling **strictly opt-in** in `scripts/build-initramfs.sh`: only copy keys into `/etc/ssh/authorized_keys` when `AUTHORIZED_KEYS=/path/to/file` (or `AUTHORIZED_KEYS=host` for local dev convenience) is explicitly specified; default builds (`make-iso.sh`, `make-bundle.sh`) must produce images with **no** `/etc/ssh/authorized_keys` (note: `tests/` already generate ephemeral keys via `ssh-keygen` and do not depend on host `$HOME/.ssh/*.pub`).
+  - [ ] Add a build/release guard in `scripts/make-iso.sh` and `scripts/make-bundle.sh` (unless `ALLOW_BUNDLED_SSH_KEYS=1` is set) that fails or warns loudly if `build/rootfs/etc/ssh/authorized_keys` is present.
+  - [ ] Rebuild clean `moolux-7.0.0*.iso` and `moolux-7.0.0.bundle` artifacts and refresh `build/SHA256SUMS-7.0.0` before publishing or sharing externally.
+
 ### 1. Replace / Audit Unaudited TLS Crypto Provider (`rustls-rustcrypto`)
 - **Context:** `rustls-rustcrypto = "0.0.2-alpha"` is currently used in `crates/moolux-fetch` (HTTPS for `curl`, `wget`, `moolux pkg`, `moolux update`) and `crates/moolux-wifi` (EAP-TTLS). It is an unaudited alpha crate.
 - **Tasks:**
@@ -41,6 +48,12 @@ Do not block early public releases on long-horizon items. Ship iteratively:
     - Zeroize Argon2id derived key bytes on drop (use `zeroize` crate or explicit volatile zeroing).
   - [ ] **`scripts/build-initramfs.sh`**:
     - Add missing `chmod 0755 "$ROOTFS_DIR/bin/sound"` (currently inherits host umask, producing `0775` group-writable binary in initramfs).
+  - [ ] **`crates/moolux-init/src/main.rs` (line 449)**:
+    - Spawn `/bin/bt daemon` via `oom_score(&mut command("/bin/bt"), OOM_HELPER)` instead of raw `Command::new("/bin/bt")` so `bt daemon` does not inherit PID 1's `oom_score_adj = -1000`.
+  - [ ] **`scripts/push-update.sh`**:
+    - Derive the bundle and initramfs filename from `EDITION` (`gui` vs `cli`) and `KERNEL_FLAVOR` (`lts` vs `virt` `-vm`) instead of hardcoding `moolux-$(cat VERSION).bundle` and `build/lts/initramfs-gui.cpio.gz`.
+  - [ ] **`tests/qemu.py` (`sound`, line 1245)**:
+    - Increase `bt audio-test /tmp/buds.sbc 5` duration (e.g. to `7`–`8` seconds) so preceding serial commands do not consume ~4.74s of the 5s window and cause `the rest of the file came out of the speakers` (`seconds: 5.74` > `5.5`) to flake.
   - [ ] **Audit `.unwrap()` / `.expect()` in production daemon code:**
     - Release builds use `panic = "abort"`. Audit non-test `.unwrap()` calls across `moolux-sshd` (152), `moolux-os` (160), `moolux-bt` (120), `moolux-desk` (219), `moolux-web` (70), and `moolux-sh` (278), converting fallible runtime paths to explicit error handling.
 
@@ -95,8 +108,11 @@ Do not block early public releases on long-horizon items. Ship iteratively:
   - [ ] Create `crates/moolux-desk/src/theme.rs` with a structured `Theme` / `Palette` + `Metrics` (spacing, corner radius, border width, titlebar height, font sizes, shadow/elevation tokens).
   - [ ] Ship built-in presets: **MooLux Dark** (default), **MooLux Light**, **Nord / Slate**, and **High Contrast** (accessibility), plus customizable **Accent Color**.
   - [ ] Persist user theme in `~/.config/moolux/theme.conf` (with system default in `/etc/desk.conf`), and support **live reload** via compositor IPC so panel, settings, files, editor, terminal, and store update immediately without restarting `desk`.
-  - [ ] Add **Wallpaper support** (PNG/JPEG scaled via `moolux-picture` with fill/fit/center modes, plus solid/gradient presets) alongside the existing 5 color swatches.
-  - [ ] Expose Theme + Accent + Wallpaper controls in **Settings → Appearance** (split out from `Screen` as `settings.rs` grows).
+  - [ ] **Desktop Layout Mode Switcher (`layout=classic|modern` in `~/.desk.conf` & `/etc/desk.conf`, live-switchable in Settings):**
+    - **Classic (Cinnamon) Mode** *(default)*: Bottom panel, 2-column bottom-left Start menu, horizontal window task list, and desktop icons.
+    - **Modern (GNOME / COSMIC) Mode**: Slim Top Bar (`Activities / Apps` on left, **centered Clock & Calendar + Notifications**, WiFi/BT/Sound/Battery status on right), **Centered Floating Bottom Dock** (pinned favorites + running apps with active dots), and **Fullscreen App Grid (`Super` key)** with centered search box and large icon grid — delivering a GNOME/COSMIC experience inside the single 9.2 MB static pure-Rust `moolux-desk` binary without external `udev`/`dbus`/`logind`/`Mesa` bloat.
+  - [ ] **Wallpaper Image Support (PNG/JPEG) + Default MooLux 7.0 Wallpaper:** Decode and scale PNG/JPEG images to screen resolution via `moolux-picture` (fill/fit/center modes, cached in `server.rs` `State`), ship a crisp built-in MooLux 7.0 default wallpaper alongside the 5 solid colors in `settings.rs`, and add **"Set as Background"** in Settings file picker as well as right-click context menu in `desk files` (`files.rs`) and `desk view` (`viewer.rs`).
+  - [ ] Expose Theme + Accent + Layout + Wallpaper controls in **Settings → Appearance** (split out from `Screen` as `settings.rs` grows).
 
 ### 2. Typography, HiDPI & Rendering Performance
 - **Current gap:** Fixed single-size monospace bitmap font (`noto-sans-mono-bitmap`, `Size16`, limited Unicode) and CPU-only DRM `DumbBuffer` blitting.
@@ -109,12 +125,12 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - **Tasks:**
   - [ ] **Window management:** Edge snapping / half-screen & quarter-screen tiling (`Super+Left/Right/Up/Down`), visual `Alt+Tab` switcher overlay with window list/previews, minimize/maximize animations or crisp state transitions.
   - [ ] **Notification Center:** Toast popups with action buttons, notification history drawer in panel, and Do Not Disturb toggle (unifying `warnings.rs` health alerts, battery, USB mount, update available, backup status).
-  - [ ] **Icon system:** Lightweight vector/pixel icon set for panel, launcher categories, file types, and status indicators (WiFi signal bars, battery percentage/charging, volume level, Bluetooth state, keyboard layout).
+  - [ ] **Icon system (`ui.rs` & `server/menu.rs`):** Lightweight vector/pixel icon set for panel, launcher categories, file types, and status indicators (WiFi signal bars, battery percentage/charging, volume level, Bluetooth state, keyboard layout). Add distinct, recognizable icons for every Software add-on (`vscode`, `onlyoffice`, `antigravity`, `artcraft`, `chrome`, `chromium`, `firefox`, `vlc`, `remmina`, `tn5250j` — fixing `server/menu.rs:88` where `vscode`, `onlyoffice`, `artcraft`, and `antigravity` currently fall back to generic `"edit"`), plus crisp scaling at 20px (menu), 32–40px (panel/dock/desktop), and 64px (App Grid).
   - [ ] **File Manager (`files.rs`) & Removable Media upgrades:** Trash / Recycle Bin (`~/.local/share/Trash`), image thumbnails via `moolux-picture`, archive extract/compress context menu, **USB/SD automount** (exFAT/NTFS3/FAT32/ext4 with proper user ownership, toast notification, and safe-eject in sidebar), **Android MTP** file transfer support, and MIME file associations (`Open With...`).
   - [ ] **Touchpad & Pointer Ergonomics (`input.rs` + Settings → Input):** Tap-to-click, natural scrolling, two-finger scroll & right-click, palm rejection, and mouse/touchpad speed & acceleration controls.
   - [ ] **Video Calls & Browser Media Readiness:** Clean `/dev/video*` webcam permissions, microphone routing (including Bluetooth HFP), and **Wayland screen sharing** (`wlr-screencopy` / minimal `xdg-desktop-portal` bridge) so Google Meet, Zoom, and Discord work smoothly in Chromium/Chrome.
   - [ ] **Desktop Accessibility (A11y):** Full keyboard navigation (`Tab`/`Shift+Tab`/`Enter`/`Space`/arrows) across all native `moolux-desk` apps & menus, independent **Large Text** toggle, and **Reduced Motion** option.
-  - [ ] **Audio Mixing & Routing (`moolux-sound`):** Add a lightweight pure-Rust audio mixer/routing daemon (so multiple apps can play audio simultaneously without exclusive ALSA locking) with per-app volume and seamless output switching (Speakers / HDMI / USB DAC / Bluetooth A2DP + HFP mic).
+  - [ ] **Audio Mixing & Routing (`moolux-sound`):** Add a lightweight pure-Rust audio mixer/routing daemon (so multiple apps can play audio simultaneously without exclusive ALSA locking) with per-app volume and seamless output switching (Speakers / HDMI / USB DAC / Bluetooth A2DP + HFP mic). Ensure browser audio (Chromium, Chrome, Firefox) routes to local HDA/speaker output out of the box even when no Bluetooth headset is paired (extending the `snd-aloop` bridge or software mixer daemon so multiple apps + browser can play to speakers simultaneously).
   - [ ] **Polished Utilities:** Interactive region screenshot tool (`PrintScreen` / `Super+Shift+S` → save/copy to clipboard), Lock screen with clock + media/battery status, System Monitor GUI app (CPU/RAM/disk/network graphs + process kill).
 
 ---
