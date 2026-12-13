@@ -114,11 +114,22 @@ fn behind(all: &[Entry]) -> Vec<&Entry> {
     all.iter().filter(|e| installed(&e.name).is_some_and(|v| v != e.version)).collect()
 }
 
+/// A line with this in place of a file name is the newest version of a program in the
+/// desktop's Software, not something `pkg` installs itself.
+const APP: &str = "@app";
+
+/// What a newer signed list says about one of those, as `VERSION SHA256 URL`.
+fn app_line(list: Option<(u64, Vec<Entry>)>, name: &str) -> Option<String> {
+    let (serial, list) = list?;
+    let e = list.into_iter().find(|e| e.member == APP && e.name == name)?;
+    (serial > INDEX_SERIAL).then(|| format!("{} {} {}", e.version, e.sha256, e.url))
+}
+
 fn entries() -> Vec<Entry> {
     let mut all: Vec<Entry> = INDEX.lines().filter_map(parse_line).collect();
     if let Some((serial, newer)) = saved_list() {
         if serial > INDEX_SERIAL {
-            merge(&mut all, newer);
+            merge(&mut all, newer.into_iter().filter(|e| e.member != APP));
         }
     }
     // Entries the user wrote come later and win.
@@ -292,6 +303,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
             if failed.is_empty() { Ok(()) } else { Err(format!("not installed: {}", failed.join(" "))) }
         }
+        // For `desk`: nothing is printed when the built-in version is the one to use.
+        Some("app") => {
+            if let Some(line) = app_line(saved_list(), args.get(1).ok_or(USAGE)?) {
+                println!("{}", line);
+            }
+            Ok(())
+        }
         Some("check") => {
             refresh()?;
             let all = entries();
@@ -372,6 +390,16 @@ mod tests {
         assert!(signed_list(text.as_bytes(), &other, &key).is_err());
         let plain = "rg 2.0\n";
         assert!(signed_list(plain.as_bytes(), &ours.sign(plain.as_bytes()).to_bytes(), &key).is_err());
+    }
+
+    #[test]
+    fn software_versions_come_only_from_a_newer_list() {
+        let line = format!("tool 2.0 {} @app https://x.example/tool.tgz a", "b".repeat(64));
+        let list = |serial| Some((serial, vec![parse_line(&line).unwrap()]));
+        assert_eq!(app_line(list(INDEX_SERIAL + 1), "tool").unwrap(), format!("2.0 {} https://x.example/tool.tgz", "b".repeat(64)));
+        assert!(app_line(list(INDEX_SERIAL), "tool").is_none());
+        assert!(app_line(list(INDEX_SERIAL + 1), "other").is_none());
+        assert!(app_line(None, "tool").is_none());
     }
 
     #[test]
