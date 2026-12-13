@@ -256,7 +256,11 @@ fn menu(serial: bool) -> String {
         "set timeout=2
 set default=0
 insmod all_video
-set gfxpayload=keep
+if [ \"$grub_platform\" = pc ]; then
+    set gfxpayload=1024x768x32,auto
+else
+    set gfxpayload=keep
+fi
 if serial --unit=0 --speed=115200; then
     terminal_input console serial
     terminal_output console serial
@@ -279,6 +283,8 @@ fi
     out.push_str(&entry("MooRust OS: slot a", "a", ""));
     out.push_str(&entry("MooRust OS: slot b", "b", ""));
     out.push_str(&entry("MooRust OS (ignore the persistent disk)", "$slot", " moorust.nopersist"));
+    // Last, so the fallback numbers above keep meaning slot a and slot b.
+    out.push_str(&entry("MooRust OS (safe graphics, no video driver)", "$slot", " nomodeset"));
     out
 }
 
@@ -496,6 +502,19 @@ pub fn confirm() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn menu_has_a_picture_on_bios_and_a_safe_graphics_entry() {
+        for serial in [false, true] {
+            let m = super::menu(serial);
+            assert!(m.contains("if [ \"$grub_platform\" = pc ]; then\n    set gfxpayload=1024x768x32,auto\n"));
+            assert!(m.contains("moorust.slot=$slot nomodeset\n"));
+            // `fallback=1` and `fallback=2` in the menu count on this order.
+            let a = m.find("menuentry \"MooRust OS: slot a").unwrap();
+            let b = m.find("menuentry \"MooRust OS: slot b").unwrap();
+            assert!(a < b && b < m.find("safe graphics").unwrap());
+        }
+    }
+
     const TEST_KEY: &str = "f237ca0bee5db8f47300f9b70444565ce5e33f828686a9a92fb35d24b444a75d";
     const TEST_SIGNATURE: &str = "2418ba6d0fc0b9f5212308eb80d3aa0ef68bbc3305644f46cc0182f896abf623f80c4606b3c5be26dbc4d369f53eed74d131c32ac0f22ac8cb351c01c9a1660c";
     use super::*;

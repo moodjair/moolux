@@ -57,6 +57,8 @@ sudo dd if=build/moorust-cli-0.8.0.iso of=/dev/sdX bs=4M oflag=sync   # this ERA
 
 Needs `grub-pc-bin`, `grub-efi-amd64-bin`, `xorriso` and `mtools` on the build host. Secure Boot must be off. Only `eth0` is configured by DHCP at boot; use `netctl set-dhcp ethN` for another port. The ISO is tested in QEMU (BIOS and UEFI, USB, NVMe, SATA, Intel NICs), not yet on physical hardware. Network cards that need firmware files may not work.
 
+Graphics: `i915` (Intel) and `nouveau` (NVIDIA, shipped without firmware files) set the screen's own resolution; other cards draw into the picture the bootloader set up (on BIOS 1024x768). If the screen stays black after the menu, choose **safe graphics** (the `nomodeset` boot option).
+
 ---
 
 ## Drivers and memory
