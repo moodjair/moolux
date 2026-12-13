@@ -390,7 +390,7 @@ Checked on initial setup:
 
 ## Program tambahan: `moorust pkg`
 Satu binary statis per program, diunduh dari rilis resminya dan **dicek SHA-256** yang tertanam (file yang berubah ditolak).
-`moorust pkg list` · `install NAME...` · `remove NAME` · `info NAME`. Terpasang di `/data/bin` (ada di PATH).
+`moorust pkg list` · `install NAME...` · `remove NAME` · `info NAME` · `check` · `update [NAME...]`. `check` dan `update` mengambil daftar terbaru (`pkg.list` + `pkg.list.sig`, rilis `pkg-index` di GitHub) dan hanya memakainya bila ditandatangani kunci update yang tertanam di image; daftar yang lebih lama ditolak. Daftar dibuat dan ditandatangani dengan `scripts/make-pkg-index.sh`. Terpasang di `/data/bin` (ada di PATH).
 Bawaan: rg, fd, dust, procs, tokei, hyperfine, zoxide, just, gping, bat, eza (arsip `.tar.gz` atau `.zip`), dan cloudflared serta tn5250 (biner langsung). tn5250 (terminal 5250 untuk IBM i/AS400, LGPL-2.1) dibangun dengan `scripts/build-tn5250.sh`: `tn5250 HOST`, atau `tn5250 ssl:HOST`. Cloudflare Tunnel: simpan token di `/etc/cloudflared.token` (mode 600), lalu `service add cloudflared -- /data/bin/cloudflared tunnel --no-autoupdate run --token-file /etc/cloudflared.token`. Tambahan sendiri di `/etc/pkg.list`: `NAME VERSION SHA256 FILE-DI-ARSIP URL deskripsi`.
 Built-in baru: `tar`, `gzip`, `gunzip`, `zcat`, `diff -u`, `patch`, `cksum`, `curl` (HTTPS).
 
