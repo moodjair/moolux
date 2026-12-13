@@ -82,6 +82,7 @@ fn icon(args: &[String]) -> &str {
         ["term", "mc"] => "mc",
         ["chromium" | "chrome", ..] => "browser",
         ["app", "remmina", ..] => "network",
+        ["app", "firefox", ..] => "browser",
         ["app", "vlc", ..] => "play",
         ["app", ..] => "edit",
         [] => "logout",

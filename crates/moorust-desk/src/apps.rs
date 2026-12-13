@@ -1,5 +1,5 @@
 //! Programs added from Software that run on a Debian of their own: VS Code, ArtCraft,
-//! Remmina, VLC, OnlyOffice. That Debian is an overlay over the Chromium add-on (so nothing
+//! Remmina, VLC, OnlyOffice, Firefox. That Debian is an overlay over the Chromium add-on (so nothing
 //! of it is copied again), kept in /data/apps; its packages are fetched on this machine by
 //! its own `apt`, which checks the publisher's signature, only when somebody asks for them.
 //! A program runs as the logged-in user, in a view of the file system with that user's
@@ -48,7 +48,7 @@ pub struct App {
     command: Option<&'static str>,
 }
 
-pub const APPS: [App; 5] = [
+pub const APPS: [App; 6] = [
     App {
         id: "artcraft",
         name: "ArtCraft Launcher",
@@ -117,6 +117,20 @@ pub const APPS: [App; 5] = [
         args: &["onlyoffice-desktopeditors"],
         env: &[],
         command: None,
+    },
+    App {
+        id: "firefox",
+        name: "Firefox",
+        about: "Web browser (the long-term support release), from Debian. About 300 MB",
+        group: "Internet",
+        need: 600,
+        packages: &["firefox-esr"],
+        source: Source::Debian,
+        program: "/usr/bin/firefox-esr",
+        args: &[],
+        // Without these it looks for an X server and draws a second title bar.
+        env: &[("MOZ_ENABLE_WAYLAND", "1"), ("GTK_CSD", "0")],
+        command: Some("firefox"),
     },
 ];
 
@@ -496,7 +510,7 @@ pub fn user_entries(home: &str) -> Vec<(String, PathBuf)> {
 /// `desk app ID [FILE...]`, or `desk app artcraft --entry FILE.desktop` for what the
 /// launcher installed.
 pub fn run(args: &[String]) -> Result<(), String> {
-    let app = args.first().and_then(|a| find(a)).ok_or("usage: desk app artcraft|vscode|remmina|vlc|onlyoffice [FILE...]")?;
+    let app = args.first().and_then(|a| find(a)).ok_or("usage: desk app artcraft|vscode|remmina|vlc|onlyoffice|firefox [FILE...]")?;
     if version(app.id).is_none() {
         return Err(format!("{} is not installed: see Software in the menu", app.name));
     }
