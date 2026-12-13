@@ -1,5 +1,9 @@
 /// Pinned by hand: each line was downloaded once over HTTPS and its SHA-256 recorded.
 /// name version sha256 file-in-archive url description
+/// When the list below was last changed (UTC, YYYYMMDDHHMMSS). A downloaded list is used only
+/// if it is newer, so an old signed list cannot take a newer system back.
+const INDEX_SERIAL: u64 = 20261213000000;
+
 const INDEX: &str = "\
 rg 16.0.0 54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0 rg https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz pencari teks super cepat (pengganti grep)\n\
 fd 10.5.2 7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694 fd https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-x86_64-unknown-linux-musl.tar.gz pengganti find, sederhana dan cepat\n\
@@ -12,4 +16,6 @@ bat 0.27.0 350b244087c555d316f82c3c2ee45e3273b4dac2530890be892452eb8aa3d22c bat 
 eza 0.23.5 e06eebab74b73d6b7d51a796a353824b001bea82df077706382e100815d28904 eza https://github.com/eza-community/eza/releases/download/v0.23.5/eza_x86_64-unknown-linux-musl.tar.gz ls modern dengan tampilan pohon\n\
 procs 0.14.12 81964faf9d5cd0e9f399d5d0954fb6fe4d4d9f7d3cbec4507633df5a45b11713 procs https://github.com/dalance/procs/releases/download/v0.14.12/procs-v0.14.12-x86_64-linux.zip ps modern dengan warna dan pencarian\n\
 tokei 12.1.2 331e77046935d655dce8d97ebb943fcc7e9684586dadf3d197f3df5e760cd31b tokei https://github.com/XAMPPRocky/tokei/releases/download/v12.1.2/tokei-x86_64-unknown-linux-musl.tar.gz hitung baris kode per bahasa\n\
+cloudflared 2026.12.0 55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64 Cloudflare Tunnel\n\
+tn5250 0.18.0 3877374f0b86c4d7a52ca16b0d7886f614ccb3d3bca1ddeb1f46fac04a428a13 tn5250 https://github.com/moodjair/moorust/releases/download/tn5250-0.18.0/tn5250 terminal 5250 untuk IBM i (AS400)\n\
 ";

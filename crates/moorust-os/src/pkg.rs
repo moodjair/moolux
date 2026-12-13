@@ -17,6 +17,8 @@ const USAGE: &str = "usage:
   moorust pkg install NAME...         download, check and install into /data/bin
   moorust pkg remove NAME...
   moorust pkg info NAME
+  moorust pkg check                   fetch the newest signed list; what has a newer version
+  moorust pkg update [NAME...]        check, then upgrade what is installed
 Your own entries go in /etc/pkg.list, one per line:
   NAME VERSION SHA256 FILE-IN-ARCHIVE URL  description";
 
@@ -52,8 +54,73 @@ fn parse_line(line: &str) -> Option<Entry> {
     })
 }
 
+/// Where `check` gets the list: `pkg.list` and `pkg.list.sig` under this address.
+const SOURCE: &str = "https://github.com/moodjair/moorust/releases/download/pkg-index";
+
+/// The entries of a downloaded list and its serial, but only if `key` signed it. The first
+/// line is `moorust-pkg 1 SERIAL`; every program in it must come over HTTPS.
+fn signed_list(text: &[u8], signature: &[u8], key: &[u8]) -> Result<(u64, Vec<Entry>), String> {
+    if !crate::slots::signed_by(key, text, signature) {
+        return Err("the program list is not signed with this system's key".into());
+    }
+    let text = std::str::from_utf8(text).map_err(|_| "the program list is not text")?;
+    let mut lines = text.lines();
+    let serial = lines.next().and_then(|l| l.strip_prefix("moorust-pkg 1 ")).and_then(|n| n.parse().ok()).ok_or("this is not a program list")?;
+    Ok((serial, lines.filter_map(parse_line).filter(|e| e.url.starts_with("https://")).collect()))
+}
+
+fn key() -> Result<Vec<u8>, String> {
+    crate::slots::pinned_key().ok_or_else(|| "this system was built without an update key, so no downloaded list can be trusted".into())
+}
+
+/// The list `check` saved, checked again on every read.
+fn saved_list() -> Option<(u64, Vec<Entry>)> {
+    let dir = root().join("pkg");
+    let (text, signature) = (fs::read(dir.join(".index")).ok()?, fs::read(dir.join(".index.sig")).ok()?);
+    signed_list(&text, &signature, &key().ok()?).ok()
+}
+
+fn merge(all: &mut Vec<Entry>, newer: impl IntoIterator<Item = Entry>) {
+    for e in newer {
+        all.retain(|x| x.name != e.name);
+        all.push(e);
+    }
+}
+
+/// Fetch the signed list and keep it, unless it is older than what this system knows.
+fn refresh() -> Result<(), String> {
+    let key = key()?;
+    let source = std::env::var("MOORUST_PKG_SOURCE").unwrap_or_else(|_| SOURCE.into());
+    let dir = root().join("pkg");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {} (is the data disk mounted?)", dir.display(), e))?;
+    let (new, new_signature) = (dir.join(".index.new"), dir.join(".index.sig.new"));
+    let result = (|| {
+        download(&format!("{}/pkg.list", source), &new)?;
+        download(&format!("{}/pkg.list.sig", source), &new_signature)?;
+        let read = |p: &PathBuf| fs::read(p).map_err(|e| format!("{}: {}", p.display(), e));
+        let (serial, _) = signed_list(&read(&new)?, &read(&new_signature)?, &key)?;
+        if serial < saved_list().map_or(0, |l| l.0) {
+            return Err("the server has an older list than the one already here; keeping ours".into());
+        }
+        fs::rename(&new, dir.join(".index")).and_then(|()| fs::rename(&new_signature, dir.join(".index.sig"))).map_err(|e| e.to_string())
+    })();
+    let _ = fs::remove_file(&new);
+    let _ = fs::remove_file(&new_signature);
+    result
+}
+
+/// Installed programs whose listed version is not the installed one.
+fn behind(all: &[Entry]) -> Vec<&Entry> {
+    all.iter().filter(|e| installed(&e.name).is_some_and(|v| v != e.version)).collect()
+}
+
 fn entries() -> Vec<Entry> {
     let mut all: Vec<Entry> = INDEX.lines().filter_map(parse_line).collect();
+    if let Some((serial, newer)) = saved_list() {
+        if serial > INDEX_SERIAL {
+            merge(&mut all, newer);
+        }
+    }
     // Entries the user wrote come later and win.
     let list = std::env::var("MOORUST_PKG_LIST").unwrap_or_else(|_| "/etc/pkg.list".into());
     if let Ok(text) = fs::read_to_string(list) {
@@ -225,6 +292,31 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
             if failed.is_empty() { Ok(()) } else { Err(format!("not installed: {}", failed.join(" "))) }
         }
+        Some("check") => {
+            refresh()?;
+            let all = entries();
+            let old = behind(&all);
+            for e in &old {
+                println!("update {} {}", e.name, e.version);
+            }
+            println!("{} update(s)", old.len());
+            Ok(())
+        }
+        Some("update") => {
+            refresh()?;
+            let all = entries();
+            let mut failed = Vec::new();
+            for e in behind(&all) {
+                if args.len() > 1 && !args[1..].contains(&e.name) {
+                    continue;
+                }
+                if let Err(err) = install_one(e) {
+                    eprintln!("pkg: {}: {}", e.name, err);
+                    failed.push(e.name.clone());
+                }
+            }
+            if failed.is_empty() { Ok(()) } else { Err(format!("not updated: {}", failed.join(" "))) }
+        }
         Some("remove") => {
             if args.len() < 2 {
                 return Err(USAGE.into());
@@ -265,16 +357,35 @@ mod tests {
     }
 
     #[test]
+    fn only_a_list_signed_with_the_key_is_read() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let ours = SigningKey::from_bytes(&[7; 32]);
+        let key = ours.verifying_key().to_bytes();
+        let sha = "a".repeat(64);
+        let text = format!("moorust-pkg 1 20270101000000\nrg 2.0 {sha} rg https://x.example/rg.tar.gz a\nbad 1 {sha} bad http://x.example/bad b\n");
+        let signature = ours.sign(text.as_bytes()).to_bytes();
+        let (serial, list) = signed_list(text.as_bytes(), &signature, &key).unwrap();
+        assert_eq!((serial, list.len(), list[0].version.as_str()), (20270101000000, 1, "2.0"));
+        // Changed after signing, signed by somebody else, or not a list at all.
+        assert!(signed_list(text.replace("2.0", "3.0").as_bytes(), &signature, &key).is_err());
+        let other = SigningKey::from_bytes(&[8; 32]).sign(text.as_bytes()).to_bytes();
+        assert!(signed_list(text.as_bytes(), &other, &key).is_err());
+        let plain = "rg 2.0\n";
+        assert!(signed_list(plain.as_bytes(), &ours.sign(plain.as_bytes()).to_bytes(), &key).is_err());
+    }
+
+    #[test]
     fn built_in_index_is_pinned_and_complete() {
         let all: Vec<Entry> = INDEX.lines().filter_map(parse_line).collect();
         // Every line of the index parsed (a typo would silently drop a program).
         assert_eq!(all.len(), INDEX.lines().filter(|l| !l.trim().is_empty()).count());
-        for name in ["rg", "fd", "dust", "procs", "tokei", "hyperfine", "zoxide", "just", "gping"] {
+        for name in ["rg", "fd", "dust", "procs", "tokei", "hyperfine", "zoxide", "just", "gping", "cloudflared", "tn5250"] {
             assert!(all.iter().any(|e| e.name == name), "{} is missing", name);
         }
         for e in &all {
             assert!(e.url.starts_with("https://"), "{}: not HTTPS", e.name);
-            assert!(e.url.ends_with(".tar.gz") || e.url.ends_with(".zip"), "{}: unsupported archive", e.name);
+            // cloudflared and our tn5250 are released as the bare program, not in an archive.
+            assert!(e.url.ends_with(".tar.gz") || e.url.ends_with(".zip") || e.name == "cloudflared" || e.name == "tn5250", "{}: unsupported archive", e.name);
         }
         let mut sums: Vec<&str> = all.iter().map(|e| e.sha256.as_str()).collect();
         sums.sort();
