@@ -73,6 +73,7 @@ enum Do {
     Zone(String),
     Background(&'static str),
     PickPicture,
+    Layout(&'static str),
     LockAfter(u32),
     Mode(String),
     Scale(u32),
@@ -260,6 +261,8 @@ pub struct Settings {
     shown: String,
     /// The file chooser for a background picture, while open.
     picker: Option<Dialog>,
+    /// `classic` (also when unset) or `modern`.
+    layout: String,
     /// The Backup page: the schedule chosen (off, daily, weekly) and whether a backup on
     /// the same disk as the data is accepted.
     auto_when: String,
@@ -388,6 +391,7 @@ impl Settings {
                 let config = fs::read_to_string(format!("{}/.desk.conf", std::env::var("HOME").unwrap_or_default())).unwrap_or_default();
                 let value = |key: &str| config.lines().find_map(|l| l.strip_prefix(key).map(str::to_string)).unwrap_or_default();
                 self.night = Some(light::Schedule::parse(&value("nightlight=")));
+                self.layout = value("layout=");
                 self.strength = value("nightlight-strength=").trim().parse().unwrap_or(light::STRENGTH);
                 Vec::new()
             }
@@ -468,6 +472,10 @@ impl Settings {
                     button(&mut out, x, y, 127, name, Do::Background(name), ui::BUTTON);
                 }
                 button(&mut out, LEFT, 124, 260, "Picture...", Do::PickPicture, ui::BUTTON);
+                let modern = self.layout == "modern";
+                for (i, (label, name, on)) in [("Classic layout", "classic", !modern), ("Modern layout", "modern", modern)].into_iter().enumerate() {
+                    button(&mut out, LEFT + i as i32 * 133, 156, 127, label, Do::Layout(name), if on { ui::ACCENT } else { ui::BUTTON });
+                }
                 // Only a screen with a backlight (a laptop's, mostly) can be dimmed.
                 let at = |x: i32, y: i32, w: i32| Rect { x, y, w, h: GLYPH_H };
                 if let Some(percent) = self.brightness {
@@ -754,6 +762,10 @@ impl Settings {
             }
             Do::Background(name) => {
                 self.message = save_setting("background", name).map_or_else(|e| e, |()| "changed".into());
+            }
+            Do::Layout(name) => {
+                self.layout = name.into();
+                self.message = save_setting("layout", name).map_or_else(|e| e, |()| "changed".into());
             }
             Do::PickPicture => {
                 let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());

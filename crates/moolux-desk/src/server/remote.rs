@@ -662,7 +662,7 @@ impl State {
     /// The indicator on the physical screen while a viewer is connected.
     fn remote_banner(&self) -> ui::Rect {
         let w = BANNER.chars().count() as i32 * glyph_w() + 32;
-        ui::Rect { x: (self.screen.0 - w) / 2, y: 0, w, h: 28 }
+        ui::Rect { x: (self.screen.0 - w) / 2, y: self.top_inset(), w, h: 28 }
     }
 
     pub(super) fn draw_remote(&self, c: &mut Canvas) {

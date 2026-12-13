@@ -136,14 +136,14 @@ impl State {
     /// The switcher: a square per workspace, the current one lit, each with its windows
     /// drawn small so that it shows where things are.
     pub(super) fn draw_switcher(&self, c: &mut Canvas) {
-        let top = self.screen.1 - PANEL_H;
-        let (sw, sh) = (self.screen.0.max(1), (self.screen.1 - PANEL_H).max(1));
+        let top = self.bar_top();
+        let (sw, sh) = (self.screen.0.max(1), (self.floor() - self.top_inset()).max(1));
         let cell_h = PANEL_H - 12;
         for k in 0..COUNT {
             let x = self.switcher_left() + 4 + k as i32 * (CELL_W + CELL_GAP);
             let y = top + 6;
             let current = k == self.ext.desks.current;
-            let hover = self.pointer.1 >= top && self.pointer.0 >= x && self.pointer.0 < x + CELL_W;
+            let hover = self.on_bar(self.pointer.1) && self.pointer.0 >= x && self.pointer.0 < x + CELL_W;
             c.round(x, y, CELL_W, cell_h, 3, if current { ui::ACCENT } else if hover { 0x5a5a5a } else { 0x454545 });
             c.round(x + 1, y + 1, CELL_W - 2, cell_h - 2, 2, if current { 0x3d4a35 } else { 0x262626 });
             for w in self.windows.iter().filter(|w| w.desk == k && !w.minimized) {
@@ -152,7 +152,7 @@ impl State {
                     continue;
                 }
                 let rx = x + 2 + (w.x * (CELL_W - 4) / sw).clamp(0, CELL_W - 5);
-                let ry = y + 2 + ((w.y - super::TITLE_H) * (cell_h - 4) / sh).clamp(0, cell_h - 5);
+                let ry = y + 2 + ((w.y - self.min_y()) * (cell_h - 4) / sh).clamp(0, cell_h - 5);
                 let rw = (ww * (CELL_W - 4) / sw).clamp(2, x + CELL_W - 2 - rx);
                 let rh = ((wh + super::TITLE_H) * (cell_h - 4) / sh).clamp(2, y + cell_h - 2 - ry);
                 c.fill(rx, ry, rw, rh, if current { 0xb8c8a8 } else { 0x8a8a8a });

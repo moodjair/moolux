@@ -340,7 +340,7 @@ impl State {
         if self.greeting() {
             self.screen.1
         } else {
-            self.screen.1 - PANEL_H
+            self.floor()
         }
     }
 
@@ -573,7 +573,7 @@ impl State {
             return;
         };
         // The panel's keyboard icon stays marked while the keyboard is up.
-        if !self.greeting() {
+        if !self.greeting() && !self.is_modern() {
             if let Some(k) = QUICK.iter().position(|q| q.0 == "osk") {
                 let x = BUTTON_W + 8 + k as i32 * QUICK_W;
                 c.fill(x + 4, self.screen.1 - 6, QUICK_W - 12, 2, ui::ACCENT);

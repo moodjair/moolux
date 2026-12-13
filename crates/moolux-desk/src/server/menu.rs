@@ -11,6 +11,11 @@ use crate::panel;
 use crate::ui;
 
 const CAT_W: i32 = 130;
+/// The modern layout's grid of applications: the size of a place in it, where the search
+/// field and the first row are below the top bar.
+const CELL: (i32, i32) = (128, 112);
+const SEARCH_Y: i32 = 22;
+const GRID_Y: i32 = 82;
 const LIST_W: i32 = 220;
 pub const MENU_W: i32 = CAT_W + LIST_W;
 /// Above the entries: the user's name and the search field.
@@ -134,8 +139,35 @@ impl State {
         Layout { groups, list, rows, page_size, pages, top: self.screen.1 - PANEL_H - ITEM_H * rows as i32 }
     }
 
+    /// Every entry that matches the search, for the grid.
+    fn grid_list(&self) -> Vec<Entry> {
+        let all = &self.start_menu.entries;
+        if self.search.is_empty() {
+            return all.clone();
+        }
+        let labels: Vec<&str> = all.iter().map(|e| e.label.as_str()).collect();
+        panel::find_entries(&labels, &self.search).into_iter().map(|i| all[i].clone()).collect()
+    }
+
+    fn grid(&self) -> Grid {
+        grid(self.screen, self.grid_list().len())
+    }
+
+    /// The entry at a point of the grid, by its number.
+    fn grid_at(&self, x: i32, y: i32) -> Option<usize> {
+        let g = self.grid();
+        let first = self.start_menu.page.min(g.pages - 1) * g.per_page();
+        let (col, row) = ((x - g.left).div_euclid(CELL.0), (y - PANEL_H - GRID_Y).div_euclid(CELL.1));
+        let inside = (0..g.cols as i32).contains(&col) && (0..g.rows as i32).contains(&row);
+        inside.then(|| first + row as usize * g.cols + col as usize).filter(|&i| i < self.grid_list().len())
+    }
+
     /// Whether a point is on the open menu.
     pub(super) fn on_menu(&self, x: i32, y: i32) -> bool {
+        // The grid takes the whole screen below the top bar.
+        if self.is_modern() {
+            return y >= PANEL_H;
+        }
         x >= 0 && x < MENU_W && y >= self.menu_layout().top - HEAD && y < self.screen.1 - PANEL_H
     }
 
@@ -153,6 +185,16 @@ impl State {
 
     /// A click or tap on the menu (see `on_menu`).
     pub(super) fn menu_click(&mut self, x: i32, y: i32) {
+        if self.is_modern() {
+            let list = self.grid_list();
+            match self.grid_at(x, y).and_then(|i| list.get(i)) {
+                Some(e) => self.start(&e.clone()),
+                // A click beside the programs and the search field closes the grid.
+                None if !search_field(self.screen).has(x, y) => self.menu = false,
+                None => {}
+            }
+            return;
+        }
         let l = self.menu_layout();
         if y < l.top {
             return;
@@ -180,7 +222,7 @@ impl State {
     /// The mouse over a group shows it.
     pub(super) fn menu_hover(&mut self) {
         let (x, y) = self.pointer;
-        if !self.search.is_empty() || x >= CAT_W || !self.on_menu(x, y) {
+        if self.is_modern() || !self.search.is_empty() || x >= CAT_W || !self.on_menu(x, y) {
             return;
         }
         let l = self.menu_layout();
@@ -196,6 +238,28 @@ impl State {
     /// A key while the menu is open: Linux key codes for arrows, Enter and Backspace;
     /// anything typed searches.
     pub(super) fn menu_key(&mut self, code: u32, typed: &str) {
+        if self.is_modern() {
+            // Arrows walk the grid: across by one, up and down by a row.
+            let (g, count) = (self.grid(), self.grid_list().len());
+            let step = match code {
+                105 => Some(-1),
+                106 => Some(1),
+                103 => Some(-(g.cols as isize)),
+                108 => Some(g.cols as isize),
+                _ => None,
+            };
+            if let Some(step) = step.filter(|_| count > 0) {
+                self.start_menu.chosen = (self.start_menu.chosen as isize + step).rem_euclid(count as isize) as usize;
+                self.start_menu.page = self.start_menu.chosen / g.per_page();
+                return;
+            }
+            if let 28 | 96 = code {
+                if let Some(e) = self.grid_list().get(self.start_menu.chosen).cloned() {
+                    self.start(&e);
+                }
+                return;
+            }
+        }
         let l = self.menu_layout();
         let count = l.list.len();
         match code {
@@ -229,7 +293,60 @@ impl State {
         }
     }
 
+    /// The wheel over the open grid turns its pages; false for the classic menu.
+    pub(super) fn grid_wheel(&mut self, steps: i32) -> bool {
+        if !self.menu || !self.is_modern() {
+            return false;
+        }
+        let g = self.grid();
+        self.start_menu.page = (self.start_menu.page as i64 + steps.signum() as i64).clamp(0, g.pages as i64 - 1) as usize;
+        self.start_menu.chosen = self.start_menu.page * g.per_page();
+        true
+    }
+
+    fn draw_grid(&self, c: &mut Canvas) {
+        let (w, h) = self.screen;
+        // What is behind stays, dimmed.
+        c.shade(0, PANEL_H, w, h - PANEL_H, 205);
+        let field = search_field(self.screen);
+        c.round(field.x, field.y, field.w, field.h, 16, if self.search.is_empty() { 0x565656 } else { ui::ACCENT });
+        c.round(field.x + 1, field.y + 1, field.w - 2, field.h - 2, 15, ui::FIELD);
+        let text_y = field.y + (field.h - GLYPH_H) / 2;
+        if self.search.is_empty() {
+            c.text(field.x + 16, text_y, "Type to search", ui::DIM);
+        } else {
+            c.text(field.x + 16, text_y, &format!("{}_", self.search), ui::TEXT);
+        }
+        let list = self.grid_list();
+        let g = self.grid();
+        let page = self.start_menu.page.min(g.pages - 1);
+        let over = self.grid_at(self.pointer.0, self.pointer.1);
+        if list.is_empty() {
+            c.text((w - crate::canvas::text_width("Nothing found")) / 2, PANEL_H + GRID_Y + 20, "Nothing found", ui::DIM);
+        }
+        for (k, e) in list.iter().enumerate().skip(page * g.per_page()).take(g.per_page()) {
+            let at = k - page * g.per_page();
+            let (x, y) = (g.left + (at % g.cols) as i32 * CELL.0, PANEL_H + GRID_Y + (at / g.cols) as i32 * CELL.1);
+            if k == self.start_menu.chosen || over == Some(k) {
+                c.round(x + 4, y + 2, CELL.0 - 8, CELL.1 - 6, 10, 0x4a5a40);
+            }
+            ui::icon(c, icon(&e.args), x + (CELL.0 - 64) / 2, y + 10, 64);
+            let label = ui::clip(&e.label, ((CELL.0 - 8) / crate::canvas::glyph_w()) as usize);
+            c.text(x + (CELL.0 - crate::canvas::text_width(&label)) / 2, y + 82, &label, 0xffffff);
+        }
+        // A dot for each page.
+        if g.pages > 1 {
+            for p in 0..g.pages {
+                let x = w / 2 - g.pages as i32 * 8 + p as i32 * 16 + 8;
+                c.circle(x, h - 14, 4, if p == page { 0xffffff } else { 0x6a6a6a });
+            }
+        }
+    }
+
     pub(super) fn draw_menu(&self, c: &mut Canvas) {
+        if self.is_modern() {
+            return self.draw_grid(c);
+        }
         let l = self.menu_layout();
         let (top, panel) = (l.top, self.screen.1 - PANEL_H);
         c.shadow(0, top - HEAD, MENU_W, panel - top + HEAD, 10);
@@ -298,6 +415,30 @@ impl State {
     }
 }
 
+struct Grid {
+    cols: usize,
+    rows: usize,
+    pages: usize,
+    left: i32,
+}
+
+impl Grid {
+    fn per_page(&self) -> usize {
+        self.cols * self.rows
+    }
+}
+
+fn grid(screen: (i32, i32), count: usize) -> Grid {
+    let cols = ((screen.0 - 40) / CELL.0).clamp(1, 7) as usize;
+    let rows = ((screen.1 - PANEL_H - GRID_Y - 30) / CELL.1).max(1) as usize;
+    Grid { cols, rows, pages: count.div_ceil(cols * rows).max(1), left: (screen.0 - cols as i32 * CELL.0) / 2 }
+}
+
+fn search_field(screen: (i32, i32)) -> ui::Rect {
+    let w = 360.min(screen.0 - 20);
+    ui::Rect { x: (screen.0 - w) / 2, y: PANEL_H + SEARCH_Y, w, h: 32 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,6 +457,17 @@ mod tests {
             let first = panel::find_entries(&labels, typed).first().map(|&i| MENU[i].0);
             assert_eq!(first, Some(wanted), "typed {}", typed);
         }
+    }
+
+    #[test]
+    fn the_grid_fits_the_screen_and_holds_everything() {
+        for screen in [(640, 480), (1280, 800), (1920, 1080)] {
+            let g = grid(screen, 40);
+            assert!(g.left >= 0 && g.left + g.cols as i32 * CELL.0 <= screen.0);
+            assert!(PANEL_H + GRID_Y + g.rows as i32 * CELL.1 <= screen.1);
+            assert!(g.pages * g.per_page() >= 40 && (g.pages - 1) * g.per_page() < 40);
+        }
+        assert_eq!(grid((1280, 800), 0).pages, 1);
     }
 
     #[test]

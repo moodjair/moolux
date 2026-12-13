@@ -29,7 +29,7 @@
   - `crates/moolux-desk/src/settings.rs` and `crates/moolux-desk/src/server.rs`: allow `background=` in `~/.desk.conf` / `/etc/desk.conf` to select a built-in default MooLux 7.0 wallpaper, one of the 5 solid colors, or a user PNG/JPEG file decoded and scaled to screen size via `moolux-picture` (cached in `State`). Add a file picker in Settings → Screen and a **"Set as Background"** action on image files in `desk files` (`files.rs`) and `desk view` (`viewer.rs`).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-05] Desktop Layout Switcher: Classic (Cinnamon) vs. Modern (GNOME / COSMIC) (`moolux-desk`)**
+- [x] **[Q-05] Desktop Layout Switcher: Classic (Cinnamon) vs. Modern (GNOME / COSMIC) (`moolux-desk`)**
   - Add `layout=classic|modern` in `~/.desk.conf` / `/etc/desk.conf` with a live toggle in Settings → Screen.
   - `classic` (default): current bottom panel, 2-column bottom-left Start menu, taskbar window list, desktop icons.
   - `modern`: slim Top Bar (`Activities / Apps` on left, centered Clock/Calendar + Notification bell, status indicators on right), centered Floating Bottom Dock (pinned favorites + running windows with active indicator dot), and Fullscreen App Grid on `Super` / `Activities` (dimmed screen with centered search bar and 64px icon grid).

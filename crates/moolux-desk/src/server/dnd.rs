@@ -13,7 +13,7 @@ use wayland_server::protocol::wl_data_device_manager::DndAction;
 use wayland_server::protocol::{wl_data_offer, wl_data_source, wl_surface};
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource, WEnum};
 
-use super::{frame, State, SurfaceData, PANEL_H};
+use super::{frame, State, SurfaceData};
 use crate::canvas::Canvas;
 use crate::ui;
 
@@ -140,7 +140,7 @@ impl State {
             return self.end_drag();
         }
         let (x, y) = self.pointer;
-        let under = if y >= self.screen.1 - PANEL_H { None } else { self.hit(x, y) };
+        let under = if self.on_shell(x, y) { None } else { self.hit(x, y) };
         // A drag without a source stays inside its own application.
         let internal = drag.source.is_none();
         let origin = drag.origin.clone();

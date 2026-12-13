@@ -25,6 +25,7 @@ mod dnd;
 mod primary;
 mod proto;
 pub(crate) mod remote;
+mod shell;
 mod touch;
 mod workspace;
 
@@ -241,6 +242,8 @@ struct State {
     /// The network popup's contents and its background `wifi` commands.
     wifi: panel::WifiView,
     backdrop: crate::wallpaper::Backdrop,
+    /// `layout=modern` in the settings.
+    modern: bool,
     /// A finger or button is dragging the volume slider; when the level was last sent.
     sliding: bool,
     slid: Instant,
@@ -363,7 +366,7 @@ impl State {
     /// The window whose edges a point takes hold of, and which edges. Windows above hide
     /// the ones below; fixed and maximized windows have no edges.
     fn edge_hit(&self, x: i32, y: i32) -> Option<(usize, u8)> {
-        if self.greeting() || self.menu || self.selecting.is_some() || self.popup.is_some() || !self.ext.popups.is_empty() || y >= self.screen.1 - PANEL_H {
+        if self.greeting() || self.menu || self.selecting.is_some() || self.popup.is_some() || !self.ext.popups.is_empty() || self.on_shell(x, y) {
             return None;
         }
         let band = if self.touch { touch::TOUCH_BAND } else { touch::BAND };
@@ -415,13 +418,13 @@ impl State {
 
     /// The room for a window's content: the screen less the panel and the title bar.
     fn room(&self) -> (i32, i32) {
-        (self.screen.0, self.screen.1 - PANEL_H - TITLE_H)
+        (self.screen.0, self.floor() - self.min_y())
     }
 
     /// What a window is given back after being maximized: never larger than the screen.
     fn remembered(&self, x: i32, y: i32, w: i32, h: i32) -> (i32, i32, i32, i32) {
         let (w, h) = touch::fit((w, h), self.room()).unwrap_or((w, h));
-        let (x, y) = touch::placed((x, y), (w, h), self.screen, TITLE_H, PANEL_H);
+        let (x, y) = touch::placed((x, y), (w, h), self.screen, self.min_y(), self.bottom_inset());
         (x, y, w, h)
     }
 
@@ -436,8 +439,9 @@ impl State {
             }
             size = fit;
         }
+        let (min_y, panel) = (self.min_y(), self.bottom_inset());
         let w = &mut self.windows[i];
-        (w.x, w.y) = touch::placed((w.x, w.y), size, self.screen, TITLE_H, PANEL_H);
+        (w.x, w.y) = touch::placed((w.x, w.y), size, self.screen, min_y, panel);
     }
 
     fn toggle_maximized(&mut self, i: usize) {
@@ -449,6 +453,7 @@ impl State {
         let (ww, wh) = Self::size_of(&self.windows[i].surface);
         let screen = self.screen;
         let remembered = self.remembered(self.windows[i].x, self.windows[i].y, ww, wh);
+        let (min_y, floor) = (self.min_y(), self.floor());
         let w = &mut self.windows[i];
         let (width, height) = match w.restore.take() {
             Some((x, y, width, height)) => {
@@ -457,8 +462,8 @@ impl State {
             }
             None => {
                 w.restore = Some(remembered);
-                (w.x, w.y) = (0, TITLE_H);
-                (screen.0, screen.1 - PANEL_H - TITLE_H)
+                (w.x, w.y) = (0, min_y);
+                (screen.0, floor - min_y)
             }
         };
         self.ask_size(i, width, height);
@@ -475,11 +480,12 @@ impl State {
             return;
         }
         let (ww, wh) = Self::size_of(&self.windows[i].surface);
-        let (width, height) = (self.screen.0 / 2, self.screen.1 - PANEL_H - TITLE_H);
+        let min_y = self.min_y();
+        let (width, height) = (self.screen.0 / 2, self.floor() - min_y);
         let remembered = self.remembered(self.windows[i].x, self.windows[i].y, ww, wh);
         let w = &mut self.windows[i];
         w.restore.get_or_insert(remembered);
-        (w.x, w.y) = (if side == 0 { 0 } else { width }, TITLE_H);
+        (w.x, w.y) = (if side == 0 { 0 } else { width }, min_y);
         self.ask_size(i, width, height);
     }
 
@@ -508,16 +514,16 @@ impl State {
 
     /// The status area at the right end of the panel.
     fn right_w(&self) -> i32 {
-        LINK_W + SOUND_W + if self.battery.is_some() { BATTERY_W } else { 0 } + if self.bluetooth.is_some() { panel::BT_W } else { 0 }
+        self.link_w() + SOUND_W + if self.battery.is_some() { BATTERY_W } else { 0 } + if self.bluetooth.is_some() { panel::BT_W } else { 0 }
     }
 
     /// The menu's entries that match what was typed.
     fn popup_rect(&self, p: Popup) -> ui::Rect {
-        let (w, h) = self.screen;
-        let top = h - PANEL_H;
-        match p {
+        let (w, _) = self.screen;
+        let top = self.floor();
+        let classic = match p {
             Popup::Calendar(..) => ui::Rect { x: w - 274, y: top - 270, w: 268, h: 264 },
-            Popup::Volume(..) => ui::Rect { x: (w - LINK_W - SOUND_W - 110).max(0), y: top - 140, w: 260, h: 134 },
+            Popup::Volume(..) => ui::Rect { x: (w - self.link_w() - SOUND_W - 110).max(0), y: top - 140, w: 260, h: 134 },
             Popup::Network => {
                 let h = NET_ACTIONS + 2 * POP_ROW + 6;
                 ui::Rect { x: (w - NET_W - 6).max(0), y: (top - h - 6).max(0), w: NET_W, h }
@@ -531,7 +537,16 @@ impl State {
                 let h = NOTE_LIST + rows * POP_ROW + 6 + POP_ROW + 8;
                 ui::Rect { x: (w - NOTE_W - 6).max(0), y: (top - h - 6).max(0), w: NOTE_W.min(w), h }
             }
-            Popup::Clips => self.clips_rect(),
+            Popup::Clips => return self.clips_rect(),
+        };
+        if !self.is_modern() {
+            return classic;
+        }
+        // Under the top bar: what belongs to the clock in the middle, the rest at the right.
+        match p {
+            Popup::Desktop(..) => ui::Rect { y: classic.y.max(PANEL_H), ..classic },
+            Popup::Calendar(..) | Popup::Notes => ui::Rect { x: (w - classic.w) / 2, y: PANEL_H + 6, ..classic },
+            _ => ui::Rect { y: PANEL_H + 6, ..classic },
         }
     }
 
@@ -678,7 +693,7 @@ impl State {
             return false;
         }
         let (x, y) = self.pointer;
-        let (w, top) = (self.screen.0, self.screen.1 - PANEL_H);
+        let w = self.screen.0;
         let step = |level: u32| (level as i32 - steps * 5).clamp(0, 100) as u32;
         match self.popup {
             Some(Popup::Volume(level, muted)) => self.set_volume(step(level), muted),
@@ -692,7 +707,7 @@ impl State {
                 self.notes_top = (self.notes_top as i64 + steps as i64).clamp(0, most) as usize;
             }
             // Over the speaker: read the level once; the popup it opens then keeps it.
-            _ if y >= top && x >= w - LINK_W - SOUND_W - 6 && x < w - LINK_W - 6 => {
+            _ if self.on_bar(y) && x >= w - self.link_w() - SOUND_W - 6 && x < w - self.link_w() - 6 => {
                 let (level, muted) = panel::volume().unwrap_or((0, false));
                 self.set_volume(step(level), muted);
             }
@@ -720,6 +735,15 @@ impl State {
     fn icon_at(&self, x: i32, y: i32) -> Option<usize> {
         let (col, row) = ((x - 16) / ICON_W, (y - 16) / ICON_H);
         (x >= 16 && y >= 16 && col == 0 && (row as usize) < ICONS.len()).then_some(row as usize)
+    }
+
+    /// The active window's button puts it away; any other brings it up.
+    fn task_click(&mut self, i: usize) {
+        if !self.windows[i].minimized && self.focus.as_ref() == Some(&self.windows[i].surface) {
+            self.minimize(i);
+        } else {
+            self.activate(i);
+        }
     }
 
     fn activate(&mut self, i: usize) {
@@ -818,9 +842,10 @@ impl State {
     fn resized(&mut self, screen: (i32, i32)) {
         self.screen = screen;
         self.pointer = (self.pointer.0.min(screen.0 - 1), self.pointer.1.min(screen.1 - 1));
+        let (min_y, floor) = (self.min_y(), self.floor());
         for i in 0..self.windows.len() {
             let w = &mut self.windows[i];
-            (w.x, w.y) = (w.x.clamp(0, (screen.0 - 80).max(0)), w.y.clamp(TITLE_H, (screen.1 - PANEL_H - 40).max(TITLE_H)));
+            (w.x, w.y) = (w.x.clamp(0, (screen.0 - 80).max(0)), w.y.clamp(min_y, (floor - 40).max(min_y)));
             if w.restore.take().is_some() {
                 self.ask_size(i, MIN_W.max(screen.0 * 2 / 3), MIN_H.max(screen.1 / 2));
             }
@@ -839,7 +864,9 @@ impl State {
                 }
                 // The brightness the user chose last time; the night light follows their settings.
                 let brightness = setting(Some(&s.user.home), "brightness=").and_then(|v| v.trim().parse().ok());
+                let layout = setting(Some(&s.user.home), "layout=").unwrap_or_default();
                 self.session = Some(s);
+                self.set_layout(&layout);
                 if let Some(percent) = brightness {
                     self.set_brightness(percent, false);
                 }
@@ -1003,7 +1030,7 @@ impl State {
                     }
                 }
             }
-            let limit = self.screen.1 - PANEL_H;
+            let (limit, min_y) = (self.floor(), self.min_y());
             self.snap = match (x, y) {
                 (x, _) if x <= 2 => Some(0),
                 (x, _) if x >= self.screen.0 - 3 => Some(2),
@@ -1014,14 +1041,14 @@ impl State {
             if let Some(w) = self.windows.iter_mut().find(|w| w.surface == surface) {
                 // Some of the title bar always stays on the screen, to take it back by.
                 let width = Self::size_of(&w.surface).0.max(MIN_W);
-                (w.x, w.y) = ((x - dx).clamp(80 - width, screen_w - 80), (y - dy).clamp(TITLE_H, limit));
+                (w.x, w.y) = ((x - dx).clamp(80 - width, screen_w - 80), (y - dy).clamp(min_y, limit.max(min_y)));
             }
             return;
         }
         if let Some(r) = self.resize.clone() {
             if let Some(i) = self.windows.iter().position(|w| w.surface == r.surface) {
                 let (dx, dy) = (x - r.from.0, y - r.from.1);
-                let size = touch::resized(r.edges, r.start, dx, dy, (MIN_W, MIN_H), self.screen.1 - PANEL_H, TITLE_H);
+                let size = touch::resized(r.edges, r.start, dx, dy, (MIN_W, MIN_H), self.floor(), self.min_y());
                 if size != r.asked {
                     self.resize = Some(Resize { asked: size, ..r });
                     self.ask_size(i, size.0, size.1);
@@ -1031,7 +1058,7 @@ impl State {
         }
         let target = if self.held {
             self.inside.clone()
-        } else if self.menu || y >= self.screen.1 - PANEL_H || self.osk_covers(x, y) {
+        } else if self.menu || self.on_shell(x, y) || self.osk_covers(x, y) {
             None
         } else {
             self.hit(x, y).map(|h| h.0)
@@ -1141,35 +1168,41 @@ impl State {
                 return self.menu_click(x, y);
             }
             self.menu = false;
-            if x < BUTTON_W && y >= self.screen.1 - PANEL_H {
+            if x < self.start_w() && self.on_bar(y) {
                 return;
             }
         }
-        if y >= self.screen.1 - PANEL_H {
-            if x < BUTTON_W {
+        if self.is_modern() && self.dock().0.has(x, y) {
+            if code == 0x110 {
+                self.dock_click(x);
+            }
+            return;
+        }
+        if self.on_bar(y) {
+            if x < self.start_w() {
                 self.open_menu();
             } else {
                 let w = self.screen.0;
                 let opened = |p: Popup| closed == Some(std::mem::discriminant(&p));
-                if x >= w - 50 {
+                if x >= self.clock_x() && x < self.clock_x() + 50 {
                     let (year, month, _) = panel::today();
                     let p = Popup::Calendar(year, month);
                     self.popup = (!opened(p)).then_some(p);
                     return;
                 }
-                if x >= w - 50 - BELL_W {
+                if x >= self.bell_x() && x < self.clock_x() {
                     if !opened(Popup::Notes) {
                         self.open_notes();
                     }
                     return;
                 }
-                if x >= w - LINK_W - 6 {
+                if x >= w - self.link_w() - 6 {
                     if !opened(Popup::Network) {
                         self.open_network();
                     }
                     return;
                 }
-                if x >= w - LINK_W - SOUND_W - 6 {
+                if x >= w - self.link_w() - SOUND_W - 6 {
                     let p = Popup::Volume(0, false);
                     if !opened(p) {
                         let (level, muted) = panel::volume().unwrap_or((0, false));
@@ -1188,6 +1221,9 @@ impl State {
                     self.launch(&["settings", "Power"]);
                     return;
                 }
+                if self.is_modern() {
+                    return;
+                }
                 if x < self.tasks_left() {
                     let k = (x - BUTTON_W - 8) / QUICK_W;
                     if let Some(q) = QUICK.get(k as usize) {
@@ -1197,12 +1233,7 @@ impl State {
                 }
                 let at = (x - self.tasks_left()) / self.task_width().max(1);
                 if let Some(&i) = self.tasks().get(at as usize) {
-                    // The active window's button puts it away; any other brings it up.
-                    if !self.windows[i].minimized && self.focus.as_ref() == Some(&self.windows[i].surface) {
-                        self.minimize(i);
-                    } else {
-                        self.activate(i);
-                    }
+                    self.task_click(i);
                 }
             }
             return;
@@ -1221,7 +1252,7 @@ impl State {
                 return;
             }
             // A double click on a desktop icon starts it.
-            if let Some(k) = self.icon_at(x, y) {
+            if let Some(k) = self.icon_at(x, y).filter(|_| !self.is_modern()) {
                 if self.clicked_icon.is_some_and(|(j, t)| j == k && t.elapsed().as_millis() < 600) {
                     self.clicked_icon = None;
                     self.launch(ICONS[k].1);
@@ -1476,7 +1507,7 @@ impl State {
 
     fn wheel(&mut self, steps: i32) {
         // Over the speaker or an open popup, the wheel belongs to the panel.
-        if self.panel_wheel(steps) {
+        if self.grid_wheel(steps) || self.panel_wheel(steps) {
             self.dirty = true;
             return;
         }
@@ -1510,7 +1541,7 @@ impl State {
             && self.selecting.is_none()
             && !self.menu
             && self.popup.is_none()
-            && y < self.screen.1 - PANEL_H
+            && !self.on_shell(x, y)
             && self.edge_hit(x, y).is_none()
             && self.window_at(x, y).is_none_or(|(_, title)| !title);
         if !waits {
@@ -1601,7 +1632,7 @@ impl State {
     }
 
     fn draw(&mut self, c: &mut Canvas) {
-        let (w, h) = self.screen;
+        let w = self.screen.0;
         let home = self.session.as_ref().map(|x| x.user.home.as_str());
         let chosen = crate::wallpaper::Choice::parse(&setting(home, "background=").unwrap_or_default());
         self.backdrop.draw(c, chosen, self.session.as_ref());
@@ -1615,7 +1646,9 @@ impl State {
             self.draw_pointer(c);
             return;
         }
-        for (k, (label, _, kind)) in ICONS.iter().enumerate() {
+        // The modern desktop is left clear.
+        let icons = if self.is_modern() { &[][..] } else { &ICONS[..] };
+        for (k, (label, _, kind)) in icons.iter().enumerate() {
             let (x, y) = (16, 16 + k as i32 * ICON_H);
             if self.clicked_icon.is_some_and(|(j, _)| j == k) {
                 c.round(x + 4, y, ICON_W - 8, ICON_H - 6, 6, 0x4a5a40);
@@ -1678,57 +1711,62 @@ impl State {
             }
         }
         self.draw_popups(c);
-        let top = h - PANEL_H;
+        let (top, modern) = (self.bar_top(), self.is_modern());
         c.fill(0, top, w, PANEL_H, 0x2f2f2f);
-        c.fill(0, top, w, 1, 0x454545);
-        let on_menu = self.menu || (self.pointer.1 >= top && self.pointer.0 < BUTTON_W);
+        c.fill(0, if modern { PANEL_H - 1 } else { top }, w, 1, 0x454545);
+        let on_menu = self.menu || (self.on_bar(self.pointer.1) && self.pointer.0 < self.start_w());
         if on_menu {
-            c.round(4, top + 4, BUTTON_W - 8, PANEL_H - 8, 4, 0x474747);
+            c.round(4, top + 4, self.start_w() - 8, PANEL_H - 8, 4, 0x474747);
         }
-        // The Mint leaf: a green disc with a white bar.
-        c.circle(20, top + PANEL_H / 2, 9, ui::ACCENT);
-        c.fill(16, top + 12, 3, 11, 0xffffff);
-        c.fill(16, top + 20, 9, 3, 0xffffff);
-        c.text(34, top + 9, "Menu", 0xdadada);
-        for (k, (_, kind)) in QUICK.iter().enumerate() {
-            let x = BUTTON_W + 8 + k as i32 * QUICK_W;
-            if self.pointer.1 >= top && self.pointer.0 >= x && self.pointer.0 < x + QUICK_W - 4 {
-                c.round(x, top + 4, QUICK_W - 4, PANEL_H - 8, 4, 0x474747);
+        if modern {
+            c.text((self.start_w() - crate::canvas::text_width("Activities")) / 2, top + 9, "Activities", 0xdadada);
+        } else {
+            // The Mint leaf: a green disc with a white bar.
+            c.circle(20, top + PANEL_H / 2, 9, ui::ACCENT);
+            c.fill(16, top + 12, 3, 11, 0xffffff);
+            c.fill(16, top + 20, 9, 3, 0xffffff);
+            c.text(34, top + 9, "Menu", 0xdadada);
+            for (k, (_, kind)) in QUICK.iter().enumerate() {
+                let x = BUTTON_W + 8 + k as i32 * QUICK_W;
+                if self.pointer.1 >= top && self.pointer.0 >= x && self.pointer.0 < x + QUICK_W - 4 {
+                    c.round(x, top + 4, QUICK_W - 4, PANEL_H - 8, 4, 0x474747);
+                }
+                ui::icon(c, kind, x + 5, top + 7, 20);
             }
-            ui::icon(c, kind, x + 5, top + 7, 20);
-        }
-        let task = self.task_width();
-        for (k, i) in self.tasks().into_iter().enumerate() {
-            let win = &self.windows[i];
-            let x = self.tasks_left() + k as i32 * task;
-            let active = self.focus.as_ref() == Some(&win.surface);
-            if active {
-                c.round(x, top + 4, task - 6, PANEL_H - 8, 4, 0x474747);
-                c.fill(x + 4, top + PANEL_H - 6, task - 14, 2, ui::ACCENT);
-            } else if !win.minimized {
-                c.round(x, top + 4, task - 6, PANEL_H - 8, 4, 0x3a3a3a);
+            let task = self.task_width();
+            for (k, i) in self.tasks().into_iter().enumerate() {
+                let win = &self.windows[i];
+                let x = self.tasks_left() + k as i32 * task;
+                let active = self.focus.as_ref() == Some(&win.surface);
+                if active {
+                    c.round(x, top + 4, task - 6, PANEL_H - 8, 4, 0x474747);
+                    c.fill(x + 4, top + PANEL_H - 6, task - 14, 2, ui::ACCENT);
+                } else if !win.minimized {
+                    c.round(x, top + 4, task - 6, PANEL_H - 8, 4, 0x3a3a3a);
+                }
+                let title: String = win.title.chars().take(((task - 20) / glyph_w()).max(0) as usize).collect();
+                c.text(x + 8, top + 9, &title, if win.minimized { 0x8a8a8a } else { 0xdadada });
             }
-            let title: String = win.title.chars().take(((task - 20) / glyph_w()).max(0) as usize).collect();
-            c.text(x + 8, top + 9, &title, if win.minimized { 0x8a8a8a } else { 0xdadada });
         }
-        let hover = |from: i32, to: i32| self.pointer.1 >= top && self.pointer.0 >= from && self.pointer.0 < to;
-        if hover(w - 50, w) {
-            c.round(w - 52, top + 4, 50, PANEL_H - 8, 4, 0x474747);
+        let hover = |from: i32, to: i32| self.on_bar(self.pointer.1) && self.pointer.0 >= from && self.pointer.0 < to;
+        let (clock, link) = (self.clock_x(), self.link_w());
+        if hover(clock, clock + 50) {
+            c.round(clock - 2, top + 4, 50, PANEL_H - 8, 4, 0x474747);
         }
         // The icon of an open popup stays lit, as it does under the pointer.
         let open = |p: Popup| self.popup.is_some_and(|q| std::mem::discriminant(&q) == std::mem::discriminant(&p));
-        if hover(w - LINK_W - SOUND_W - 6, w - LINK_W - 6) || open(Popup::Volume(0, false)) {
-            c.round(w - LINK_W - SOUND_W + 4, top + 4, SOUND_W - 12, PANEL_H - 8, 4, 0x474747);
+        if hover(w - link - SOUND_W - 6, w - link - 6) || open(Popup::Volume(0, false)) {
+            c.round(w - link - SOUND_W + 4, top + 4, SOUND_W - 12, PANEL_H - 8, 4, 0x474747);
         }
-        if hover(w - LINK_W - 6, w - 50 - BELL_W) || open(Popup::Network) {
-            c.round(w - LINK_W - 4, top + 4, LINK_W - 48 - BELL_W, PANEL_H - 8, 4, 0x474747);
+        if hover(w - link - 6, w - link + LINK_W - 50 - BELL_W) || open(Popup::Network) {
+            c.round(w - link - 4, top + 4, LINK_W - 48 - BELL_W, PANEL_H - 8, 4, 0x474747);
         }
-        let bell = w - 50 - BELL_W;
-        if hover(bell, w - 50) || open(Popup::Notes) {
+        let bell = self.bell_x();
+        if hover(bell, clock) || open(Popup::Notes) {
             c.round(bell, top + 4, BELL_W - 2, PANEL_H - 8, 4, 0x474747);
         }
         draw_bell(c, bell + 7, top + 8, self.history.quiet, self.history.unread() > 0);
-        c.text(w - 10 - self.clock.len() as i32 * glyph_w(), top + 9, &self.clock, 0xdadada);
+        c.text(clock + 40 - self.clock.len() as i32 * glyph_w(), top + 9, &self.clock, 0xdadada);
         self.draw_switcher(c);
         if let Some((level, charging)) = self.battery {
             // A battery outline filled to its charge; red when low.
@@ -1746,7 +1784,7 @@ impl State {
         }
         // Network: WiFi bars lit by the signal, or a wired plug; the warning colour when
         // joined but the router does not answer, red when offline.
-        let nx = w - LINK_W;
+        let nx = w - link;
         let colour = match self.link {
             panel::Link::Wifi | panel::Link::Wired => 0xdadada,
             panel::Link::NoRouter => ui::NOTE,
@@ -1773,13 +1811,16 @@ impl State {
         }
         c.text(nx + 24, top + 9, self.link.label(), colour);
         // Sound: a speaker.
-        let sx = w - LINK_W - SOUND_W + 14;
+        let sx = w - link - SOUND_W + 14;
         c.fill(sx, top + 13, 4, 8, 0xdadada);
         for k in 0..6 {
             c.fill(sx + 4 + k, top + 13 - k, 1, 8 + 2 * k, 0xdadada);
         }
         c.fill(sx + 13, top + 12, 2, 10, 0xdadada);
         c.fill(sx + 17, top + 9, 2, 16, 0xdadada);
+        if modern {
+            self.draw_dock(c);
+        }
         self.draw_osk(c);
         if self.menu {
             self.draw_menu(c);
@@ -1987,7 +2028,7 @@ impl State {
     fn draw_notes(&self, c: &mut Canvas) {
         for (i, (text, _)) in self.notes.iter().enumerate() {
             let width = text.chars().count() as i32 * glyph_w() + 40;
-            let r = ui::Rect { x: self.screen.0 - width - 12, y: 12 + i as i32 * 44, w: width, h: 36 };
+            let r = ui::Rect { x: self.screen.0 - width - 12, y: self.top_inset() + 12 + i as i32 * 44, w: width, h: 36 };
             c.shadow(r.x, r.y, r.w, r.h, 8);
             c.round(r.x - 1, r.y - 1, r.w + 2, r.h + 2, 7, ui::BORDER);
             c.round(r.x, r.y, r.w, r.h, 6, 0x2f2f2f);
@@ -2453,6 +2494,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         signal: None,
         wifi: panel::WifiView::default(),
         backdrop: Default::default(),
+        modern: false,
         sliding: false,
         slid: Instant::now(),
         screen_locked: false,
@@ -2611,6 +2653,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             let home = state.session.as_ref().map(|s| s.user.home.clone());
             let value = |key| setting(home.as_deref(), key).unwrap_or_default();
             crate::keys::set_layout(&value("keyboard="));
+            state.set_layout(&value("layout="));
             if output.configure(&value("mode="), value("scale=").parse().unwrap_or(1)) {
                 screen = (output.width, output.height);
                 back = vec![0; (screen.0 * screen.1) as usize];

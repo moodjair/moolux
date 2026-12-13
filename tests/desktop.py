@@ -359,6 +359,29 @@ def desktop():
         shown = corner('wallpaper-again')
         check('and the built-in one comes back', shown == built_in, '%s, was %s' % (shown, built_in))
 
+        # The modern layout: a bar at the top, a dock below, a grid of applications on Super.
+        def top_bar(name):
+            width, _, pixels = screen(name)
+            at = (10 * width + width // 4) * 3
+            return tuple(pixels[at:at + 3])
+
+        type_text('echo layout=modern > .desk.conf\n', 10)
+        check('modern layout: the bar moves to the top', top_bar('modern') == (47, 47, 47), '%s' % (top_bar('modern'),))
+        type_text('rm -f /tmp/grid-ran\n', 2)
+        key('meta_l', wait=3)
+        screen('modern-grid')
+        type_text('calc\n', 6)
+        # The quotes keep the words searched for out of the command's own echo.
+        expect(vm, 'modern layout: a program starts from the grid',
+               "cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -q 'exe cal[c]' && echo grid-\"\"ok", 'grid-ok')
+        screen('modern-calc')
+        key('alt-f4')
+        type_text('desk settings Screen &\n', 5)
+        screen('modern-settings')
+        key('alt-f4')
+        type_text('rm .desk.conf\n', 10)
+        check('and the classic layout comes back', top_bar('classic') != (47, 47, 47), '%s' % (top_bar('classic'),))
+
         for name in ('tasks', 'network', 'logs'):
             type_text('desk %s &\n' % name, 5)
             screen(name)
