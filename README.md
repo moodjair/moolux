@@ -503,7 +503,7 @@ tanda tangan atau checksum-nya:
 
 - **Python, Git, Node.js**, **Claude Code**, **Antigravity CLI (agy)**: lewat `moorust dev`,
   disimpan di `/data/dev`.
-- **ArtCraft Launcher**, **VS Code**, **Remmina**, **VLC**, **OnlyOffice**: dipasang ke Debian
+- **ArtCraft Launcher**, **VS Code**, **Remmina**, **VLC**, **OnlyOffice**, **Firefox** (ESR), **tn5250j** (terminal 5250 untuk IBM i/AS400, butuh Java): dipasang ke Debian
   tersendiri di `/data/apps` (overlay di atas bundel Chromium, jadi Chromium harus ada dulu).
 
 VLC dan OnlyOffice hanya bisa tampil lewat X11, jadi berjalan di Xwayland (satu jendela). Window manager di dalamnya (openbox) tidak menggambar bingkai dan memenuhkan jendela program ke seluruh layar Xwayland, jadi tidak ada bingkai hitam atau bilah judul kedua; judul jendela diambil dari nama program (`MOORUST_TITLE`), bukan "Xwayland on :10". Program
