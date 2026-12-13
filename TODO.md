@@ -21,7 +21,7 @@
   - `crates/moolux-os/src/crypt.rs`: loop `libc::getrandom` on `EINTR` / short reads (matching `crates/moolux-web/src/session.rs`) and zeroize the Argon2id derived key bytes after initializing `ChaCha20Poly1305`.
   - *Verify:* `cargo test -p moolux-wifi -p moolux-os --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-03] Distinct App Icons for All Software Add-ons (`moolux-desk`)**
+- [x] **[Q-03] Distinct App Icons for All Software Add-ons (`moolux-desk`)**
   - `crates/moolux-desk/src/ui.rs` (`pub fn icon`) and `crates/moolux-desk/src/server/menu.rs` (`fn icon`): add distinct icons for `vscode`, `onlyoffice`, `antigravity`, `artcraft`, `chrome`, `chromium`, `firefox`, `vlc`, `remmina`, and `tn5250j` so add-ons no longer fall back to generic `"edit"` (`menu.rs:88`), scaling cleanly at 20px, 32–40px, and 64px.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 

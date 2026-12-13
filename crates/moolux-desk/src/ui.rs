@@ -70,6 +70,17 @@ pub fn clip(text: &str, room: usize) -> String {
     out
 }
 
+/// A filled circle whose colour depends on where in it a pixel is.
+fn disc(c: &mut Canvas, cx: i32, cy: i32, r: i32, colour: impl Fn(i32, i32) -> u32) {
+    for dy in -r..=r {
+        for dx in -r..=r {
+            if dx * dx + dy * dy <= r * r {
+                c.fill(cx + dx, cy + dy, 1, 1, colour(dx, dy));
+            }
+        }
+    }
+}
+
 /// A small picture for an application or place, `s` pixels square, by name:
 /// folder, home, computer, browser, term, trash, settings, edit, view, calc, store,
 /// tasks, network, logs, lock, logout, monitor, mc.
@@ -230,6 +241,96 @@ pub fn icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
             c.round(x + p(13), y + p(6), p(14), p(18), p(7), 0xb5b5b5);
             c.round(x + p(16), y + p(9), p(8), p(15), p(4), 0x2f2f2f);
             c.round(x + p(9), y + p(18), p(22), p(17), p(3), 0xd8c27e);
+        }
+        "chrome" | "chromium" => {
+            // A wheel of three sectors round a lens; Chromium's is all blue.
+            let sectors = if kind == "chrome" { [0xd9534a, 0xe8c247, 0x4f9e58] } else { [0x2f5f9e, 0x8fb8e8, 0x4f86c6] };
+            disc(c, x + p(20), y + p(20), p(17), |dx, dy| {
+                if dy < 0 && -dy * 2 > dx.abs() {
+                    sectors[0]
+                } else if dx > 0 {
+                    sectors[1]
+                } else {
+                    sectors[2]
+                }
+            });
+            c.circle(x + p(20), y + p(20), p(8), 0xf2f2f2);
+            c.circle(x + p(20), y + p(20), p(6), 0x4a80d0);
+        }
+        "firefox" => {
+            // A flame curled round a globe.
+            c.circle(x + p(20), y + p(21), p(17), 0xe8702a);
+            c.circle(x + p(24), y + p(14), p(10), 0xf2b134);
+            c.circle(x + p(19), y + p(22), p(9), 0x5b3f8f);
+            for k in 0..p(10) {
+                c.fill(x + p(8) + k / 2, y + p(3) + k, p(2).max(1) + k / 2, 1, 0xe8702a);
+            }
+        }
+        "vlc" => {
+            // A traffic cone.
+            for k in 0..p(26) {
+                let half = p(2) + k * p(11) / p(26).max(1);
+                let stripe = (p(8)..p(12)).contains(&k) || (p(17)..p(21)).contains(&k);
+                c.fill(x + p(20) - half, y + p(5) + k, 2 * half, 1, if stripe { 0xf2f2f2 } else { 0xf08a24 });
+            }
+            c.round(x + p(4), y + p(31), p(32), p(6), p(2), 0xd9761a);
+        }
+        "vscode" => {
+            // Angle brackets on blue.
+            c.round(x + p(4), y + p(4), p(32), p(32), p(6), 0x2b7cc9);
+            for k in 0..p(8) {
+                for (bx, by) in [(p(17) - k, p(12) + k), (p(10) + k, p(20) + k), (p(22) + k, p(12) + k), (p(29) - k, p(20) + k)] {
+                    c.fill(x + bx, y + by, p(3).max(2), p(2).max(1), 0xffffff);
+                }
+            }
+        }
+        "onlyoffice" => {
+            // Three sheets, seen at an angle, on top of each other.
+            for (top, colour) in [(19, 0x4f86c6), (12, 0x7fb356), (5, 0xe8763a)] {
+                let h = p(8);
+                for k in -h..=h {
+                    let half = (h - k.abs()) * 2;
+                    c.fill(x + p(20) - half, y + p(top) + h + k, 2 * half + 1, 1, colour);
+                }
+            }
+        }
+        "antigravity" => {
+            // An arch lifting off.
+            c.round(x + p(4), y + p(4), p(32), p(32), p(8), 0x1d2233);
+            for k in 0..p(22) {
+                let spread = k * p(10) / p(22).max(1);
+                let colour = if k < p(8) { 0xf2b134 } else if k < p(15) { 0xd25484 } else { 0x5294de };
+                c.fill(x + p(20) - spread - p(3), y + p(9) + k, p(5).max(2), 1, colour);
+                c.fill(x + p(20) + spread - p(1), y + p(9) + k, p(5).max(2), 1, colour);
+            }
+        }
+        "artcraft" => {
+            // A painter's palette.
+            c.circle(x + p(20), y + p(20), p(17), 0xd8b47a);
+            c.circle(x + p(27), y + p(27), p(5), 0x2f2f2f);
+            for (dx, dy, colour) in [(12, 13, 0xd25454), (23, 9, 0xf4d35e), (10, 24, 0x5294de), (19, 30, 0x6f8f57)] {
+                c.circle(x + p(dx), y + p(dy), p(4).max(1), colour);
+            }
+        }
+        "remmina" => {
+            // One screen reaching into another.
+            c.round(x + p(3), y + p(5), p(24), p(19), p(3), 0x4a9d8f);
+            c.fill(x + p(6), y + p(8), p(18), p(13), 0xd8f0ec);
+            c.round(x + p(14), y + p(17), p(23), p(19), p(3), 0x2f6f66);
+            c.fill(x + p(17), y + p(20), p(17), p(13), 0x9fd6cc);
+            for k in 0..p(8) {
+                c.fill(x + p(20) + k, y + p(22) + k, p(3).max(1), p(3).max(1), 0x1d3f3a);
+            }
+        }
+        "tn5250j" => {
+            // A beige green-screen terminal.
+            c.round(x + p(3), y + p(4), p(34), p(27), p(4), 0xd8d0b0);
+            c.fill(x + p(7), y + p(8), p(26), p(19), 0x0f2a14);
+            for (k, w) in [(11, 14), (16, 20), (21, 9)] {
+                c.fill(x + p(10), y + p(k), p(w), p(2).max(1), 0x5fe070);
+            }
+            c.fill(x + p(15), y + p(31), p(10), p(3), 0xb8b090);
+            c.round(x + p(9), y + p(34), p(22), p(3), p(1), 0xd8d0b0);
         }
         _ => {
             // Log out: a power sign.

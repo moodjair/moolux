@@ -80,12 +80,10 @@ fn icon(args: &[String]) -> &str {
     match words[..] {
         ["term", "top"] => "tasks",
         ["term", "mc"] => "mc",
-        ["chromium" | "chrome", ..] => "browser",
-        ["app", "remmina", ..] => "network",
-        ["app", "firefox", ..] => "browser",
-        ["app", "vlc", ..] => "play",
-        ["app", "tn5250j", ..] => "term",
-        ["app", ..] => "edit",
+        // An add-on has an icon of its own, under its id (see `ui::icon`).
+        ["chromium", ..] => "chromium",
+        ["chrome", ..] => "chrome",
+        ["app", _, ..] => args[1].as_str(),
         [] => "logout",
         _ => args[0].as_str(),
     }
@@ -317,6 +315,27 @@ mod tests {
         for (typed, wanted) in [("konsol", "Terminal"), ("berkas", "File explorer"), ("files", "File explorer"), ("pengaturan", "Settings"), ("terminal", "Terminal")] {
             let first = panel::find_entries(&labels, typed).first().map(|&i| MENU[i].0);
             assert_eq!(first, Some(wanted), "typed {}", typed);
+        }
+    }
+
+    #[test]
+    fn every_add_on_has_an_icon_of_its_own() {
+        let drawn = |kind: &str, size: i32| {
+            let mut px = vec![0u32; (size * size) as usize];
+            ui::icon(&mut Canvas { px: &mut px, w: size, h: size }, kind, 0, 0, size);
+            px
+        };
+        let mut kinds: Vec<String> = apps::APPS.iter().map(|a| icon(&["app".into(), a.id.into()]).to_string()).collect();
+        for command in ["chromium", "chrome"] {
+            kinds.push(icon(&[command.into()]).to_string());
+        }
+        for size in [20, 32, 40, 64] {
+            let mut seen: Vec<Vec<u32>> = ["edit", "logout", "browser", "term", "play", "network"].iter().map(|k| drawn(k, size)).collect();
+            for kind in &kinds {
+                let picture = drawn(kind, size);
+                assert!(!seen.contains(&picture), "{} at {} looks like another icon", kind, size);
+                seen.push(picture);
+            }
         }
     }
 }
