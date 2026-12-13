@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-11]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-16]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -62,8 +62,34 @@
   - Draw a translucent accented **snap preview rectangle** in `server.rs` while dragging a window into the left/right/top snap zones (`self.snap.is_some()`), and show a small hover tooltip after ~600 ms over panel/dock icons (app name, WiFi SSID/signal, volume %, battery %).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-11] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
-  - Once `[Q-01]`–`[Q-10]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
+- [ ] **[Q-11] Visual `Alt+Tab` MRU Switcher Overlay & Keyboard Window Tiling (`Super+Arrows` / `Super+D`) (`moolux-desk`)**
+  - Track Most-Recently-Used (MRU) focus order per workspace in `crates/moolux-desk/src/server/workspace.rs` and `server.rs`; show a centered visual switcher popup (app icons + titles, highlighting selected window) while `Alt` is held during `Alt+Tab` / `Alt+Shift+Tab`, committing focus when `Alt` is released (so a quick `Alt+Tab` toggles between the two most recent windows).
+  - Add keyboard window management shortcuts in `server.rs`: `Super+Left` / `Super+Right` (half-screen snap), `Super+Up` (maximize), `Super+Down` (restore or minimize), and `Super+D` (toggle show desktop / minimize all on current workspace).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-12] DRM DPMS Monitor Power-Saving (Auto Screen Blank When Idle/Locked, Wake on Input) (`moolux-desk`)**
+  - Add `Output::set_power(&mut self, on: bool)` in `crates/moolux-desk/src/output.rs` (setting connector `DPMS` property to `Off`/`On` or disabling/re-enabling the CRTC cleanly).
+  - In `server.rs`, automatically blank/power off the physical monitor 2 minutes after the lock screen engages (or after the configured idle timeout), and wake the display immediately on any keyboard, mouse, or touch input event.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-13] Async File Operations (`Copy`/`Move`/`Extract`/`Compress`) with Progress Bar & Cancel in `desk files` (`moolux-desk`)**
+  - Move long-running file operations (`paste`, `drop_files`, `extract`, `compress`) out of the UI thread in `crates/moolux-desk/src/files.rs` and `files/drag.rs` onto a background worker thread reporting `(bytes_done, bytes_total, current_file)` and supporting an `AtomicBool` cancel flag.
+  - Render a non-blocking progress bar (percentage, throughput, `[Cancel]` button) in the bottom bar of `desk files` so copying large ISOs/videos to USB drives never freezes the window.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-14] Screenshot-to-Clipboard (`image/png`), Horizontal/Hi-Res Scroll & Mouse Back/Forward Buttons (`moolux-desk`)**
+  - In `crates/moolux-desk/src/screenshot.rs` and `server/proto.rs`, place captured PNG bytes onto the Wayland clipboard as `image/png` whenever `PrintScreen` / `Shift+PrintScreen` saves a screenshot so users can immediately `Ctrl+V` paste screenshots into Chromium/Chrome web apps.
+  - In `crates/moolux-desk/src/input.rs` and `server.rs`, support horizontal wheel (`REL_HWHEEL` code `6`), smooth high-resolution wheel (`REL_WHEEL_HI_RES` code `11` / `REL_HWHEEL_HI_RES` code `12` via `wl_pointer::axis_value120` / pixel scroll), and forward mouse side buttons (`BTN_SIDE = 0x113`, `BTN_EXTRA = 0x114`) to Wayland clients and `desk files` (navigate Back/Forward in folder history).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-15] Lock Screen Polish, Standard Global Shortcuts & Graceful Logout Unsaved-Work Check (`moolux-desk`)**
+  - In `crates/moolux-desk/src/session.rs`: display a prominent clock & date above the lock/login card, show a `"Caps Lock is ON"` warning badge when Caps Lock (`locked & 2 != 0`) is active, and add a show/hide password toggle button in the password field.
+  - Add standard Linux shortcuts: `Ctrl+Alt+T` (launch `desk term`), `Super+E` (launch `desk files`), `Ctrl+Shift+Esc` (launch `desk tasks`) in `server.rs`, plus `Ctrl+H` (toggle hidden files) and `Ctrl+L` (focus editable location/path bar) in `files.rs`.
+  - Before logging out, restarting, or shutting down from `desk`, send `xdg_toplevel::close()` to open windows and allow a short grace period / warning if an app (`editor.rs` with `changed == true`) declines immediate close due to unsaved changes.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-16] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - Once `[Q-01]`–`[Q-15]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 ---
 
