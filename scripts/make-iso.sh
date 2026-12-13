@@ -47,7 +47,12 @@ cat > "$STAGE/boot/grub/grub.cfg" <<CFG
 set timeout=3
 set default=0
 insmod all_video
-set gfxpayload=keep
+# BIOS starts in text mode: ask for a picture, or a card without a driver has no desktop.
+if [ "\$grub_platform" = pc ]; then
+    set gfxpayload=1024x768x32,auto
+else
+    set gfxpayload=keep
+fi
 # Show the menu on the serial port too, if there is one.
 if serial --unit=0 --speed=115200; then
     terminal_input console serial
@@ -68,6 +73,14 @@ menuentry "$TITLE $VERSION (ignore the persistent disk)" {
 }
 menuentry "$TITLE $VERSION (serial console, ignore the persistent disk)" {
     linux /boot/bzImage console=tty0 console=ttyS0,115200 moorust.nopersist
+    initrd /boot/initramfs.cpio.gz
+}
+CFG
+
+# Safe graphics: no card driver takes over from the firmware's picture.
+cat >> "$STAGE/boot/grub/grub.cfg" <<CFG
+menuentry "$TITLE $VERSION (safe graphics, no video driver)" {
+    linux /boot/bzImage console=ttyS0,115200 console=tty0 nomodeset moorust.wait=5
     initrd /boot/initramfs.cpio.gz
 }
 CFG
