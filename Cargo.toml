@@ -1,26 +1,26 @@
 [workspace]
 resolver = "2"
 # The browser needs glibc and a C toolchain; scripts/build-browser.sh builds it.
-exclude = ["crates/moorust-browser"]
+exclude = ["crates/moolux-browser"]
 members = [
-    "crates/moorust-init",
-    "crates/moorust-sh",
-    "crates/moorust-net",
-    "crates/moorust-sshd",
-    "crates/moorust-svc",
-    "crates/moorust-box",
-    "crates/moorust-os",
-    "crates/moorust-wifi",
-    "crates/moorust-fetch",
-    "crates/moorust-ntp",
-    "crates/moorust-desk",
-    "crates/moorust-users",
-    "crates/moorust-health",
-    "crates/moorust-su",
-    "crates/moorust-picture",
-    "crates/moorust-sound",
-    "crates/moorust-bt",
-    "crates/moorust-web",
+    "crates/moolux-init",
+    "crates/moolux-sh",
+    "crates/moolux-net",
+    "crates/moolux-sshd",
+    "crates/moolux-svc",
+    "crates/moolux-box",
+    "crates/moolux-os",
+    "crates/moolux-wifi",
+    "crates/moolux-fetch",
+    "crates/moolux-ntp",
+    "crates/moolux-desk",
+    "crates/moolux-users",
+    "crates/moolux-health",
+    "crates/moolux-su",
+    "crates/moolux-picture",
+    "crates/moolux-sound",
+    "crates/moolux-bt",
+    "crates/moolux-web",
 ]
 
 [profile.release]

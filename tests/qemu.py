@@ -102,12 +102,12 @@ def file_copies(port, key):
     out = vm_log = ssh_run(port, 'cat /var/log/sshd.log', key=key).stdout
     check('transfers are logged', 'sftp session for "root"' in out and 'open write "/root/sf/b.bin"' in out
           and 'rename "/root/sf/b.bin" -> "/root/sf/c.bin"' in out and 'scp -t' in out, vm_log[-3000:])
-    # Copies made inside MooRust with its own scp and sftp clients, to itself.
-    out = ssh_run(port, 'cd /tmp && MOORUST_SSH_ACCEPT_NEW=1 scp -i /root/.ssh/k /root/blob-sftp root@127.0.0.1:/tmp/own'
+    # Copies made inside MooLux with its own scp and sftp clients, to itself.
+    out = ssh_run(port, 'cd /tmp && MOOLUX_SSH_ACCEPT_NEW=1 scp -i /root/.ssh/k /root/blob-sftp root@127.0.0.1:/tmp/own'
                   ' && scp -i /root/.ssh/k root@127.0.0.1:/tmp/own /tmp/own2 && sha256sum /tmp/own2', key=key)
-    check("MooRust's own scp copies both ways", digest in out.stdout, out.stdout + out.stderr)
+    check("MooLux's own scp copies both ways", digest in out.stdout, out.stdout + out.stderr)
     out = ssh_run(port, 'printf "cd /tmp\\nls\\nmkdir sd\\nrmdir sd\\n" | sftp -i /root/.ssh/k root@127.0.0.1', key=key)
-    check("MooRust's own sftp lists and makes directories", 'own2' in out.stdout, out.stdout + out.stderr)
+    check("MooLux's own sftp lists and makes directories", 'own2' in out.stdout, out.stdout + out.stderr)
 
 
 def basic():
@@ -182,10 +182,10 @@ def basic():
 
         r = ssh_run(port, 'uname -s', key=key)
         check('SSH with an authorised key', r.stdout.strip() == 'Linux', r.stderr)
-        # A key for MooRust's own clients to log in to itself.
+        # A key for MooLux's own clients to log in to itself.
         vm.run('mkdir -p /root/.ssh; ssh-keygen /root/.ssh/k > /dev/null; cat /root/.ssh/k.pub >> /etc/ssh/authorized_keys')
         file_copies(port, key)
-        r = ssh_run(port, 'true', password='moorust')
+        r = ssh_run(port, 'true', password='moolux')
         check('the old default password is rejected', r.returncode != 0)
         vm.send('passwd\r', 10, r'password for root: ')
         vm.send('uji-sandi-123\r', 10, r'Retype new password: ')
@@ -423,7 +423,7 @@ def router():
         out = gateway.run('router status')
         check('status lists the lease', 'state: running' in out and '52:54:00:bb:00:02' in out, out)
 
-        out = client.run('MOORUST_SSH_ACCEPT_NEW=1 ssh -w sandi-dari-lan root@192.168.10.1 echo dari-lan', 60)
+        out = client.run('MOOLUX_SSH_ACCEPT_NEW=1 ssh -w sandi-dari-lan root@192.168.10.1 echo dari-lan', 60)
         check('SSH from the LAN side is allowed', 'dari-lan' in out.split('\n'), out)
         ping = 'ping -c 2 -i 0.2 -W 1 10.0.2.2'
         out = client.run(ping)
@@ -496,30 +496,30 @@ def server():
         # Swap: compressed in RAM by default, a swap file on the disk on request.
         out = vm.run('cat /proc/swaps')
         check('zram swap is active at boot', '/dev/zram0' in out, out + vm.log)
-        out = vm.run('moorust swap')
-        check('moorust swap shows zram and its compression',
+        out = vm.run('moolux swap')
+        check('moolux swap shows zram and its compression',
               '/dev/zram0' in out and 'zram:' in out and 'settings: zram 50%' in out, out)
         out = vm.run('free')
         check('free shows the swap', re.search(r'Swap:\s+[1-9]', out) is not None, out)
         out = vm.run('cat /proc/sys/vm/swappiness')
         check('swappiness suits zram', out == '100', out)
-        out = vm.run('moorust swap file 32M', 60)
-        check('moorust swap file creates and uses a swap file', '/data/swapfile' in out, out)
-        out = vm.run('cat /proc/swaps; ls -l /data/swapfile; cat /etc/moorust/swap.conf')
+        out = vm.run('moolux swap file 32M', 60)
+        check('moolux swap file creates and uses a swap file', '/data/swapfile' in out, out)
+        out = vm.run('cat /proc/swaps; ls -l /data/swapfile; cat /etc/moolux/swap.conf')
         check('the swap file is in use, root-only, below zram, and saved',
               re.search(r'/data/swapfile\s+file\s+\d+\s+\d+\s+10\b', out) is not None
               and '-rw-------' in out and 'file /data/swapfile 32M' in out, out)
-        out = vm.run('moorust swap file 100G')
+        out = vm.run('moolux swap file 100G')
         check('a swap file that would fill the disk is refused', 'not enough room' in out, out)
         # The persistent disk's health, as found at boot and on demand.
-        out = vm.run('cat /var/log/boot-fs.log; ls /run/moorust')
+        out = vm.run('cat /var/log/boot-fs.log; ls /run/moolux')
         check('boot records the filesystem state', 'no errors recorded' in out and 'fs-warning' not in out, out)
-        out = vm.run('moorust fsck /dev/vda; echo status=$?')
-        check('moorust fsck reads the superblock',
+        out = vm.run('moolux fsck /dev/vda; echo status=$?')
+        check('moolux fsck reads the superblock',
               'MOOPERSIST' in out and 'no errors recorded' in out and 'journal is in use' in out
               and 'status=0' in out, out)
-        out = vm.run('moorust fsck')
-        check('moorust fsck finds the persistent disk by itself', '/dev/vda' in out and 'MOOPERSIST' in out, out)
+        out = vm.run('moolux fsck')
+        check('moolux fsck finds the persistent disk by itself', '/dev/vda' in out and 'MOOPERSIST' in out, out)
         # Out of memory: the kernel spares init, SSH and svcd, not ordinary programs.
         out = vm.run('cat /proc/1/oom_score_adj /proc/self/oom_score_adj')
         check('init is protected, the console shell is not', out.split() == ['-1000', '0'], out)
@@ -593,8 +593,8 @@ def server():
         check('disable and remove', 'disabled' in out and 'once' not in out.split('NAME')[-1], out)
         out = vm.run('cat /proc/swaps')
         check('the swap file is used again after a reboot', '/data/swapfile' in out and '/dev/zram0' in out, out)
-        out = vm.run('moorust swap file off; cat /proc/swaps; ls /data', 60)
-        check('moorust swap file off removes it', 'swapfile' not in out.split('swap file is off')[-1], out)
+        out = vm.run('moolux swap file off; cat /proc/swaps; ls /data', 60)
+        check('moolux swap file off removes it', 'swapfile' not in out.split('swap file is off')[-1], out)
         # A full disk: a warning at 90 %, the biggest logs trimmed at 97 %, then all clear.
         vm.run('yes ein-langer-protokolleintrag | head -c 3000000 > /var/log/big.log', 60)
 
@@ -607,7 +607,7 @@ def server():
             vm.run('head -c %d /dev/zero > /data/%s' % (extra * 1024, name), 120)
 
         fill_to(92, 'fill1')
-        out = vm.run('svc disk; cat /var/log/disk.log; cat /run/moorust/disk-warning')
+        out = vm.run('svc disk; cat /var/log/disk.log; cat /run/moolux/disk-warning')
         check('a disk at 90 % is reported once, with a notice for the desktop',
               'FULL' in out and 'almost full' in out and '\n90\n' in '\n' + out.split('disk.log')[-1] + '\n', out)
         out = vm.run('svc disk; grep -c "almost full" /var/log/disk.log')
@@ -618,7 +618,7 @@ def server():
         check('at 97 % the biggest log is cut to its last 256 KB',
               'trimmed' in out and size is not None and int(size.group(1)) <= 270000, out)
         vm.run('rm /data/fill1 /data/fill2')
-        out = vm.run('svc disk; tail -n 1 /var/log/disk.log; ls /run/moorust')
+        out = vm.run('svc disk; tail -n 1 /var/log/disk.log; ls /run/moolux')
         check('freed space clears the warning', 'back to normal' in out and 'disk-warning' not in out, out)
         vm.poweroff()
     finally:
@@ -739,21 +739,21 @@ def box():
         vm.run('mkdir -p /root/.ssh; ssh-keygen /root/.ssh/id_ed25519 > /dev/null;'
                ' cat /root/.ssh/id_ed25519.pub >> /etc/ssh/authorized_keys;'
                ' printf "Host nick\\n  HostName 127.0.0.1\\n  User root\\n" > /root/.ssh/config')
-        out = vm.run('MOORUST_SSH_BATCH=1 ssh nick echo x 2>&1; echo rc=$?')
+        out = vm.run('MOOLUX_SSH_BATCH=1 ssh nick echo x 2>&1; echo rc=$?')
         check('an unknown host key is refused when nobody can be asked', 'is not known' in out and 'rc=255' in out, out)
-        out = vm.run('MOORUST_SSH_ACCEPT_NEW=1 ssh nick echo ok-config 2>&1')
+        out = vm.run('MOOLUX_SSH_ACCEPT_NEW=1 ssh nick echo ok-config 2>&1')
         check('a nickname from ~/.ssh/config sets host, user and key', 'ok-config' in out, out)
-        out = vm.run('MOORUST_SSH_BATCH=1 ssh nick echo again 2>&1')
+        out = vm.run('MOOLUX_SSH_BATCH=1 ssh nick echo again 2>&1')
         check('the accepted host key is remembered', 'again' in out and 'not known' not in out, out)
-        out = vm.run("sed -i 's/ AAAA/ AAAB/' /root/.ssh/known_hosts; MOORUST_SSH_BATCH=1 ssh nick echo x 2>&1; echo rc=$?")
+        out = vm.run("sed -i 's/ AAAA/ AAAB/' /root/.ssh/known_hosts; MOOLUX_SSH_BATCH=1 ssh nick echo x 2>&1; echo rc=$?")
         check('a changed host key is refused', 'HAS CHANGED' in out and 'rc=255' in out, out)
-        out = vm.run('moorust pkg list | grep -c "yes"; moorust pkg install hola; hola a b; echo rc=$?', 60)
+        out = vm.run('moolux pkg list | grep -c "yes"; moolux pkg install hola; hola a b; echo rc=$?', 60)
         check('pkg installs a program and it runs', 'installed' in out and 'halo-dari-paket a b' in out, out)
-        out = vm.run('moorust pkg list | grep hola; ls /data/pkg; cat /data/pkg/hola')
+        out = vm.run('moolux pkg list | grep hola; ls /data/pkg; cat /data/pkg/hola')
         check('pkg remembers what is installed', 'hola' in out and '1.0' in out, out)
-        out = vm.run('moorust pkg install palsu; echo rc=$?; ls /data/bin', 60)
+        out = vm.run('moolux pkg install palsu; echo rc=$?; ls /data/bin', 60)
         check('pkg refuses a file with the wrong SHA-256', 'NOT installed' in out and 'rc=1' in out and 'palsu' not in out.split('rc=1')[-1], out)
-        out = vm.run('moorust pkg remove hola; ls /data/bin | grep -c hola')
+        out = vm.run('moolux pkg remove hola; ls /data/bin | grep -c hola')
         check('pkg remove', 'removed' in out and out.split()[-1] == '0', out)
         out = vm.run('curl -s http://10.0.2.2:%d/index.html; curl -sI http://10.0.2.2:%d/ | head -1' % (web_port, web_port))
         check('curl fetches a page and headers', 'halaman-uji' in out and '200' in out, out)
@@ -794,7 +794,7 @@ def firewall():
         if not check('boots', vm.wait_boot(), vm.log):
             return
         time.sleep(2)
-        check('before: port 9100 is reachable', 'moorust_uptime' in http_get(web))
+        check('before: port 9100 is reachable', 'moolux_uptime' in http_get(web))
         out = vm.run('firewall on')
         check('firewall on', '22/tcp' in out, out)
         check('other ports are blocked', http_get(web).startswith('gagal'))
@@ -803,13 +803,13 @@ def firewall():
         out = vm.run('ping -c 1 10.0.2.2; wget -O - http://127.0.0.1:9100/health')
         check('outgoing traffic and loopback work', ' 0% packet loss' in out and 'ok' in out, out)
         out = vm.run('firewall allow 9100')
-        check('an allowed port opens', 'moorust_uptime' in http_get(web), out)
+        check('an allowed port opens', 'moolux_uptime' in http_get(web), out)
         vm.run('firewall deny 9100')
         check('deny closes it again', http_get(web).startswith('gagal'))
         out = vm.run('firewall deny 22')
         check('closing SSH needs --force', '--force' in out, out)
         vm.run('firewall off')
-        check('off opens everything', 'moorust_uptime' in http_get(web))
+        check('off opens everything', 'moolux_uptime' in http_get(web))
         vm.poweroff()
     finally:
         vm.kill()
@@ -899,20 +899,20 @@ def install():
         if not check('live system boots from the ISO', serial_entry(vm), vm.term.screen()):
             return
         vm.run("mkdir -p /root/.ssh; echo '%s' > /root/.ssh/authorized_keys" % public)
-        out = vm.send('moorust install /dev/vda --serial\r', 30, r'to continue: ')
+        out = vm.send('moolux install /dev/vda --serial\r', 30, r'to continue: ')
         check('asks before erasing', 'ERASED' in out, out)
         out = vm.send('tidak\r', 20)
         check('anything else cancels', 'nothing was changed' in out, out)
-        out = vm.run('moorust install /dev/vda --serial --yes --hostname kantor-uji', 240)
+        out = vm.run('moolux install /dev/vda --serial --yes --hostname kantor-uji', 240)
         if not check('installs', '[install] done' in out, out):
             return
         # The guided installer's answers, on a second blank disk (a first account makes the
         # installed console ask for a login, so this one is read from the host afterwards).
-        out = vm.run('moorust install /dev/vdb --yes --hostname kantor-dua --user Budi --password-stdin < /dev/null', 60)
+        out = vm.run('moolux install /dev/vdb --yes --hostname kantor-dua --user Budi --password-stdin < /dev/null', 60)
         check('a bad user name is refused before the disk is touched', 'user name' in out and 'ERASED' not in out, out)
-        out = vm.run("echo pendek | moorust install /dev/vdb --yes --user budi --password-stdin", 60)
+        out = vm.run("echo pendek | moolux install /dev/vdb --yes --user budi --password-stdin", 60)
         check('a short password is refused', 'characters or more' in out, out)
-        out = vm.run("echo 'rahasia-123' | moorust install /dev/vdb --yes --hostname kantor-dua --user budi --password-stdin", 240)
+        out = vm.run("echo 'rahasia-123' | moolux install /dev/vdb --yes --hostname kantor-dua --user budi --password-stdin", 240)
         check('installs with the first account', '[install] account budi' in out and '[install] done' in out, out)
         vm.poweroff()
         who = identity_on(second)
@@ -929,7 +929,7 @@ def install():
     def ssh(command, data=None):
         return ssh_run(port, command, key=key, data=data)
 
-    def wait_ssh(wanted, command='moorust status', timeout=420):
+    def wait_ssh(wanted, command='moolux status', timeout=420):
         end, last = time.time() + timeout, ''
         while time.time() < end:
             vm.log += ANSI.sub('', vm.term.read(5))  # keep draining the console
@@ -955,16 +955,16 @@ def install():
             return
         out = vm.run('hostname; cat /etc/hostname')
         check('the computer name was set by the installer', out.split() == ['kantor-uji', 'kantor-uji'], out)
-        out = vm.run('moorust status; firewall status; df -k /data | grep -o "[0-9]\\{8,\\}" | head -1')
+        out = vm.run('moolux status; firewall status; df -k /data | grep -o "[0-9]\\{8,\\}" | head -1')
         check('slot a, firewall on', 'running slot : a' in out and '22/tcp' in out, out)
         check('data filesystem fills the disk', int(out.split()[-1]) > 30_000_000, out)
         r = ssh('echo data-penting > /data/f; cat /data/f')
         check('SSH key was carried over', r.stdout == 'data-penting\n', r.stderr)
 
-        good = modified_initrd({'etc/moorust-release': b'versi-dua\n'})
-        r = ssh('moorust update - --reboot --unsigned', bundle('good', good))
+        good = modified_initrd({'etc/moolux-release': b'versi-dua\n'})
+        r = ssh('moolux update - --reboot --unsigned', bundle('good', good))
         check('update is accepted', r.returncode == 0 and 'slot b' in r.stdout, r.stdout + r.stderr)
-        out = wait_ssh('default slot : b', 'cat /etc/moorust-release; moorust status')
+        out = wait_ssh('default slot : b', 'cat /etc/moolux-release; moolux status')
         check('new version runs and is confirmed',
               'versi-dua' in out and 'running slot : b' in out and 'default slot : b' in out,
               out + vm.log[-3500:])
@@ -976,93 +976,93 @@ def install():
         sign_key = WORK + '/update.key'
         subprocess.run(['openssl', 'genpkey', '-algorithm', 'ed25519', '-out', sign_key], check=True)
         public = subprocess.run(['openssl', 'pkey', '-in', sign_key, '-pubout', '-outform', 'DER'], check=True, capture_output=True).stdout[-32:]
-        ssh('mkdir -p /usr/lib/moorust')
-        ssh('cat > /usr/lib/moorust/update.pub', public)
-        r = ssh('moorust update -', bundle('x'))
+        ssh('mkdir -p /usr/lib/moolux')
+        ssh('cat > /usr/lib/moolux/update.pub', public)
+        r = ssh('moolux update -', bundle('x'))
         check('an unsigned bundle is refused', r.returncode != 0 and 'not signed' in r.stderr, r.stderr)
         # The running image says which build it is; older builds are refused even when signed.
-        ssh('printf "version=5.0.0\\nserial=20260601000000\\n" > /usr/lib/moorust/release')
-        r = ssh('moorust update -', signed(bundle('x', release='version=4.0.0\nserial=20260101000000\n'), sign_key))
+        ssh('printf "version=5.0.0\\nserial=20260601000000\\n" > /usr/lib/moolux/release')
+        r = ssh('moolux update -', signed(bundle('x', release='version=4.0.0\nserial=20260101000000\n'), sign_key))
         check('a signed but older bundle is refused', r.returncode != 0 and 'older' in r.stderr, r.stdout + r.stderr)
-        r = ssh('moorust update -', signed(bundle('x', release='version=5.0.0\nserial=20260601000000\n'), sign_key))
+        r = ssh('moolux update -', signed(bundle('x', release='version=5.0.0\nserial=20260601000000\n'), sign_key))
         check('the same build is not installed again', r.returncode != 0 and 'already running' in r.stderr, r.stdout + r.stderr)
-        r = ssh('moorust update -', signed(bundle('x'), sign_key))
+        r = ssh('moolux update -', signed(bundle('x'), sign_key))
         check('a signed bundle without release information is refused', r.returncode != 0 and 'no release' in r.stderr, r.stderr)
-        r = ssh('moorust update -', signed(bundle('x', release='version=5.1.0\nserial=20260701000000\n'), sign_key))
+        r = ssh('moolux update -', signed(bundle('x', release='version=5.1.0\nserial=20260701000000\n'), sign_key))
         check('a signed newer bundle is accepted', r.returncode == 0 and 'new version is in slot' in r.stdout, r.stdout + r.stderr)
 
         # A configured source: manifest and bundle on a web server, checked by the pinned key.
         site = WORK + '/site'
         os.makedirs(site, exist_ok=True)
         newer = signed(bundle('x', release='version=5.2.0\nserial=20260801000000\n'), sign_key)
-        with open(site + '/moorust-5.2.0.bundle', 'wb') as f:
+        with open(site + '/moolux-5.2.0.bundle', 'wb') as f:
             f.write(newer)
-        subprocess.run([ROOT + '/scripts/make-release.sh', site + '/moorust-5.2.0.bundle', site + '/out'],
+        subprocess.run([ROOT + '/scripts/make-release.sh', site + '/moolux-5.2.0.bundle', site + '/out'],
                        check=True, capture_output=True, env=dict(os.environ, UPDATE_KEY=sign_key))
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=site + '/out')
         handler.log_message = lambda *a: None
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         base = 'http://10.0.2.2:%d' % server.server_address[1]
-        r = ssh('moorust update source %s; moorust update check' % base)
+        r = ssh('moolux update source %s; moolux update check' % base)
         check('the update source offers the newer build', 'update available: 5.2.0' in r.stdout, r.stdout + r.stderr)
-        r = ssh('moorust update apply; cat /run/moorust/update.progress; cat /var/log/update.last')
+        r = ssh('moolux update apply; cat /run/moolux/update.progress; cat /var/log/update.last')
         check('the update is downloaded, checked and staged', r.returncode == 0 and 'slot' in r.stdout and 'done 100' in r.stdout, r.stdout + r.stderr)
         # The same source after the running image caught up: nothing to do.
-        ssh('printf "version=5.2.0\\nserial=20260801000000\\n" > /usr/lib/moorust/release')
-        r = ssh('moorust update check; moorust update apply')
+        ssh('printf "version=5.2.0\\nserial=20260801000000\\n" > /usr/lib/moolux/release')
+        r = ssh('moolux update check; moolux update apply')
         check('up to date is reported and not reinstalled', 'up to date' in r.stdout and 'already running' in r.stderr, r.stdout + r.stderr)
         # A manifest edited on the way is refused (its signature no longer fits).
         with open(site + '/out/manifest') as f:
             text = f.read()
         with open(site + '/out/manifest', 'w') as f:
             f.write(text.replace('20260801000000', '20990101000000'))
-        r = ssh('moorust update check')
+        r = ssh('moolux update check')
         check('a tampered manifest is refused', r.returncode != 0 and 'not signed' in r.stderr, r.stdout + r.stderr)
         server.shutdown()
-        ssh('rm /usr/lib/moorust/update.pub /usr/lib/moorust/release /etc/update.conf')
+        ssh('rm /usr/lib/moolux/update.pub /usr/lib/moolux/release /etc/update.conf')
 
         # Scheduled, encrypted backups: no key, no backup; refused on the same disk unless accepted.
-        r = ssh('moorust autobackup set target=/data/stick schedule=daily time=03:00 keep=2; mkdir -p /data/stick;'
-                ' moorust autobackup run; echo rc=$?')
+        r = ssh('moolux autobackup set target=/data/stick schedule=daily time=03:00 keep=2; mkdir -p /data/stick;'
+                ' moolux autobackup run; echo rc=$?')
         check('a backup without a key is refused', 'no backup key' in r.stdout + r.stderr, r.stdout + r.stderr)
-        r = ssh('moorust autobackup key generate; ls -l /etc/backup.key')
+        r = ssh('moolux autobackup key generate; ls -l /etc/backup.key')
         check('a key is made, for root only', '-rw-------' in r.stdout and 'WRITE THIS DOWN' in r.stderr, r.stdout + r.stderr)
-        r = ssh('moorust autobackup run; echo rc=$?')
+        r = ssh('moolux autobackup run; echo rc=$?')
         check('a backup to the same disk is refused', 'same disk' in r.stdout + r.stderr and 'rc=0' not in r.stdout, r.stdout + r.stderr)
-        r = ssh('moorust autobackup set same-disk=yes; for i in 1 2 3; do moorust autobackup run; sleep 1; done;'
-                ' ls /data/stick/MooRust-backups/*.tar.gz.enc | wc -l; moorust autobackup verify;'
+        r = ssh('moolux autobackup set same-disk=yes; for i in 1 2 3; do moolux autobackup run; sleep 1; done;'
+                ' ls /data/stick/MooLux-backups/*.tar.gz.enc | wc -l; moolux autobackup verify;'
                 ' service timers | grep autobackup; tail -3 /var/log/backup.log;'
-                ' grep -c "ssh-ed25519\\|AAAA\\|passwd" /data/stick/MooRust-backups/*.enc | head -1')
+                ' grep -c "ssh-ed25519\\|AAAA\\|passwd" /data/stick/MooLux-backups/*.enc | head -1')
         check('backups are encrypted, checked and rotated to 2', 'encrypted and checked' in r.stdout and '\n2\n' in r.stdout and 'complete and readable' in r.stdout, r.stdout + r.stderr)
         check('the schedule is a timer and the log says it is the same disk', 'autobackup' in r.stdout and 'same disk' in r.stdout, r.stdout)
-        r = ssh('echo changed > /etc/hostname; moorust autobackup restore; cat /etc/hostname')
+        r = ssh('echo changed > /etc/hostname; moolux autobackup restore; cat /etc/hostname')
         check('restore puts the saved files back', 'kantor-uji' in r.stdout, r.stdout + r.stderr)
         r = ssh('cp /etc/backup.key /tmp/k; echo "salah-salah-salah" > /etc/backup.key; echo changed2 > /etc/hostname;'
-                ' moorust autobackup restore; cat /etc/hostname; cp /tmp/k /etc/backup.key')
+                ' moolux autobackup restore; cat /etc/hostname; cp /tmp/k /etc/backup.key')
         check('a wrong key restores nothing', 'wrong passphrase' in r.stderr and 'changed2' in r.stdout, r.stdout + r.stderr)
         # The same backup to an SFTP server (this machine's own sshd), with the host key pinned.
-        r = ssh('mkdir -p /data/sftpdest; moorust autobackup set target=sftp://root@127.0.0.1/data/sftpdest same-disk=no;'
-                ' moorust autobackup sftp-key > /tmp/pub; tail -1 /tmp/pub | cut -c1-12;'
-                ' cat /tmp/pub >> /root/.ssh/authorized_keys; moorust autobackup run; echo rc=$?')
+        r = ssh('mkdir -p /data/sftpdest; moolux autobackup set target=sftp://root@127.0.0.1/data/sftpdest same-disk=no;'
+                ' moolux autobackup sftp-key > /tmp/pub; tail -1 /tmp/pub | cut -c1-12;'
+                ' cat /tmp/pub >> /root/.ssh/authorized_keys; moolux autobackup run; echo rc=$?')
         check('an unknown server key is refused', 'not known' in r.stdout + r.stderr and 'rc=0' not in r.stdout, r.stdout + r.stderr)
-        r = ssh('moorust autobackup sftp-trust; echo rc=$?; moorust autobackup sftp-trust --yes; moorust autobackup run; echo rc=$?;'
-                ' moorust autobackup list | head -2; ls /data/sftpdest')
+        r = ssh('moolux autobackup sftp-trust; echo rc=$?; moolux autobackup sftp-trust --yes; moolux autobackup run; echo rc=$?;'
+                ' moolux autobackup list | head -2; ls /data/sftpdest')
         check('the host key is shown, then pinned', 'not trusted yet' in r.stderr and 'is now pinned' in r.stdout, r.stdout + r.stderr)
         check('the backup reaches the server, encrypted', 'rc=0' in r.stdout and '.tar.gz.enc' in r.stdout and 'encrypted and checked' in r.stdout, r.stdout + r.stderr)
-        r = ssh('moorust autobackup verify; cp /etc/backup.d/.ssh/known_hosts /tmp/kh; echo "127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" > /etc/backup.d/.ssh/known_hosts;'
-                ' moorust autobackup run; echo rc=$?; cp /tmp/kh /etc/backup.d/.ssh/known_hosts')
+        r = ssh('moolux autobackup verify; cp /etc/backup.d/.ssh/known_hosts /tmp/kh; echo "127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" > /etc/backup.d/.ssh/known_hosts;'
+                ' moolux autobackup run; echo rc=$?; cp /tmp/kh /etc/backup.d/.ssh/known_hosts')
         check('a changed server key is refused', 'complete and readable' in r.stdout and 'rc=0' not in r.stdout, r.stdout + r.stderr)
-        ssh('moorust autobackup set schedule=off')
+        ssh('moolux autobackup set schedule=off')
 
         damaged = bytearray(bundle('x'))
         damaged[len(damaged) // 2] ^= 1
-        r = ssh('moorust update - --unsigned', bytes(damaged))
+        r = ssh('moolux update - --unsigned', bytes(damaged))
         check('a damaged bundle is refused', r.returncode != 0 and 'damaged' in r.stderr, r.stderr)
 
         def survives(label, data, evidence=None):
             before = len(vm.log)
-            r = ssh('moorust update - --reboot --unsigned', data)
+            r = ssh('moolux update - --reboot --unsigned', data)
             if not check(label + ': accepted', r.returncode == 0, r.stderr):
                 return
             seen = ''
@@ -1071,9 +1071,9 @@ def install():
                 seen += ANSI.sub('', vm.term.read(10))
                 if 'running slot : b' in seen:
                     break
-                if 'Booting' in seen or 'MooRust CLI' in seen:
+                if 'Booting' in seen or 'MooLux CLI' in seen:
                     try:
-                        status = ssh('uptime; moorust status; cat /etc/moorust-release').stdout
+                        status = ssh('uptime; moolux status; cat /etc/moolux-release').stdout
                     except subprocess.TimeoutExpired:
                         continue
                     # Back on b after the bad slot a was tried.
@@ -1091,20 +1091,20 @@ def install():
         survives('unloadable kernel', bundle('k', kernel=os.urandom(1 << 20)), 'invalid magic')
         # The panic text can be lost on a slow serial port, so look for the boot of slot a.
         survives('init cannot start', bundle('i', modified_initrd({'init': b'bukan program\n'})),
-                 'moorust.slot=a')
+                 'moolux.slot=a')
         # No network tool means no address: the system runs but cannot be reached.
         survives('boots but has no network',
                  bundle('n', modified_initrd({'bin/netctl': b'#!/bin/sh\nexit 1\n'})),
                  'not reachable')
         # An address but a router that does not answer is not healthy either (the default
         # route is moved to an address nobody has, then back).
-        r = ssh('moorust health')
+        r = ssh('moolux health')
         check('health: a working system passes', r.returncode == 0 and 'router answers' in r.stdout, r.stdout + r.stderr)
-        r = ssh('route del default; route add default gw 10.0.2.99 dev eth0; moorust health;'
+        r = ssh('route del default; route add default gw 10.0.2.99 dev eth0; moolux health;'
                 ' route del default; route add default gw 10.0.2.2 dev eth0')
         check('health: a silent router fails it', 'router (default gateway) does not answer' in r.stderr,
               r.stdout + r.stderr)
-        r = ssh('moorust status; cat /var/log/update.log; ls /var/log')
+        r = ssh('moolux status; cat /var/log/update.log; ls /var/log')
         check('still on the good version', 'default slot : b' in r.stdout, r.stdout)
         check('update decisions are kept in update.log',
               'works and is now the default' in r.stdout and 'is not reachable' in r.stdout, r.stdout)
@@ -1145,13 +1145,13 @@ def usb():
 
     def create(vm):
         check('live system has no data disk yet', 'Storage: RAM only' in vm.log, vm.log)
-        out = vm.send('moorust usb-data\r', 30, r'to continue: ')
+        out = vm.send('moolux usb-data\r', 30, r'to continue: ')
         check('asks first', 'data partition' in out, out)
         out = vm.send('tidak\r', 20)
         check('anything else cancels', 'nothing was changed' in out, out)
         vm.run('echo rahasia > /root/sebelum')
         vm.run("mkdir -p /etc/services; echo 'command true' > /etc/services/x.conf")
-        out = vm.run('moorust usb-data --yes', 120)
+        out = vm.run('moolux usb-data --yes', 120)
         check('creates the data partition', 'is ready' in out, out)
 
     def use(vm):
@@ -1161,13 +1161,13 @@ def usb():
         check('settings were carried over, firewall unchanged',
               'x.conf' in out and 'firewall: off' in out, out)
         vm.run('echo tersimpan > /data/catatan')
-        out = vm.run('moorust usb-data --yes')
+        out = vm.run('moolux usb-data --yes')
         check('refuses to do it twice', 'already exists' in out or 'in use' in out, out)
 
     def reattach(vm):
         check('a new ISO hides the old partition', 'Storage: RAM only' in vm.log, vm.log)
-        out = vm.run('moorust usb-data --yes', 120)
-        check('finds the old data again', 'Existing MooRust data' in out and 'is ready' in out, out)
+        out = vm.run('moolux usb-data --yes', 120)
+        check('finds the old data again', 'Existing MooLux data' in out and 'is ready' in out, out)
 
     def kept(vm):
         out = vm.run('cat /data/catatan')
@@ -1470,21 +1470,21 @@ def datadisk():
         vm = VM(boot=[], extra=disks)
         try:
             # With a second account the console asks who is there.
-            seen = ANSI.sub('', vm.term.read(240, until=r'moorust login:|Perintah yang sering', idle=3.0))
-            if not check('boots from the system disk', 'moorust login:' in seen or 'Perintah yang sering' in seen, seen):
+            seen = ANSI.sub('', vm.term.read(240, until=r'moolux login:|Perintah yang sering', idle=3.0))
+            if not check('boots from the system disk', 'moolux login:' in seen or 'Perintah yang sering' in seen, seen):
                 return ''
-            vm.send('root\r' if 'moorust login:' in seen else '\r')
+            vm.send('root\r' if 'moolux login:' in seen else '\r')
             out = vm.run(command, 60)
             vm.poweroff()
             return out
         finally:
             vm.kill()
 
-    if not live('moorust install /dev/vda --data /dev/vdb --serial --yes', 'installs with a data disk'):
+    if not live('moolux install /dev/vda --data /dev/vdb --serial --yes', 'installs with a data disk'):
         return
     out = disk_boot('adduser tono; echo disimpan > /data/f; grep " /persist " /proc/mounts')
     check('data lives on the second disk', '/dev/vdb1' in out, out)
-    if not live('moorust install /dev/vda --data /dev/vdb --keep-data --serial --yes', 'installs again keeping the data', entry=3):
+    if not live('moolux install /dev/vda --data /dev/vdb --keep-data --serial --yes', 'installs again keeping the data', entry=3):
         return
     out = disk_boot('cat /data/f; grep -c ^tono: /etc/passwd')
     check('files and accounts survive', out.split() == ['disimpan', '1'], out)

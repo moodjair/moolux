@@ -1,6 +1,6 @@
-# MooRust OS — Architecture & Design
+# MooLux OS — Architecture & Design
 
-This document defines the technical design for MooRust OS before implementation begins. All contributors (human and AI) should follow these design decisions unless explicitly revised.
+This document defines the technical design for MooLux OS before implementation begins. All contributors (human and AI) should follow these design decisions unless explicitly revised.
 
 ---
 
@@ -19,7 +19,7 @@ This document defines the technical design for MooRust OS before implementation 
 
 ---
 
-## 2. Boot & PID 1 Lifecycle (`moorust-init`)
+## 2. Boot & PID 1 Lifecycle (`moolux-init`)
 
 When the Linux kernel finishes hardware initialization and unpacks `initramfs.cpio.gz` into tmpfs, it executes `/init` as PID 1.
 
@@ -40,7 +40,7 @@ Kernel boots
         │      - eth0 / eth1 (static or DHCP)
         ├── 5. Apply firewall / NAT rules (Netfilter / nftables)
         ├── 6. Start & supervise background services (DHCP, DNS, etc.)
-        └── 7. Run interactive console shell (moorust-sh) & reap loop
+        └── 7. Run interactive console shell (moolux-sh) & reap loop
 ```
 
 ### PID 1 Responsibilities
@@ -56,13 +56,13 @@ To keep binaries small and modular, the userspace will be organized as a Cargo w
 
 | Crate | Binary / Role | Key Responsibilities |
 | :--- | :--- | :--- |
-| `moorust-init` | `/init` (PID 1) | Mounts, sysctl, signal handling, zombie reaping, service supervision, launching shell. |
-| `moorust-net` | Library + CLI (`netctl`) | Netlink (`rtnetlink`) link up/down, IP assignment, routing table, and nftables NAT. |
-| `moorust-sh` | `/bin/sh` (or built-in) | Minimal interactive REPL for diagnostics (`ls`, `cat`, `ps`, `ip`, `dmesg`, `poweroff`, `reboot`). |
-| `moorust-dhcp` | Service (Phase 4) | Pure-Rust DHCP client (WAN) and DHCPv4 server (LAN). |
-| `moorust-dns` | Service (Phase 4) | Lightweight UDP/TCP DNS forwarder and local cache. |
+| `moolux-init` | `/init` (PID 1) | Mounts, sysctl, signal handling, zombie reaping, service supervision, launching shell. |
+| `moolux-net` | Library + CLI (`netctl`) | Netlink (`rtnetlink`) link up/down, IP assignment, routing table, and nftables NAT. |
+| `moolux-sh` | `/bin/sh` (or built-in) | Minimal interactive REPL for diagnostics (`ls`, `cat`, `ps`, `ip`, `dmesg`, `poweroff`, `reboot`). |
+| `moolux-dhcp` | Service (Phase 4) | Pure-Rust DHCP client (WAN) and DHCPv4 server (LAN). |
+| `moolux-dns` | Service (Phase 4) | Lightweight UDP/TCP DNS forwarder and local cache. |
 
-> **Design Note:** Early phases (Phase 1–2) can either keep `moorust-sh` as a separate binary in `/bin/` or compile it as a multi-call / built-in module inside `/init` to keep the initial `initramfs` ultra-simple.
+> **Design Note:** Early phases (Phase 1–2) can either keep `moolux-sh` as a separate binary in `/bin/` or compile it as a multi-call / built-in module inside `/init` to keep the initial `initramfs` ultra-simple.
 
 ---
 

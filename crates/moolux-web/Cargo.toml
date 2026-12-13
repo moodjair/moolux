@@ -1,0 +1,13 @@
+[package]
+name = "moolux-web"
+version = "0.1.0"
+edition = "2021"
+description = "MooLux Web: the admin panel in a browser (loopback only, reached through an SSH tunnel)"
+
+[[bin]]
+name = "moolux-web"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+moolux-users = { path = "../moolux-users" }

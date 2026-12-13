@@ -2,13 +2,13 @@
 # Build a hybrid ISO that boots on BIOS and UEFI, from CD or written to a USB stick.
 # Needs: grub-mkrescue (grub-pc-bin, grub-efi-amd64-bin), xorriso, mtools.
 #
-# Two editions: EDITION=cli (default) builds "MooRust CLI", EDITION=gui builds "MooRust"
+# Two editions: EDITION=cli (default) builds "MooLux CLI", EDITION=gui builds "MooLux"
 # with the desktop.
 #
 # For real hardware (add EDITION=gui to the second command for the desktop):
 #   KERNEL_FLAVOR=lts ./scripts/fetch-kernel.sh
 #   KERNEL_FLAVOR=lts ./scripts/make-iso.sh
-#   sudo dd if=build/moorust-cli-$(cat VERSION).iso of=/dev/sdX bs=4M oflag=sync   # ERASES /dev/sdX
+#   sudo dd if=build/moolux-cli-$(cat VERSION).iso of=/dev/sdX bs=4M oflag=sync   # ERASES /dev/sdX
 set -eu
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,11 +19,11 @@ case "$FLAVOR" in
     *) echo "KERNEL_FLAVOR must be virt or lts" >&2; exit 1 ;;
 esac
 VERSION="$(cat "$ROOT_DIR/VERSION")"
-# moorust-cli-VERSION.iso is for real hardware (lts kernel); -vm is for QEMU and other virtual machines.
+# moolux-cli-VERSION.iso is for real hardware (lts kernel); -vm is for QEMU and other virtual machines.
 EDITION="${EDITION:-cli}"
 case "$EDITION" in
-    cli) BASE=moorust-cli TITLE="MooRust CLI" INITRD="initramfs.cpio.gz" ;;
-    gui) BASE=moorust TITLE="MooRust" INITRD="initramfs-gui.cpio.gz" ;;
+    cli) BASE=moolux-cli TITLE="MooLux CLI" INITRD="initramfs.cpio.gz" ;;
+    gui) BASE=moolux TITLE="MooLux" INITRD="initramfs-gui.cpio.gz" ;;
     *) echo "EDITION must be cli or gui" >&2; exit 1 ;;
 esac
 case "$FLAVOR" in lts) NAME="$BASE-$VERSION" ;; *) NAME="$BASE-$VERSION-vm" ;; esac
@@ -60,19 +60,19 @@ if serial --unit=0 --speed=115200; then
 fi
 
 menuentry "$TITLE $VERSION (screen and keyboard)" {
-    linux /boot/bzImage console=ttyS0,115200 console=tty0 moorust.wait=5
+    linux /boot/bzImage console=ttyS0,115200 console=tty0 moolux.wait=5
     initrd /boot/initramfs.cpio.gz
 }
 menuentry "$TITLE $VERSION (serial console, 115200)" {
-    linux /boot/bzImage console=tty0 console=ttyS0,115200 moorust.wait=5
+    linux /boot/bzImage console=tty0 console=ttyS0,115200 moolux.wait=5
     initrd /boot/initramfs.cpio.gz
 }
 menuentry "$TITLE $VERSION (ignore the persistent disk)" {
-    linux /boot/bzImage console=ttyS0,115200 console=tty0 moorust.nopersist
+    linux /boot/bzImage console=ttyS0,115200 console=tty0 moolux.nopersist
     initrd /boot/initramfs.cpio.gz
 }
 menuentry "$TITLE $VERSION (serial console, ignore the persistent disk)" {
-    linux /boot/bzImage console=tty0 console=ttyS0,115200 moorust.nopersist
+    linux /boot/bzImage console=tty0 console=ttyS0,115200 moolux.nopersist
     initrd /boot/initramfs.cpio.gz
 }
 CFG
@@ -80,7 +80,7 @@ CFG
 # Safe graphics: no card driver takes over from the firmware's picture.
 cat >> "$STAGE/boot/grub/grub.cfg" <<CFG
 menuentry "$TITLE $VERSION (safe graphics, no video driver)" {
-    linux /boot/bzImage console=ttyS0,115200 console=tty0 nomodeset moorust.wait=5
+    linux /boot/bzImage console=ttyS0,115200 console=tty0 nomodeset moolux.wait=5
     initrd /boot/initramfs.cpio.gz
 }
 CFG
@@ -88,7 +88,7 @@ CFG
 if [ "$EDITION" = gui ]; then
     cat >> "$STAGE/boot/grub/grub.cfg" <<CFG
 menuentry "$TITLE $VERSION (text console, no desktop)" {
-    linux /boot/bzImage console=ttyS0,115200 console=tty0 moorust.text moorust.wait=5
+    linux /boot/bzImage console=ttyS0,115200 console=tty0 moolux.text moolux.wait=5
     initrd /boot/initramfs.cpio.gz
 }
 CFG

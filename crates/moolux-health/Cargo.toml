@@ -1,0 +1,8 @@
+[package]
+name = "moolux-health"
+version = "0.1.0"
+edition = "2021"
+description = "Swap (zram and swap files) and ext4 superblock checks, shared by init and moolux"
+
+[dependencies]
+libc = "0.2"

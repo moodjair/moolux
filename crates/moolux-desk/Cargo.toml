@@ -1,0 +1,29 @@
+[package]
+name = "moolux-desk"
+version = "0.1.0"
+edition = "2021"
+description = "MooLux desktop: a small Wayland compositor and its first applications"
+
+[[bin]]
+name = "desk"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+moolux-users = { path = "../moolux-users" }
+moolux-health = { path = "../moolux-health" }
+moolux-picture = { path = "../moolux-picture" }
+drm = "0.14"
+wayland-server = "0.31"
+wayland-client = "0.31"
+wayland-scanner = "0.31"
+wayland-protocols = { version = "0.32", features = ["server", "client", "staging", "unstable"] }
+noto-sans-mono-bitmap = { version = "0.3", default-features = false, features = ["regular", "bold", "size_16", "unicode-basic-latin", "unicode-latin-1-supplement", "unicode-latin-extended-a", "unicode-specials"] }
+vte = "0.13"
+moolux-sound = { path = "../moolux-sound" }
+symphonia = { version = "0.6", default-features = false, features = ["mp3", "ogg", "vorbis", "flac", "wav", "pcm", "adpcm"] }
+hayro = "0.10"
+# IPP to printers is HTTP (and HTTPS for ipps://).
+moolux-fetch = { path = "../moolux-fetch" }
+des = "0.8"
+miniz_oxide = { version = "0.8", default-features = false }

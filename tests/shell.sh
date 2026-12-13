@@ -1,4 +1,4 @@
-# Shell behaviour checks, run by tests/host.py with the MooRust shell.
+# Shell behaviour checks, run by tests/host.py with the MooLux shell.
 t() { exp=$2; got=$(eval "$1" 2>&1); if [ "$got" = "$exp" ]; then pass=$((pass+1)); else echo "FAIL: $1 => [$got] want [$exp]"; fail=$((fail+1)); fi; }
 pass=0; fail=0
 t 'x=5; echo $(echo $x)' 5

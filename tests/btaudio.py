@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The browser's sound and microphone with Bluetooth earbuds in QEMU: Chromium from
-build/moorust-chromium.tar.gz on the desktop, with `bt audio-test` standing in for the
+build/moolux-chromium.tar.gz on the desktop, with `bt audio-test` standing in for the
 earbuds and their microphone, which hears 1 kHz (there is no Bluetooth radio in a VM).
 Checks the way through the loopback card both ways, and that sound and microphone move to
 the sound card when the earbuds go.
@@ -94,7 +94,7 @@ def browser_audio():
         vm.send('rahasia123\r', until=r'Retype')
         vm.send('rahasia123\r')
         vm.run('wget -q -O /tmp/c.tar.gz %s/chromium.tar.gz && tar -xzf /tmp/c.tar.gz -C /data && rm /tmp/c.tar.gz' % host, 900)
-        check('the bundle is unpacked', 'deb' in vm.run('cat /data/chromium/moorust-version'))
+        check('the bundle is unpacked', 'deb' in vm.run('cat /data/chromium/moolux-version'))
         # The page may use the microphone, though it is not served over HTTPS.
         vm.run('mkdir -p /data/chromium/etc/chromium/policies/managed && printf \'{"AudioCaptureAllowedUrls":["%s"],"OverrideSecurityRestrictionsOnInsecureOrigin":["%s"]}\' > /data/chromium/etc/chromium/policies/managed/test.json' % (host, host))
         # The stand-in earbuds: there for a while, then browsers are served on.

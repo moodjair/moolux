@@ -1,4 +1,4 @@
-"""A MooRust guest on a serial console."""
+"""A MooLux guest on a serial console."""
 import gzip
 import os
 import re

@@ -10,7 +10,7 @@ import time
 
 from common import *
 
-WORK = tempfile.mkdtemp(prefix='moorust-host-')
+WORK = tempfile.mkdtemp(prefix='moolux-host-')
 BIN = WORK + '/bin'
 
 

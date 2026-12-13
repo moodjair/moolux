@@ -1,0 +1,8 @@
+[package]
+name = "moolux-users"
+version = "0.1.0"
+edition = "2021"
+description = "MooLux accounts: /etc/passwd, password files and administrators"
+
+[dependencies]
+argon2 = { version = "0.5", features = ["std"] }

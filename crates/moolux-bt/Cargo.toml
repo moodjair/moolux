@@ -1,0 +1,17 @@
+[package]
+name = "moolux-bt"
+version = "0.1.0"
+edition = "2021"
+description = "Bluetooth for MooLux OS: the kernel's management interface, HID over L2CAP and over GATT, and A2DP audio"
+
+[[bin]]
+name = "bt"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+moolux-sound = { path = "../moolux-sound" }
+
+[dev-dependencies]
+# Another SBC decoder than our own code, to check the encoder against.
+nanoaudio-sbc = "0.1"

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""MooRust Web in QEMU: switch it on, log in through an SSH tunnel, visit every page.
+"""MooLux Web in QEMU: switch it on, log in through an SSH tunnel, visit every page.
 
 Needs a built image (build/bzImage and build/initramfs.cpio.gz, or KERNEL and INITRD) and
-the release binaries of `moorust-web` and `sshd` (cargo build --release); they are added to
+the release binaries of `moolux-web` and `sshd` (cargo build --release); they are added to
 a copy of the image, so an older image works too. Usage: python3 tests/web.py
 """
 import atexit
@@ -138,7 +138,7 @@ def web():
         pub = f.read()
     files = {'etc/ssh/authorized_keys': pub}
     executable = []
-    for name in ('moorust-web', 'sshd'):
+    for name in ('moolux-web', 'sshd'):
         with open(BIN + name, 'rb') as f:
             files['bin/' + name] = f.read()
         executable.append('bin/' + name)
@@ -158,21 +158,21 @@ def web():
         check('an administrator password is set', 'password updated' in out, out)
 
         # Off by default; nothing listens.
-        out = vm.run('moorust-web status')
-        check('off by default', 'MooRust Web: off' in out, out)
+        out = vm.run('moolux-web status')
+        check('off by default', 'MooLux Web: off' in out, out)
         out = vm.run('ss -ltn')
         check('nothing listens on 8080 at first', ':8080' not in out, out)
-        out = vm.run('moorust-web on')
-        check('moorust-web on', 'MooRust Web: on' in out and 'ssh -L 8080:127.0.0.1:8080' in out, out)
+        out = vm.run('moolux-web on')
+        check('moolux-web on', 'MooLux Web: on' in out and 'ssh -L 8080:127.0.0.1:8080' in out, out)
         out = wait_for(vm, 'ss -ltn', r'127\.0\.0\.1:8080')
         lines = [l for l in out.split('\n') if ':8080' in l]
         check('it listens on 127.0.0.1 and nowhere else',
               len(lines) == 1 and '127.0.0.1:8080' in lines[0] and '0.0.0.0:8080' not in out and '[::]' not in ' '.join(lines), out)
-        out = vm.run('for p in $(pgrep moorust-web); do grep -E "^Uid" /proc/$p/status; done')
+        out = vm.run('for p in $(pgrep moolux-web); do grep -E "^Uid" /proc/$p/status; done')
         uids = [l.split()[1] for l in out.split('\n') if l.startswith('Uid')]
         check('the front runs without rights, the helper as root', sorted(uids) == ['0', '65100'], out)
-        out = vm.run('moorust-web status')
-        check('status says it is running', 'MooRust Web: on (running)' in out, out)
+        out = vm.run('moolux-web status')
+        check('status says it is running', 'MooLux Web: on (running)' in out, out)
         vm.run('service add probe -- sleep 3000')
 
         port, why = open_tunnel(ssh_port)
@@ -245,7 +245,7 @@ def web():
 
         # Every page.
         pages = {'/status': ['Computer', 'Memory', 'Uptime'], '/network': ['Saved networks', 'Add a network'],
-                 '/services': ['probe', 'moorust-web'], '/software': ['Software'], '/update': ['Update'],
+                 '/services': ['probe', 'moolux-web'], '/software': ['Software'], '/update': ['Update'],
                  '/backup': ['Backup'], '/logs': ['sshd.log', 'web.log'], '/power': ['Restart', 'Shut down'],
                  '/logs/view?name=web.log': ['auth ok'], '/services/logs?name=probe': ['probe'],
                  '/fragment/status': ['Memory'], '/api/v1/status': ['"hostname"']}
@@ -280,7 +280,7 @@ def web():
         s, h, body = b.post('/services/ctl', {'name': 'probe', 'verb': 'stop'}, token)
         out = wait_for(vm, 'service list', r'probe\s+\w+\s+stopped')
         check('stopping a service works', s == 303 and re.search(r'probe\s+\w+\s+stopped', out), out)
-        s, h, body = b.post('/services/ctl', {'name': 'moorust-web', 'verb': 'stop'}, token)
+        s, h, body = b.post('/services/ctl', {'name': 'moolux-web', 'verb': 'stop'}, token)
         page = b.get('/services')[2]
         check('the panel does not stop itself', 'cannot stop itself' in page, page[:300])
         s, h, body = b.post('/services/ctl', {'name': '../x', 'verb': 'stop'}, token)
@@ -308,7 +308,7 @@ def web():
         check('the lock-out is in the log', 'too many failed tries' in out, out[-500:])
 
         # Remember across reboots.
-        check('the setting is kept in /etc/services', 'moorust-web.conf' in vm.run('ls /etc/services'))
+        check('the setting is kept in /etc/services', 'moolux-web.conf' in vm.run('ls /etc/services'))
         vm.run('sync')
         vm.poweroff()
     finally:
@@ -327,21 +327,21 @@ def web():
             return
         out = vm.send(PASSWORD + '\r', 60)
         check('the console accepts the password', out.rstrip().endswith('#'), out[-300:])
-        out = wait_for(vm, 'moorust-web status', r'on \(running\)', tries=40)
+        out = wait_for(vm, 'moolux-web status', r'on \(running\)', tries=40)
         check('it is on after a reboot', 'on (running)' in out, out)
         port, why = open_tunnel(ssh_port)
         if check('the tunnel opens again', port is not None, why):
             s, h, body = Browser(port).login('root', PASSWORD)
             check('logging in after the reboot', s in (303, 429), body[:200])
-        out = vm.run('moorust-web off')
-        check('moorust-web off', 'MooRust Web: off' in out, out)
+        out = vm.run('moolux-web off')
+        check('moolux-web off', 'MooLux Web: off' in out, out)
         out = vm.run('ss -ltn')
         check('nothing listens after off', ':8080' not in out, out)
         out = vm.run('ls /etc/services')
-        check('off is remembered too', 'moorust-web.conf' not in out, out)
+        check('off is remembered too', 'moolux-web.conf' not in out, out)
         out = ''
         for _ in range(15):
-            out = vm.run('for p in $(pgrep moorust-web); do echo left $p; tr "\\0" " " < /proc/$p/cmdline; grep -E "^(State|PPid|Uid)" /proc/$p/status; done')
+            out = vm.run('for p in $(pgrep moolux-web); do echo left $p; tr "\\0" " " < /proc/$p/cmdline; grep -E "^(State|PPid|Uid)" /proc/$p/status; done')
             if 'left' not in out or ('State:\tZ' in out and out.count('left') == out.count('State:\tZ')):
                 break
             time.sleep(1)

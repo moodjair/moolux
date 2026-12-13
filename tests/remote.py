@@ -336,7 +336,7 @@ def remote():
             check('a wrong password is refused', 'Wrong password' in str(e), str(e))
 
         v = Viewer(local, password)
-        check('the right password gets in; the server says MooRust', v.name == b'MooRust' and (v.w, v.h) == (1280, 800), '%s %dx%d' % (v.name, v.w, v.h))
+        check('the right password gets in; the server says MooLux', v.name == b'MooLux' and (v.w, v.h) == (1280, 800), '%s %dx%d' % (v.name, v.w, v.h))
         n, size = v.update()
         shot = screen('remote-login')
         agree = same(v, shot)
@@ -515,7 +515,7 @@ def remote():
         check('the new one works', v.update()[0] > 0)
 
         # Kept for the next boot, and gone again with `off`.
-        out = vm.run('moorust backup /data/r.tar.gz; rm /etc/desk-remote.conf; moorust restore /data/r.tar.gz; cat /etc/desk-remote.conf; ls -l /etc/desk-remote.conf', 60)
+        out = vm.run('moolux backup /data/r.tar.gz; rm /etc/desk-remote.conf; moolux restore /data/r.tar.gz; cat /etc/desk-remote.conf; ls -l /etc/desk-remote.conf', 60)
         check('the setting is part of backups', 'enabled=yes' in out and 'password=' + new in out, out)
         vm.run('desk remote off')
         check('off: the viewer is thrown out', closed(v, 8))

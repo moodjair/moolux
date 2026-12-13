@@ -19,7 +19,7 @@ if ! command -v cargo >/dev/null 2>&1; then
     fi
 fi
 
-echo "[build] Compiling MooRust workspace ($TARGET)..."
+echo "[build] Compiling MooLux workspace ($TARGET)..."
 cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --workspace --release --target "$TARGET"
 
 echo "[build] Staging rootfs in $ROOTFS_DIR..."
@@ -49,17 +49,17 @@ if [ "$EDITION" = gui ]; then
 fi
 cp "$BIN_DIR/svc" "$ROOTFS_DIR/bin/svc"
 cp "$BIN_DIR/box" "$ROOTFS_DIR/bin/box"
-cp "$BIN_DIR/moorust" "$ROOTFS_DIR/bin/moorust"
+cp "$BIN_DIR/moolux" "$ROOTFS_DIR/bin/moolux"
 cp "$BIN_DIR/wifi" "$ROOTFS_DIR/bin/wifi"
-# MooRust Web (off until `moorust-web on`): the admin panel in a browser, on 127.0.0.1 only.
-cp "$BIN_DIR/moorust-web" "$ROOTFS_DIR/bin/moorust-web"
-chmod 0755 "$ROOTFS_DIR/bin/moorust-web"
+# MooLux Web (off until `moolux-web on`): the admin panel in a browser, on 127.0.0.1 only.
+cp "$BIN_DIR/moolux-web" "$ROOTFS_DIR/bin/moolux-web"
+chmod 0755 "$ROOTFS_DIR/bin/moolux-web"
 
 chmod 0755 "$ROOTFS_DIR/init" "$ROOTFS_DIR/bin/sh" "$ROOTFS_DIR/bin/netctl" "$ROOTFS_DIR/bin/sshd" "$ROOTFS_DIR/bin/svc" \
-    "$ROOTFS_DIR/bin/box" "$ROOTFS_DIR/bin/moorust" "$ROOTFS_DIR/bin/wifi"
+    "$ROOTFS_DIR/bin/box" "$ROOTFS_DIR/bin/moolux" "$ROOTFS_DIR/bin/wifi"
 chmod 0700 "$ROOTFS_DIR/etc/ssh"
 
-# Multi-call applets handled by /bin/sh (list mirrors APPLETS in moorust-sh)
+# Multi-call applets handled by /bin/sh (list mirrors APPLETS in moolux-sh)
 for applet in '[' basename cat chmod chown clear cp cut date df dirname dmesg \
     du echo edit env false find free grep halt head htop id insmod kill \
     killall less ln ls lsmod mc mkdir modprobe more mount mv nano neofetch poweroff printf ps \
@@ -87,8 +87,8 @@ for applet in service svcd ntp; do
 done
 
 cp "$ROOT_DIR/scripts/sysctl.conf" "$ROOTFS_DIR/etc/sysctl.conf"
-mkdir -p "$ROOTFS_DIR/etc/moorust"
-cp "$ROOT_DIR/scripts/swap.conf" "$ROOTFS_DIR/etc/moorust/swap.conf"
+mkdir -p "$ROOTFS_DIR/etc/moolux"
+cp "$ROOT_DIR/scripts/swap.conf" "$ROOTFS_DIR/etc/moolux/swap.conf"
 cp "$ROOT_DIR/scripts/motd" "$ROOTFS_DIR/etc/motd"
 cp "$ROOT_DIR/scripts/profile" "$ROOTFS_DIR/etc/profile"
 
@@ -97,7 +97,7 @@ cp "$ROOT_DIR/scripts/profile" "$ROOTFS_DIR/etc/profile"
 PATH="$PATH:/usr/sbin:/sbin"
 if command -v grub-mkimage >/dev/null 2>&1 && [ -f /usr/lib/grub/i386-pc/boot.img ] &&
     [ -d /usr/lib/grub/x86_64-efi ] && command -v mkfs.ext4 >/dev/null 2>&1; then
-    LIB="$ROOTFS_DIR/usr/lib/moorust"
+    LIB="$ROOTFS_DIR/usr/lib/moolux"
     mkdir -p "$LIB"
     GRUB_MODULES="part_gpt fat normal linux serial terminal loadenv test echo configfile all_video"
     cp /usr/lib/grub/i386-pc/boot.img "$LIB/boot.img"
@@ -109,7 +109,7 @@ if command -v grub-mkimage >/dev/null 2>&1 && [ -f /usr/lib/grub/i386-pc/boot.im
     gzip -9 -c "$EMPTY" > "$LIB/data.ext4.gz"
     rm -f "$EMPTY"
 else
-    echo "[build] Note: GRUB or e2fsprogs missing, 'moorust install' will not work in this image"
+    echo "[build] Note: GRUB or e2fsprogs missing, 'moolux install' will not work in this image"
 fi
 
 # Optional boot-time network configuration
@@ -119,7 +119,7 @@ fi
 
 # Multi-call SSH client & keygen symlinks handled by /bin/sshd
 ln -sf sshd "$ROOTFS_DIR/bin/ssh"
-ln -sf moorust "$ROOTFS_DIR/bin/curl"
+ln -sf moolux "$ROOTFS_DIR/bin/curl"
 ln -sf sshd "$ROOTFS_DIR/bin/ssh-keygen"
 ln -sf sshd "$ROOTFS_DIR/bin/passwd"
 ln -sf sshd "$ROOTFS_DIR/bin/login"
@@ -142,7 +142,7 @@ chmod 0755 "$ROOTFS_DIR/bin/bt"
 ln -sf bt "$ROOTFS_DIR/bin/bluetooth"
 
 # Alpine's musl loader (for musl programs such as Claude Code and the packages of
-# `moorust dev`) and the CA certificates, both checked against Alpine's signing key.
+# `moolux dev`) and the CA certificates, both checked against Alpine's signing key.
 ALPINE_DIR="$BUILD_DIR/alpine"
 ALPINE_MIRROR="${ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64}"
 mkdir -p "$ALPINE_DIR"
@@ -165,16 +165,16 @@ ln -sf certs/ca-certificates.crt "$ROOTFS_DIR/etc/ssl/cert.pem"
 # Which build this is: updates are compared by `serial` (UTC build time), so that an older
 # image is never installed over a newer one. The same file goes beside the initramfs for
 # scripts/make-bundle.sh, which puts it in the signed bundle (copied after packing).
-mkdir -p "$ROOTFS_DIR/usr/lib/moorust"
-printf 'version=%s\nserial=%s\n' "$(cat "$ROOT_DIR/VERSION")" "$(date -u +%Y%m%d%H%M%S)" > "$ROOTFS_DIR/usr/lib/moorust/release"
+mkdir -p "$ROOTFS_DIR/usr/lib/moolux"
+printf 'version=%s\nserial=%s\n' "$(cat "$ROOT_DIR/VERSION")" "$(date -u +%Y%m%d%H%M%S)" > "$ROOTFS_DIR/usr/lib/moolux/release"
 
 # With a signing key on this machine (scripts/make-bundle.sh makes it), the image only
 # accepts updates signed with it.
-UPDATE_KEY="${UPDATE_KEY:-$HOME/.config/moorust/update.key}"
+UPDATE_KEY="${UPDATE_KEY:-$HOME/.config/moolux/update.key}"
 if [ -f "$UPDATE_KEY" ]; then
-    mkdir -p "$ROOTFS_DIR/usr/lib/moorust"
+    mkdir -p "$ROOTFS_DIR/usr/lib/moolux"
     # The last 32 bytes of the DER form are the key itself.
-    openssl pkey -in "$UPDATE_KEY" -pubout -outform DER | tail -c 32 > "$ROOTFS_DIR/usr/lib/moorust/update.pub"
+    openssl pkey -in "$UPDATE_KEY" -pubout -outform DER | tail -c 32 > "$ROOTFS_DIR/usr/lib/moolux/update.pub"
 fi
 
 # Optional extra tools: EXTRA_BIN=dir copies static x86_64 binaries into /bin
@@ -231,4 +231,4 @@ echo "[build] Packing $OUTPUT..."
 )
 
 echo "[build] Done: $OUTPUT ($(du -h "$OUTPUT" | cut -f1))"
-cp "$ROOTFS_DIR/usr/lib/moorust/release" "$OUTPUT.release"
+cp "$ROOTFS_DIR/usr/lib/moolux/release" "$OUTPUT.release"

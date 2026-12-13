@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
-# A signed update bundle for installed systems: build/moorust[-cli]-VERSION.bundle
+# A signed update bundle for installed systems: build/moolux[-cli]-VERSION.bundle
 #   KERNEL_FLAVOR=lts EDITION=gui ./scripts/make-bundle.sh      (build the ISO or image first)
-# The private key is made on first use in ~/.config/moorust/update.key. Keep it safe and
+# The private key is made on first use in ~/.config/moolux/update.key. Keep it safe and
 # backed up: systems built with its public half only accept updates signed with it.
 set -eu
 
@@ -9,9 +9,9 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build"
 FLAVOR="${KERNEL_FLAVOR:-virt}"
 EDITION="${EDITION:-cli}"
-KEY="${UPDATE_KEY:-$HOME/.config/moorust/update.key}"
+KEY="${UPDATE_KEY:-$HOME/.config/moolux/update.key}"
 case "$FLAVOR" in lts) DIR="$BUILD_DIR/lts" ;; *) DIR="$BUILD_DIR" ;; esac
-case "$EDITION" in gui) INITRD="$DIR/initramfs-gui.cpio.gz"; NAME=moorust ;; *) INITRD="$DIR/initramfs.cpio.gz"; NAME=moorust-cli ;; esac
+case "$EDITION" in gui) INITRD="$DIR/initramfs-gui.cpio.gz"; NAME=moolux ;; *) INITRD="$DIR/initramfs.cpio.gz"; NAME=moolux-cli ;; esac
 [ "$FLAVOR" = lts ] || NAME="$NAME-vm"
 OUT="$BUILD_DIR/$NAME-$(cat "$ROOT_DIR/VERSION").bundle"
 

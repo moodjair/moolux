@@ -1,0 +1,14 @@
+[package]
+name = "moolux-svc"
+version = "0.1.0"
+edition = "2021"
+description = "Service manager, logs and time sync for MooLux OS"
+
+[[bin]]
+name = "svc"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+moolux-health = { path = "../moolux-health" }
+moolux-ntp = { path = "../moolux-ntp" }

@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Build build/tn5250: the 5250 terminal emulator (LGPL-2.1, github.com/tn5250/tn5250) as one
-# static binary for `moorust pkg`. MooRust has no terminfo database, so the terminals it
+# static binary for `moolux pkg`. MooLux has no terminfo database, so the terminals it
 # uses are compiled into ncurses. Needs Docker.
 set -eu
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"

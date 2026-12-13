@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
-# Build the Chromium add-on build/moorust-chromium.tar.gz: Debian's chromium package (not
+# Build the Chromium add-on build/moolux-chromium.tar.gz: Debian's chromium package (not
 # Google Chrome, which may not be redistributed) and everything it needs.
-# Needs Docker. On MooRust: sudo tar -xzf moorust-chromium.tar.gz -C /data, then the
+# Needs Docker. On MooLux: sudo tar -xzf moolux-chromium.tar.gz -C /data, then the
 # desktop's menu has "Chromium" (or `desk chromium [URL]`). Run it again for security
 # updates; installing over an old copy: remove /data/chromium first.
 set -eu
@@ -38,9 +38,9 @@ docker run --rm --cpus="${CPUS:-4}" --memory="${MEMORY:-6g}" -v "$ROOT_DIR/build
     [ -x usr/bin/sqv ]
     # Mount points for files of the machine; never links, which would lead out of the bundle.
     for f in resolv.conf hosts passwd group localtime; do rm -f "etc/$f"; : > "etc/$f"; done
-    cp /tmp/version moorust-version
-    tar -C /tmp/s --numeric-owner -czf /out/moorust-chromium.tar.gz.part chromium
-    chown "$OWNER" /out/moorust-chromium.tar.gz.part
+    cp /tmp/version moolux-version
+    tar -C /tmp/s --numeric-owner -czf /out/moolux-chromium.tar.gz.part chromium
+    chown "$OWNER" /out/moolux-chromium.tar.gz.part
     du -sh /tmp/s/chromium; cat /tmp/version'
-mv "$ROOT_DIR/build/moorust-chromium.tar.gz.part" "$ROOT_DIR/build/moorust-chromium.tar.gz"
-ls -lh "$ROOT_DIR/build/moorust-chromium.tar.gz"
+mv "$ROOT_DIR/build/moolux-chromium.tar.gz.part" "$ROOT_DIR/build/moolux-chromium.tar.gz"
+ls -lh "$ROOT_DIR/build/moolux-chromium.tar.gz"

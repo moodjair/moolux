@@ -135,7 +135,7 @@ F5, F6, F7, F8, F9, F10 = '\x1b[15~', '\x1b[17~', '\x1b[18~', '\x1b[19~', '\x1b[
 
 
 def iso_path(flavor):
-    """build/moorust-cli-VERSION[-vm].iso, named after the VERSION file."""
+    """build/moolux-cli-VERSION[-vm].iso, named after the VERSION file."""
     with open(ROOT + '/VERSION') as f:
         version = f.read().strip()
-    return '%s/build/moorust-cli-%s%s.iso' % (ROOT, version, '' if flavor == 'lts' else '-vm')
+    return '%s/build/moolux-cli-%s%s.iso' % (ROOT, version, '' if flavor == 'lts' else '-vm')

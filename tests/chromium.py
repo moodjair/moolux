@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The browser add-ons in QEMU: Chromium from build/moorust-chromium.tar.gz and Google Chrome
+"""The browser add-ons in QEMU: Chromium from build/moolux-chromium.tar.gz and Google Chrome
 downloaded from Google (the guest needs the internet), installed with Software, started from the
 desktop, and checked from the serial shell, from what the page tells the test's web server and
 from the sound the card was given.
@@ -20,11 +20,11 @@ from common import ROOT, check, finish
 from ipp_printer import Printer
 from desktop import INITRD, WORK, click, expect, heard_tone, key, machine, screen, type_text, until
 
-BUNDLE = ROOT + '/build/moorust-chromium.tar.gz'
+BUNDLE = ROOT + '/build/moolux-chromium.tar.gz'
 PAGE = b'''<!doctype html><meta charset=utf-8><title>Halaman uji Chromium</title>
 <body style="background:#fff;font:24px sans-serif">
 <div style="width:500px;height:120px;background:rgb(220,20,30)"></div>
-<h1>MooRust + Chromium</h1><p>Huruf: Arial, <i>miring</i>, \xe4\xbd\xa0\xe5\xa5\xbd \xf0\x9f\x98\x80
+<h1>MooLux + Chromium</h1><p>Huruf: Arial, <i>miring</i>, \xe4\xbd\xa0\xe5\xa5\xbd \xf0\x9f\x98\x80
 <p><input id=text autofocus placeholder="ketik di sini"> <select><option>satu<option>dua</select>
 <p><a href="hello.zip">unduh</a>
 <script>
@@ -142,14 +142,14 @@ def chromium():
         key('esc')
         # Downloads made by root, as `sudo mkdir` or an installer does: nobody chowns it here, and
         # the first launch of a browser has to make it the user's or it cannot save into it.
-        vm.run('mkdir -p %s/Downloads && wget -q -O %s/Downloads/moorust-chromium.tar.gz %s/chromium.tar.gz' % (home, home, host), 600)
+        vm.run('mkdir -p %s/Downloads && wget -q -O %s/Downloads/moolux-chromium.tar.gz %s/chromium.tar.gz' % (home, home, host), 600)
 
         # Both add-ons installed with Software; it is the first window, at (60, 60).
         from_menu('software', 8 * SLOW)
         type_text('rahasia123', 1 * SLOW)
         screen('software')
         click(656, 93, 2)                  # Chromium: Install
-        out = until(vm, 'cat /data/chromium/moorust-version', 'deb', 600)
+        out = until(vm, 'cat /data/chromium/moolux-version', 'deb', 600)
         check('Software installs Chromium from Downloads', 'deb' in out, out + vm.run('tail /tmp/desk.log'))
         time.sleep(10 * SLOW)
         click(656, 137, 3 * SLOW)          # Google Chrome: Install shows the terms first
@@ -162,7 +162,7 @@ def chromium():
         time.sleep(10 * SLOW)
         screen('software-installed')
         key('alt-f4', wait=2 * SLOW)
-        vm.run('rm %s/Downloads/moorust-chromium.tar.gz' % home)
+        vm.run('rm %s/Downloads/moolux-chromium.tar.gz' % home)
         out = vm.run('ls -A /data')
         check('no staging is left behind', '.addon-new' not in out, out)
         key('meta_l', wait=1 * SLOW)
@@ -196,7 +196,7 @@ def chromium():
         check('the first launch made Downloads the user\'s', ' 1000 ' in out, out)
         screen('download')
         # Printing: the browser's print dialog finds the printer saved with `print add`
-        # through the CUPS server MooRust offers it, and the PDF reaches the printer.
+        # through the CUPS server MooLux offers it, and the PDF reaches the printer.
         key('ctrl-p', wait=20 * SLOW)
         screen('print-preview')
         key('ret', wait=15 * SLOW)

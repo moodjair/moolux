@@ -2,7 +2,7 @@
 """The desktop edition in QEMU, driven by keyboard and mouse and checked from the serial shell.
 
 Needs build/lts (KERNEL_FLAVOR=lts EDITION=gui scripts/make-iso.sh). The browser steps run
-only when build/moorust-browser.tar.gz is there. DESK_SHOTS=DIR keeps the screenshots.
+only when build/moolux-browser.tar.gz is there. DESK_SHOTS=DIR keeps the screenshots.
 """
 import functools
 import http.server
@@ -24,8 +24,8 @@ from vm import VM, initrd_with
 
 KERNEL = ROOT + '/build/lts/bzImage'
 INITRD = ROOT + '/build/lts/initramfs-gui.cpio.gz'
-BUNDLE = ROOT + '/build/moorust-browser.tar.gz'
-WORK = tempfile.mkdtemp(prefix='moorust-desktop-')
+BUNDLE = ROOT + '/build/moolux-browser.tar.gz'
+WORK = tempfile.mkdtemp(prefix='moolux-desktop-')
 SHOTS = os.environ.get('DESK_SHOTS', WORK)
 SOCKET = WORK + '/monitor.sock'
 KEYS = {' ': 'spc', '.': 'dot', '/': 'slash', '\n': 'ret', '-': 'minus', '>': 'shift-dot',
@@ -93,7 +93,7 @@ def tone_wav(seconds=4, rate=22050, hz=1000):
 
 def red_pdf():
     """One page with a big red square and a line of text."""
-    body = '1 0 0 rg 60 200 300 300 re f 0 g BT /F1 28 Tf 60 120 Td (MooRust PDF) Tj ET'
+    body = '1 0 0 rg 60 200 300 300 re f 0 g BT /F1 28 Tf 60 120 Td (MooLux PDF) Tj ET'
     objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
                '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 595] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
                '<< /Length %d >>\nstream\n%s\nendstream' % (len(body), body),
@@ -402,7 +402,7 @@ def desktop():
         out = vm.run('ps | grep -c "[d]esk term"')
         check('logging out closes the applications', out.split()[:1] == ['0'], out)
         screen('logout')
-        out = vm.run('moorust backup /data/b.tar.gz; rm %s/c.txt; moorust restore /data/b.tar.gz; ls %s' % (home, home), 60)
+        out = vm.run('moolux backup /data/b.tar.gz; rm %s/c.txt; moolux restore /data/b.tar.gz; ls %s' % (home, home), 60)
         check('backup and restore bring a file back', 'c.txt' in out.split('restored')[-1], out)
         out = vm.run('cat /tmp/desk.log')
         check('the desktop reported no errors', 'rror' not in out and 'panic' not in out, out)

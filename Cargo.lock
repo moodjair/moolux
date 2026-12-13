@@ -1615,7 +1615,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "moorust-box"
+name = "moolux-box"
 version = "0.1.0"
 dependencies = [
  "flate2",
@@ -1625,16 +1625,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "moorust-bt"
+name = "moolux-bt"
 version = "0.1.0"
 dependencies = [
  "libc",
- "moorust-sound",
+ "moolux-sound",
  "nanoaudio-sbc",
 ]
 
 [[package]]
-name = "moorust-desk"
+name = "moolux-desk"
 version = "0.1.0"
 dependencies = [
  "des 0.8.1",
@@ -1642,11 +1642,11 @@ dependencies = [
  "hayro",
  "libc",
  "miniz_oxide 0.8.9",
- "moorust-fetch",
- "moorust-health",
- "moorust-picture",
- "moorust-sound",
- "moorust-users",
+ "moolux-fetch",
+ "moolux-health",
+ "moolux-picture",
+ "moolux-sound",
+ "moolux-users",
  "noto-sans-mono-bitmap",
  "symphonia",
  "vte",
@@ -1657,7 +1657,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "moorust-fetch"
+name = "moolux-fetch"
 version = "0.1.0"
 dependencies = [
  "rustls",
@@ -1667,43 +1667,43 @@ dependencies = [
 ]
 
 [[package]]
-name = "moorust-health"
+name = "moolux-health"
 version = "0.1.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
-name = "moorust-init"
+name = "moolux-init"
 version = "0.1.0"
 dependencies = [
  "libc",
- "moorust-health",
+ "moolux-health",
  "rustix 0.38.44",
 ]
 
 [[package]]
-name = "moorust-net"
+name = "moolux-net"
 version = "0.1.0"
 dependencies = [
  "futures",
  "libc",
- "moorust-fetch",
- "moorust-ntp",
+ "moolux-fetch",
+ "moolux-ntp",
  "rtnetlink",
  "socket2",
  "tokio",
 ]
 
 [[package]]
-name = "moorust-ntp"
+name = "moolux-ntp"
 version = "0.1.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
-name = "moorust-os"
+name = "moolux-os"
 version = "0.1.0"
 dependencies = [
  "argon2 0.5.3",
@@ -1713,9 +1713,9 @@ dependencies = [
  "fatfs",
  "flate2",
  "libc",
- "moorust-fetch",
- "moorust-health",
- "moorust-users",
+ "moolux-fetch",
+ "moolux-health",
+ "moolux-users",
  "rsa",
  "sha1 0.10.7",
  "sha2 0.10.9",
@@ -1724,7 +1724,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "moorust-picture"
+name = "moolux-picture"
 version = "0.1.0"
 dependencies = [
  "png 0.17.16",
@@ -1732,15 +1732,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "moorust-sh"
+name = "moolux-sh"
 version = "0.6.0"
 dependencies = [
  "bzip2",
  "flate2",
  "libc",
  "lzma-rust2",
- "moorust-picture",
- "moorust-users",
+ "moolux-picture",
+ "moolux-users",
  "rustix 0.38.44",
  "ruzstd",
  "sha2 0.11.3",
@@ -1749,18 +1749,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "moorust-sound"
+name = "moolux-sound"
 version = "0.1.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
-name = "moorust-sshd"
+name = "moolux-sshd"
 version = "0.1.0"
 dependencies = [
  "libc",
- "moorust-users",
+ "moolux-users",
  "nordisk-russh",
  "rand 0.10.4",
  "rustix 0.38.44",
@@ -1768,39 +1768,39 @@ dependencies = [
 ]
 
 [[package]]
-name = "moorust-su"
+name = "moolux-su"
 version = "0.1.0"
 dependencies = [
  "libc",
- "moorust-users",
+ "moolux-users",
 ]
 
 [[package]]
-name = "moorust-svc"
+name = "moolux-svc"
 version = "0.1.0"
 dependencies = [
  "libc",
- "moorust-health",
- "moorust-ntp",
+ "moolux-health",
+ "moolux-ntp",
 ]
 
 [[package]]
-name = "moorust-users"
+name = "moolux-users"
 version = "0.1.0"
 dependencies = [
  "argon2 0.5.3",
 ]
 
 [[package]]
-name = "moorust-web"
+name = "moolux-web"
 version = "0.1.0"
 dependencies = [
  "libc",
- "moorust-users",
+ "moolux-users",
 ]
 
 [[package]]
-name = "moorust-wifi"
+name = "moolux-wifi"
 version = "0.1.0"
 dependencies = [
  "aes 0.8.4",

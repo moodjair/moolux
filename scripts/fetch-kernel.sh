@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Fetch an Alpine kernel and the drivers MooRust loads at boot.
+# Fetch an Alpine kernel and the drivers MooLux loads at boot.
 #   KERNEL_FLAVOR=virt (default)  small, for QEMU/KVM      -> build/
 #   KERNEL_FLAVOR=lts             real x86_64 hardware     -> build/lts/
 set -eu

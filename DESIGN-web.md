@@ -1,25 +1,25 @@
-# Rancangan: MooRust Web (panel admin lewat browser)
+# Rancangan: MooLux Web (panel admin lewat browser)
 
 Tanggal: 2026-12-12. Status: RANCANGAN, belum dikerjakan. Menunggu keputusan pemilik.
 
 ## Tujuan
-Mengurus MooRust dari browser (termasuk HP), seperti LuCI di OpenWrt: status, jaringan,
+Mengurus MooLux dari browser (termasuk HP), seperti LuCI di OpenWrt: status, jaringan,
 update, cadangan, software, layanan, log. Tanpa menambah pustaka luar yang berat.
 
 ## Prinsip
 1. Hanya pintu lain ke fungsi yang sudah ada (CLI dan Settings). Web tidak punya logika
-   sistem sendiri: ia memanggil `moorust`, `netctl`, `svc`, `desk addon`, dst.
-2. Mati secara bawaan. Dinyalakan dari Settings atau `moorust-web on`.
+   sistem sendiri: ia memanggil `moolux`, `netctl`, `svc`, `desk addon`, dst.
+2. Mati secara bawaan. Dinyalakan dari Settings atau `moolux-web on`.
 3. Aman secara bawaan: hanya 127.0.0.1 (dijangkau lewat `ssh -L`). Akses LAN adalah
    pilihan eksplisit kedua, dengan TLS.
 4. Tanpa JavaScript dari luar, tanpa framework. HTML dari server + sedikit JS sendiri
    (satu berkas, <30 KB) untuk polling status.
 
 ## Bentuk
-- Crate baru `moorust-web` (satu biner statis, applet `moorust-web` di multi-call).
+- Crate baru `moolux-web` (satu biner statis, applet `moolux-web` di multi-call).
 - Server HTTP/1.1 minimal buatan sendiri di atas `std::net` (parser `httparse`-style
   dengan batas ketat: baris 8 KB, header 32, badan 1 MB, 16 koneksi, timeout 10 s).
-  TLS: `rustls` (+ `rustls-rustcrypto`) sudah dipakai `moorust-fetch`; sertifikat
+  TLS: `rustls` (+ `rustls-rustcrypto`) sudah dipakai `moolux-fetch`; sertifikat
   self-signed dibuat saat pertama dinyalakan, tersimpan di /etc/web (root-only),
   sidik jarinya ditampilkan di Settings agar bisa dicocokkan.
 - Berjalan sebagai proses `svcd` biasa; berjalan sebagai root TETAPI dipisah:
@@ -28,7 +28,7 @@ update, cadangan, software, layanan, log. Tanpa menambah pustaka luar yang berat
   Jadi bug parser HTTP tidak langsung menjadi root.
 
 ## Login dan sesi
-- Akun MooRust yang ada (argon2 di `moorust-users`); hanya akun admin.
+- Akun MooLux yang ada (argon2 di `moolux-users`); hanya akun admin.
 - Batas percobaan gagal (per IP dan global), jeda bertambah.
 - Cookie sesi acak 256 bit: HttpOnly, SameSite=Strict, Secure bila TLS; masa aktif
   30 menit tanpa aktivitas; keluar eksplisit.
@@ -40,11 +40,11 @@ update, cadangan, software, layanan, log. Tanpa menambah pustaka luar yang berat
 ## Halaman (versi 1)
 | Halaman | Sumber data / aksi |
 |---|---|
-| Status | /proc, `moorust status`, metrik `svc metrics`, suhu dari /sys |
+| Status | /proc, `moolux status`, metrik `svc metrics`, suhu dari /sys |
 | Jaringan | /run/wifi.status, /etc/wifi.conf (daftar, tambah, hapus jaringan), `netctl` |
 | Layanan | `service list/start/stop/restart/logs` |
 | Software | `desk addon list/install/remove/check` (jalankan di latar, progres di halaman) |
-| Update | `moorust update` / slot A-B (setelah fitur Update dari Settings ada) |
+| Update | `moolux update` / slot A-B (setelah fitur Update dari Settings ada) |
 | Cadangan | fitur cadangan otomatis (setelah ada) |
 | Log | /var/log/*, tampilan ekor + unduh |
 | Daya | reboot, matikan (minta sandi lagi) |

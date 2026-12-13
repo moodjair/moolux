@@ -1,0 +1,17 @@
+[package]
+name = "moolux-sshd"
+version = "0.1.0"
+edition = "2021"
+description = "Pure-Rust SSH2 server for MooLux OS"
+
+[[bin]]
+name = "sshd"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+moolux-users = { path = "../moolux-users" }
+rand = "0.10"
+russh = { package = "nordisk-russh", version = "0.65", default-features = false }
+rustix = { version = "0.38", features = ["fs", "process", "pty", "termios", "stdio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "sync", "time"] }
