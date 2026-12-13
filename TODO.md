@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-06]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-11]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -35,8 +35,35 @@
   - `modern`: slim Top Bar (`Activities / Apps` on left, centered Clock/Calendar + Notification bell, status indicators on right), centered Floating Bottom Dock (pinned favorites + running windows with active indicator dot), and Fullscreen App Grid on `Super` / `Activities` (dimmed screen with centered search bar and 64px icon grid).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-06] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
-  - Once `[Q-01]`–`[Q-05]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
+- [ ] **[Q-06] Caret Blinking, Unfocused Hollow Cursor, Shared TextInput Widget & Word Navigation (`moolux-desk`)**
+  - Add ~500 ms cursor blink (`tick()`, reset solid on keypress) in `crates/moolux-desk/src/editor.rs` (`draw`, lines 413–418) and `crates/moolux-desk/src/term.rs` (`draw`, lines 144–145), plus render an unfocused terminal cursor as a hollow 1px outline box so window focus is obvious.
+  - Create a reusable single-line `TextInput` helper in `crates/moolux-desk/src/ui.rs` (vertical blinking caret `|`, Left/Right/Home/End cursor movement, click-to-position caret, `Ctrl+A` select-all, `Ctrl+Backspace` delete-word) and replace the static trailing `_` prompt across `settings.rs` (line 1176), `server/menu.rs` (line 257), `dialog.rs` (line 303), and `store.rs` (line 208).
+  - In `crates/moolux-desk/src/editor.rs`: add `Ctrl+Left` / `Ctrl+Right` word jump, `Ctrl+Y` / `Ctrl+Shift+Z` Redo stack, and triple-click whole-line selection.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-07] Dynamic Mouse Cursor Shapes (`TEXT` / `HAND`) & Button Hover/Pressed States (`moolux-desk`)**
+  - Bind `wp_cursor_shape_manager_v1` in `crates/moolux-desk/src/app.rs` and add `fn cursor(&self, x: i32, y: i32) -> CursorShape` on `trait App` so native MooLux apps switch to I-beam (`Text`) over editable text (`editor.rs`, `term.rs`, text inputs) and pointing finger (`Pointer`/`HAND`) over clickable buttons/links/sidebar items (compositor panel/dock/menus in `server.rs` should also show `cursors::HAND` on hover).
+  - Enhance `ui::button` (and titlebar `[–]` `[□]` `[×]` buttons in `server.rs`, highlighting `[×]` in `ui::WARN` red on hover) with subtle hover-lighten and pressed-darken visual feedback.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-08] Rich Drag-and-Drop (`~/Desktop`, Rubber-Band Lasso, Drop-to-Open in Apps, Auto-Scroll & NoDrop Badge) (`moolux-desk`)**
+  - Show real `~/Desktop` files/folders alongside system desktop icons in `server.rs`, accept file drops onto the desktop background (copy/move into `~/Desktop`) and onto the desktop `Trash` / `Editor` icons, and show a red `NoDrop` badge in `server/dnd.rs` (`draw_drag`) when hovering a target that rejects the drop.
+  - Add click-drag **rubber-band / lasso rectangle selection** on empty space in `files.rs` plus auto-scrolling when dragging near the top/bottom edge of `files.rs`.
+  - Implement `App::drag_over` & `App::dropped` (`text/uri-list`) in `editor.rs` (open dropped file), `term.rs` (paste shell-quoted dropped file/folder paths into PTY), `play.rs` (play dropped audio), `pdf.rs` (open dropped PDF), and `viewer.rs` (open dropped image).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-09] 60 FPS Smooth Compositing: DRM Hardware Cursor Plane, Double-Buffered Page Flip & Dirty-Rect Damage Tracking (`moolux-desk`)**
+  - In `crates/moolux-desk/src/output.rs`: use DRM hardware cursor plane (`set_cursor2` / `move_cursor` with a 64×64 ARGB dumb buffer, falling back cleanly to software `draw_pointer` if the driver/VM rejects hardware cursor) so mouse motion does not force full-screen software redraws.
+  - Allocate two `DumbBuffer` framebuffers in `Output` for tear-free double-buffered presentation and track a bounding damage rectangle (`dirty_rect: Option<Rect>`) in `server.rs` so small updates (like a blinking caret or clock tick) only composite and copy the changed region instead of the entire 1080p/4K screen.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/desktop.py` (if GUI ISO/VM available).
+
+- [ ] **[Q-10] Draggable Scrollbars, Window Snap Ghost Preview & Panel/Dock Tooltips (`moolux-desk`)**
+  - Add interactive vertical scrollbars with clickable track and draggable thumb to `editor.rs`, `term.rs`, and `files.rs`.
+  - Draw a translucent accented **snap preview rectangle** in `server.rs` while dragging a window into the left/right/top snap zones (`self.snap.is_some()`), and show a small hover tooltip after ~600 ms over panel/dock icons (app name, WiFi SSID/signal, volume %, battery %).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-11] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - Once `[Q-01]`–`[Q-10]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 ---
 
