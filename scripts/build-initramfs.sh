@@ -136,6 +136,7 @@ chmod 4755 "$ROOTFS_DIR/bin/su"
 ln -sf su "$ROOTFS_DIR/bin/sudo"
 ln -sf su "$ROOTFS_DIR/bin/mypasswd"
 cp "$BIN_DIR/sound" "$ROOTFS_DIR/bin/sound"
+chmod 0755 "$ROOTFS_DIR/bin/sound"
 # Bluetooth keyboards, mice and game controllers (`bt daemon` runs while /etc/bluetooth exists).
 cp "$BIN_DIR/bt" "$ROOTFS_DIR/bin/bt"
 chmod 0755 "$ROOTFS_DIR/bin/bt"

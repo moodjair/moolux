@@ -446,7 +446,7 @@ fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
         }
         // `bt on` makes /etc/bluetooth; the daemon keeps paired devices connected.
         if bluetooth.is_none() && fs::metadata("/etc/bluetooth").is_ok() && fs::metadata("/bin/bt").is_ok() {
-            bluetooth = quiet(Command::new("/bin/bt").arg("daemon").env("PATH", "/bin"), "bluetooth")
+            bluetooth = quiet(oom_score(&mut command("/bin/bt"), OOM_HELPER).arg("daemon").env("PATH", "/bin"), "bluetooth")
                 .spawn()
                 .map_err(|e| eprintln!("[init] failed to start bt: {}", e))
                 .ok();

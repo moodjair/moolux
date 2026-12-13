@@ -9,7 +9,7 @@
 
 ## Active Queue for Claude (Assigned by Antigravity)
 
-- [ ] **[Q-01] Quick MooLux 7.0 Bug & Flaky-Test Fixes**
+- [x] **[Q-01] Quick MooLux 7.0 Bug & Flaky-Test Fixes**
   - `scripts/build-initramfs.sh` (around line 138): add `chmod 0755 "$ROOTFS_DIR/bin/sound"` (fixes `0775` group-writable mode).
   - `crates/moolux-init/src/main.rs` (line 449): spawn `/bin/bt daemon` via `oom_score(&mut command("/bin/bt"), OOM_HELPER)` instead of raw `Command::new("/bin/bt")` so it does not inherit PID 1's `oom_score_adj = -1000`.
   - `scripts/push-update.sh`: compute the bundle and initrd path from `EDITION` (`gui` → `moolux` / `initramfs-gui.cpio.gz`, `cli` → `moolux-cli` / `initramfs.cpio.gz`) and `KERNEL_FLAVOR` (`lts` vs `virt` `-vm`) instead of hardcoding `moolux-$(cat VERSION).bundle` and `build/lts/initramfs-gui.cpio.gz`.
