@@ -47,6 +47,10 @@ The console is open until a password is set with `passwd`; after that it asks fo
 
 ---
 
+## SSH and passwords
+
+There is no default password and no built-in SSH key. The console is open until you set a password with `passwd`; do that first, then SSH accepts it. Or add your public key to `/etc/ssh/authorized_keys` (or `~/.ssh/authorized_keys`). A developer can bake a key into their own image with `AUTHORIZED_KEYS=host` or `AUTHORIZED_KEYS=/path/to/file`.
+
 ## Booting on real hardware
 
 ```bash

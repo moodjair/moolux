@@ -197,16 +197,18 @@ if [ -n "${EXTRA_BIN:-}" ]; then
     done
 fi
 
-# Bundle SSH public keys into /etc/ssh/authorized_keys if available on host
+# Nobody can log in over SSH to a released image until its owner adds a key or a password.
+# Only when asked: AUTHORIZED_KEYS=/path/to/file, or AUTHORIZED_KEYS=host for this machine's
+# ~/.ssh/*.pub (development). Whoever holds such a key is root on every machine built from it.
 AUTH_DST="$ROOTFS_DIR/etc/ssh/authorized_keys"
-if [ -n "${AUTHORIZED_KEYS:-}" ] && [ -f "$AUTHORIZED_KEYS" ]; then
-    cp "$AUTHORIZED_KEYS" "$AUTH_DST"
-elif ls "$HOME/.ssh"/*.pub >/dev/null 2>&1; then
-    cat "$HOME/.ssh"/*.pub > "$AUTH_DST"
-fi
-if [ -f "$AUTH_DST" ]; then
+if [ -n "${AUTHORIZED_KEYS:-}" ]; then
+    if [ "$AUTHORIZED_KEYS" = host ]; then
+        cat "$HOME/.ssh"/*.pub > "$AUTH_DST"
+    else
+        cp "$AUTHORIZED_KEYS" "$AUTH_DST"
+    fi
     chmod 0600 "$AUTH_DST"
-    echo "[build] Bundled $(grep -cve '^[[:space:]]*$' "$AUTH_DST" || echo 0) SSH public key(s) into /etc/ssh/authorized_keys"
+    echo "[build] WARNING: bundled $(grep -cve '^[[:space:]]*$' "$AUTH_DST" || true) SSH public key(s): do not give this image to others"
 fi
 
 if [ -d "$MODULES_DIR" ]; then

@@ -40,7 +40,7 @@ v0.8.0 Complete (MooLux CLI): server features (`service`, `box`, logs, SNTP, con
 - The update path must never brick a remote server: keep `init=/init panic=10`, the trial boot and `moolux confirm`, and run `python3 tests/qemu.py install` after touching them.
 - `scripts/fetch-kernel.sh` verifies the Alpine signature (`scripts/verify-apk.py`, key in `scripts/keys/`). Never skip that check.
 - Shell applets live in `crates/moolux-sh/src/applets/`; when adding one, also add its name to `APPLETS` and to the symlink loop in `scripts/build-initramfs.sh`.
-- `scripts/build-initramfs.sh` automatically bundles `$HOME/.ssh/*.pub` into `/etc/ssh/authorized_keys` for passwordless `ssh -p <SSH_PORT> root@127.0.0.1`. There is no default password; `passwd` inside the guest enables password login.
+- Images carry no SSH key. For passwordless `ssh -p <SSH_PORT> root@127.0.0.1` in development, build with `AUTHORIZED_KEYS=host ./scripts/build-initramfs.sh` (or `AUTHORIZED_KEYS=/path/to/file`); never release such an image. There is no default password; `passwd` inside the guest enables password login.
 
 ## Commands
 ```bash
