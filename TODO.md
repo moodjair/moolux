@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-16]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-21]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -88,8 +88,33 @@
   - Before logging out, restarting, or shutting down from `desk`, send `xdg_toplevel::close()` to open windows and allow a short grace period / warning if an app (`editor.rs` with `changed == true`) declines immediate close due to unsaved changes.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-16] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
-  - Once `[Q-01]`–`[Q-15]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
+- [ ] **[Q-16] Expand Intel NUC Gen 10–14 Graphics, WiFi & SOF Audio Firmware (`scripts/fetch-kernel.sh`)**
+  - In `scripts/fetch-kernel.sh`: expand `linux-firmware-i915` beyond `kbl_dmc*` to include `icl_dmc*`, `tgl_dmc*`, `adlp_dmc*`, `adls_dmc*`, `dg2_dmc*`, and `mtl_dmc*` (keeping display power states / DPMS wake reliable on Gen 10–14 Intel NUCs).
+  - Expand `iwlwifi` firmware patterns to cover **Intel AX210 / AX211** (`ty-a0-gf-a0-*`, `so-a0-gf-a0-*`, `ma-b0-gf-a0-*` including matching `.pnvm` files where present in `linux-firmware-intel`), and include `snd_sof_pci_intel_*` modules in `WANTED` (plus essential Intel SOF firmware if within reasonable LTS initramfs size budget).
+  - *Verify:* `KERNEL_FLAVOR=lts ./scripts/fetch-kernel.sh` and check `build/lts/firmware` size & module dependencies.
+
+- [ ] **[Q-17] Always-On Browser Speaker Audio & HDMI/DP Output Selector (`moolux-sound` & `moolux-desk`)**
+  - Allow browser audio (Chromium, Chrome, Firefox via `snd-aloop`) and multiple native apps to play to local speakers/HDMI out of the box even when **no** Bluetooth earbuds are paired (run a lightweight pure-Rust audio mixer/loopback bridge to the selected local ALSA PCM output whenever Bluetooth A2DP is not active).
+  - Enumerate all non-loopback playback PCMs in `crates/moolux-sound/src/lib.rs` (including Intel HDMI/DisplayPort `pcmC*D3p` / `pcmC*D7p` outputs that have no `Master` hardware mixer), expose an **Output Device** selector in `sound` CLI and **Settings → Sound**, and apply software PCM volume scaling when the active output lacks a hardware volume control.
+  - *Verify:* `cargo test -p moolux-sound -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/qemu.py sound`.
+
+- [ ] **[Q-18] Xwayland Bidirectional Clipboard Sync & Dynamic Window Resize (`OnlyOffice` / `VLC` / `tn5250j`) (`moolux-desk`)**
+  - In `crates/moolux-desk/src/apps.rs` (`X11` wrapper) and `server/proto.rs`: bridge clipboard text between X11 `CLIPBOARD` inside the per-app Xwayland session and the Wayland session clipboard so `Ctrl+C` / `Ctrl+V` works seamlessly in both directions between Wayland apps (Chromium, Editor, Terminal) and Xwayland apps (`OnlyOffice`, `VLC`, `tn5250j`).
+  - Allow Xwayland app windows to resize dynamically with the MooLux window (updating the Xwayland output mode / geometry when maximized or resized rather than staying locked at `1200x700`).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-19] Proportional TTF UI Font Rasterizer & Image Thumbnails in `desk files` (`moolux-desk`)**
+  - Integrate a lightweight pure-Rust TTF/OTF rasterizer (`ab_glyph` or `fontdue` with glyph cache) in `crates/moolux-desk/src/canvas.rs` with an embedded clean proportional Sans-Serif UI font for panel, menus, buttons, Settings, and Files (retaining crisp monospace for `term.rs` and `editor.rs`) and proper Unicode symbol coverage (`→`, `•`, `✓`, `…`).
+  - Render asynchronous cached PNG/JPEG **image thumbnails** (via `moolux-picture`) in `desk files` icon view so picture folders show real photo previews.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-20] Runtime Theme Engine (Dark / Light / Accent Colors) & Standard `/etc/os-release` (`moolux-desk` & `build-initramfs.sh`)**
+  - Extract hardcoded colors in `crates/moolux-desk/src/ui.rs` into a runtime `Theme` palette (`MooLux Dark`, `MooLux Light`, `High Contrast`, plus selectable Accent Colors: Mint, Blue, Purple, Teal, Amber) configurable live in **Settings → Screen / Appearance**.
+  - Generate a standard freedesktop `/etc/os-release` file (`NAME="MooLux"`, `ID=moolux`, `VERSION_ID` from `VERSION`, `PRETTY_NAME="MooLux <VERSION>"`) in `scripts/build-initramfs.sh` and update `neofetch` / About page to read it.
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-21] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - Once `[Q-01]`–`[Q-20]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 ---
 
