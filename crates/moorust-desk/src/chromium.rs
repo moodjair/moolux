@@ -206,6 +206,7 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
             std::os::unix::fs::chown(&path, None, Some(AUDIO_GROUP)).and_then(|_| std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o660))).map_err(|e| format!("{}: {}", path.display(), e))?;
         }
     }
+    crate::session::give_cameras(uid, gid);
     let _ = moorust_sound::enable_mic();
     if Path::new(BRIDGE).exists() {
         // The loopback card may have come after the login that handed the devices out.

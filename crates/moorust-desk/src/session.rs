@@ -95,8 +95,22 @@ impl Session {
     }
 }
 
+/// Hand the cameras to an account: by itself only root can open /dev/video*.
+pub fn give_cameras(uid: u32, gid: u32) {
+    for device in std::fs::read_dir("/dev").into_iter().flatten().flatten() {
+        if is_camera(&device.file_name().to_string_lossy()) {
+            let _ = chown(device.path(), Some(uid), Some(gid));
+        }
+    }
+}
+
+fn is_camera(name: &str) -> bool {
+    name.strip_prefix("video").or_else(|| name.strip_prefix("media")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Hand the sound devices to an account (root again at logout).
 pub fn give_sound(uid: u32, gid: u32) {
+    give_cameras(uid, gid);
     // The same for sound over Bluetooth: `bt daemon` lets this account play.
     let _ = std::fs::write("/run/sound.user", format!("{}\n", uid));
     for device in std::fs::read_dir("/dev/snd").into_iter().flatten().flatten() {
@@ -236,5 +250,18 @@ impl Greeter {
             };
         }
         Choice::None
+    }
+}
+
+#[cfg(test)]
+mod camera_tests {
+    #[test]
+    fn camera_names() {
+        for yes in ["video0", "video12", "media0"] {
+            assert!(super::is_camera(yes), "{yes}");
+        }
+        for no in ["video", "media", "vda", "videox", "mediactl"] {
+            assert!(!super::is_camera(no), "{no}");
+        }
     }
 }

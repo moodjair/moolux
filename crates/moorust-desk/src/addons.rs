@@ -34,7 +34,11 @@ pub fn all() -> Vec<Addon> {
         addon("chrome", "Google Chrome", "Google's software and terms. Downloaded from dl.google.com", Some("google.com/chrome/terms")),
     ];
     for app in &crate::apps::APPS {
-        let terms = (app.id == "vscode").then_some("code.visualstudio.com/license");
+        let terms = match app.id {
+            "vscode" => Some("code.visualstudio.com/license"),
+            "antigravity" => Some("antigravity.google/terms"),
+            _ => None,
+        };
         list.push(addon(app.id, app.name, app.about, terms));
     }
     list.insert(4, addon("agy", "Antigravity CLI (agy)", "Google's command line, in the terminal: agy", Some("antigravity.google/terms")));
@@ -361,7 +365,7 @@ pub fn command(args: &[String]) -> Result<(), String> {
         ["remove", "devtools"] => developer("remove"),
         ["remove", tool @ ("claude" | "agy")] => fs::remove_file(format!("/data/dev/bin/{}", tool)).map_err(|e| format!("{}: {}", tool, e)),
         ["remove", id] if crate::apps::find(id).is_some() => crate::apps::remove(crate::apps::find(id).ok_or("")?),
-        _ => return Err("usage: desk addon list | check | install chromium FILE|URL | install NAME | remove NAME\nNAME: chrome artcraft vscode agy claude devtools remmina vlc onlyoffice firefox tn5250j".into()),
+        _ => return Err("usage: desk addon list | check | install chromium FILE|URL | install NAME | remove NAME\nNAME: chrome artcraft vscode agy claude devtools remmina vlc onlyoffice firefox tn5250j antigravity".into()),
     };
     let _ = fs::remove_dir_all(staging);
     result?;

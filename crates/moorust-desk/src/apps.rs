@@ -1,5 +1,5 @@
 //! Programs added from Software that run on a Debian of their own: VS Code, ArtCraft,
-//! Remmina, VLC, OnlyOffice, Firefox, tn5250j. That Debian is an overlay over the Chromium add-on (so nothing
+//! Remmina, VLC, OnlyOffice, Firefox, tn5250j, Antigravity. That Debian is an overlay over the Chromium add-on (so nothing
 //! of it is copied again), kept in /data/apps; its packages are fetched on this machine by
 //! its own `apt`, which checks the publisher's signature, only when somebody asks for them.
 //! A program runs as the logged-in user, in a view of the file system with that user's
@@ -28,9 +28,9 @@ enum Source {
     Repository { line: &'static str, key: &'static str },
     /// ArtCraft Launcher's signed release on GitHub.
     ArtCraft,
-    /// A Java program from its project's release, pinned by SHA-256 here; the packages are
+    /// A program from its project's own archive, pinned by SHA-256 here; the packages are
     /// what it runs on. Unpacked into /opt/ID.
-    Jar { version: &'static str, url: &'static str, sha256: &'static str },
+    Archive { version: &'static str, url: &'static str, sha256: &'static str },
 }
 
 pub struct App {
@@ -51,7 +51,7 @@ pub struct App {
     command: Option<&'static str>,
 }
 
-pub const APPS: [App; 7] = [
+pub const APPS: [App; 8] = [
     App {
         id: "artcraft",
         name: "ArtCraft Launcher",
@@ -143,7 +143,7 @@ pub const APPS: [App; 7] = [
         need: 900,
         // Java Swing draws on X11, so it gets an X server of its own like VLC.
         packages: &["default-jre", "xwayland", "openbox"],
-        source: Source::Jar {
+        source: Source::Archive {
             version: "0.8.0-beta2",
             url: "https://github.com/tn5250j/tn5250j/releases/download/0.8.0-beta2/tn5250j-0.8.0-beta2.tgz",
             sha256: "2d5dd15fbfd7324702e3c2438cd29d81162e737c08a7d982404648b2aa1fadca",
@@ -152,6 +152,24 @@ pub const APPS: [App; 7] = [
         args: &["tn5250j"],
         env: &[],
         command: Some("tn5250j"),
+    },
+    App {
+        id: "antigravity",
+        name: "Antigravity",
+        about: "Google's agent application, from antigravity.google. About 700 MB",
+        group: "Programming",
+        need: 1500,
+        // Its libraries are Chromium's; signing in opens a browser through xdg-open.
+        packages: &["git", "ca-certificates", "xdg-utils"],
+        source: Source::Archive {
+            version: "2.40.0",
+            url: "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.40.0-5902526466359296/linux-x64/Antigravity.tar.gz",
+            sha256: "882cc0a539c703a7c568af7d57975cb66e4977df19843a90b0058829feb6866a",
+        },
+        program: "/opt/antigravity/antigravity",
+        args: &["--ozone-platform=wayland", "--disable-gpu", "--password-store=basic"],
+        env: &[],
+        command: None,
     },
 ];
 
@@ -356,7 +374,7 @@ fn fetch_artcraft() -> Result<&'static str, String> {
 }
 
 /// Download a program's archive, check it, and unpack it into /opt/ID of the Debian.
-fn unpack_jar(id: &str, url: &str, sha256: &str) -> Result<(), String> {
+fn unpack_archive(id: &str, url: &str, sha256: &str) -> Result<(), String> {
     let (inner, folder) = (format!("/var/cache/{}.tgz", id), format!("/opt/{}", id));
     let file = format!("{}{}", MERGED, inner);
     crate::addons::fetch(url, &file)?;
@@ -385,7 +403,7 @@ pub fn updates() -> Result<Vec<(&'static str, String)>, String> {
     prepare()?;
     inside(&["/usr/bin/apt-get", "update"])?;
     for app in mine {
-        if let Source::Jar { version: new, .. } = app.source {
+        if let Source::Archive { version: new, .. } = app.source {
             if version(app.id).as_deref() != Some(new) {
                 found.push((app.id, new.to_string()));
             }
@@ -430,9 +448,11 @@ pub fn install(app: &App) -> Result<(), String> {
     }
     args.extend(&packages);
     inside(&args)?;
-    if let Source::Jar { url, sha256, .. } = app.source {
-        unpack_jar(app.id, url, sha256)?;
-        write("/usr/local/bin/tn5250j", TN5250J, 0o755)?;
+    if let Source::Archive { url, sha256, .. } = app.source {
+        unpack_archive(app.id, url, sha256)?;
+        if app.id == "tn5250j" {
+            write("/usr/local/bin/tn5250j", TN5250J, 0o755)?;
+        }
     }
     let _ = inside(&["/usr/bin/apt-get", "clean"]);
     let _ = fs::remove_file(format!("{}/var/cache/artcraft-launcher.deb", MERGED));
@@ -445,7 +465,7 @@ pub fn install(app: &App) -> Result<(), String> {
         }
     }
     let version = match app.source {
-        Source::Jar { version, .. } => version.to_string(),
+        Source::Archive { version, .. } => version.to_string(),
         _ => inside(&["/usr/bin/dpkg-query", "-W", "-f", "${Version}", app.packages[0]])?,
     };
     fs::write(marker(app.id), version.trim()).map_err(|e| e.to_string())?;
@@ -470,7 +490,7 @@ pub fn remove(app: &App) -> Result<(), String> {
         return fs::remove_dir_all(DATA).map_err(|e| format!("{}: {}", DATA, e));
     }
     mount_root()?;
-    if let Source::Jar { .. } = app.source {
+    if let Source::Archive { .. } = app.source {
         let _ = fs::remove_dir_all(format!("{}/opt/{}", MERGED, app.id));
         let _ = fs::remove_file(format!("{}/usr/local/bin/{}", MERGED, app.id));
     }
@@ -562,7 +582,7 @@ pub fn user_entries(home: &str) -> Vec<(String, PathBuf)> {
 /// `desk app ID [FILE...]`, or `desk app artcraft --entry FILE.desktop` for what the
 /// launcher installed.
 pub fn run(args: &[String]) -> Result<(), String> {
-    let app = args.first().and_then(|a| find(a)).ok_or("usage: desk app artcraft|vscode|remmina|vlc|onlyoffice|firefox|tn5250j [FILE...]")?;
+    let app = args.first().and_then(|a| find(a)).ok_or("usage: desk app artcraft|vscode|remmina|vlc|onlyoffice|firefox|tn5250j|antigravity [FILE...]")?;
     if version(app.id).is_none() {
         return Err(format!("{} is not installed: see Software in the menu", app.name));
     }
@@ -628,6 +648,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             std::os::unix::fs::chown(&path, None, Some(audio)).and_then(|()| fs::set_permissions(&path, fs::Permissions::from_mode(0o660))).map_err(|e| format!("{}: {}", path.display(), e))?;
         }
     }
+    crate::session::give_cameras(uid, gid);
     let groups = fs::read_to_string("/etc/group").unwrap_or_default();
     let mut groups: String = groups.lines().filter(|l| !l.starts_with("audio:")).map(|l| format!("{}\n", l)).collect();
     groups.push_str(&format!("audio:x:{}:\n", audio));
@@ -714,9 +735,13 @@ mod tests {
     #[test]
     fn pinned_programs() {
         for app in &APPS {
-            if let Source::Jar { url, sha256, version } = app.source {
+            if let Source::Archive { url, sha256, version } = app.source {
                 assert!(url.starts_with("https://") && url.contains(version) && sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()));
-                assert_eq!(app.args, [app.id]);
+                if app.program == "/usr/local/bin/moorust-x11" {
+                    assert_eq!(app.args, [app.id]);
+                } else {
+                    assert!(app.program.starts_with(&format!("/opt/{}/", app.id)));
+                }
             }
         }
         assert!(TN5250J.starts_with("#!/bin/sh\n") && TN5250J.contains("\"$@\""));

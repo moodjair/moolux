@@ -73,12 +73,13 @@ pub fn filter(labels: &[&str], query: &str) -> Vec<usize> {
 
 /// Other words people look for a menu entry by, by its label: English names it is also
 /// known by, and Indonesian ones, so that "konsol" finds the terminal and "berkas" the files.
-pub const MENU_WORDS: [(&str, &str); 27] = [
+pub const MENU_WORDS: [(&str, &str); 28] = [
     ("Web browser", "internet peramban web"),
     ("Chromium", "internet peramban web browser"),
     ("Google Chrome", "internet peramban web browser"),
     ("Firefox", "internet peramban web browser mozilla"),
     ("tn5250j", "as400 ibm i 5250 terminal emulator"),
+    ("Antigravity", "google agent ai editor program"),
     ("ArtCraft Launcher", "pdf word craft dokumen"),
     ("VS Code", "visual studio code editor program"),
     ("Remmina", "rdp vnc remote desktop jarak jauh"),
