@@ -118,17 +118,27 @@ fn behind(all: &[Entry]) -> Vec<&Entry> {
 /// desktop's Software, not something `pkg` installs itself.
 const APP: &str = "@app";
 
+/// When this image was built (`serial` in its release note, UTC YYYYMMDDHHMMSS). Only a list
+/// made after that is used, so a list published earlier can never take a newer image back.
+fn built() -> u64 {
+    fs::read_to_string(crate::updater::RELEASE).map_or(0, |t| serial_of(&t))
+}
+
+fn serial_of(release: &str) -> u64 {
+    release.lines().find_map(|l| l.strip_prefix("serial=")).and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+}
+
 /// What a newer signed list says about one of those, as `VERSION SHA256 URL`.
-fn app_line(list: Option<(u64, Vec<Entry>)>, name: &str) -> Option<String> {
+fn app_line(list: Option<(u64, Vec<Entry>)>, built: u64, name: &str) -> Option<String> {
     let (serial, list) = list?;
     let e = list.into_iter().find(|e| e.member == APP && e.name == name)?;
-    (serial > INDEX_SERIAL).then(|| format!("{} {} {}", e.version, e.sha256, e.url))
+    (serial > built).then(|| format!("{} {} {}", e.version, e.sha256, e.url))
 }
 
 fn entries() -> Vec<Entry> {
     let mut all: Vec<Entry> = INDEX.lines().filter_map(parse_line).collect();
     if let Some((serial, newer)) = saved_list() {
-        if serial > INDEX_SERIAL {
+        if serial > built() {
             merge(&mut all, newer.into_iter().filter(|e| e.member != APP));
         }
     }
@@ -305,7 +315,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         // For `desk`: nothing is printed when the built-in version is the one to use.
         Some("app") => {
-            if let Some(line) = app_line(saved_list(), args.get(1).ok_or(USAGE)?) {
+            if let Some(line) = app_line(saved_list(), built(), args.get(1).ok_or(USAGE)?) {
                 println!("{}", line);
             }
             Ok(())
@@ -396,10 +406,14 @@ mod tests {
     fn software_versions_come_only_from_a_newer_list() {
         let line = format!("tool 2.0 {} @app https://x.example/tool.tgz a", "b".repeat(64));
         let list = |serial| Some((serial, vec![parse_line(&line).unwrap()]));
-        assert_eq!(app_line(list(INDEX_SERIAL + 1), "tool").unwrap(), format!("2.0 {} https://x.example/tool.tgz", "b".repeat(64)));
-        assert!(app_line(list(INDEX_SERIAL), "tool").is_none());
-        assert!(app_line(list(INDEX_SERIAL + 1), "other").is_none());
-        assert!(app_line(None, "tool").is_none());
+        let built = serial_of("version=7.0.0\nserial=20261213130751\n");
+        assert_eq!(built, 20261213130751);
+        assert_eq!(app_line(list(built + 1), built, "tool").unwrap(), format!("2.0 {} https://x.example/tool.tgz", "b".repeat(64)));
+        // A list as old as the image, or older, changes nothing.
+        assert!(app_line(list(built), built, "tool").is_none());
+        assert!(app_line(list(built - 1), built, "tool").is_none());
+        assert!(app_line(list(built + 1), built, "other").is_none());
+        assert!(app_line(None, built, "tool").is_none());
     }
 
     #[test]

@@ -1,9 +1,5 @@
 /// Pinned by hand: each line was downloaded once over HTTPS and its SHA-256 recorded.
 /// name version sha256 file-in-archive url description
-/// When the list below was last changed (UTC, YYYYMMDDHHMMSS). A downloaded list is used only
-/// if it is newer, so an old signed list cannot take a newer system back.
-const INDEX_SERIAL: u64 = 20261213000000;
-
 const INDEX: &str = "\
 rg 16.0.0 54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0 rg https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz pencari teks super cepat (pengganti grep)\n\
 fd 10.5.2 7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694 fd https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-x86_64-unknown-linux-musl.tar.gz pengganti find, sederhana dan cepat\n\
