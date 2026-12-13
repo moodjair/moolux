@@ -25,7 +25,7 @@
   - `crates/moolux-desk/src/ui.rs` (`pub fn icon`) and `crates/moolux-desk/src/server/menu.rs` (`fn icon`): add distinct icons for `vscode`, `onlyoffice`, `antigravity`, `artcraft`, `chrome`, `chromium`, `firefox`, `vlc`, `remmina`, and `tn5250j` so add-ons no longer fall back to generic `"edit"` (`menu.rs:88`), scaling cleanly at 20px, 32–40px, and 64px.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-04] PNG/JPEG Wallpaper Support + Default MooLux 7.0 Wallpaper (`moolux-desk`)**
+- [x] **[Q-04] PNG/JPEG Wallpaper Support + Default MooLux 7.0 Wallpaper (`moolux-desk`)**
   - `crates/moolux-desk/src/settings.rs` and `crates/moolux-desk/src/server.rs`: allow `background=` in `~/.desk.conf` / `/etc/desk.conf` to select a built-in default MooLux 7.0 wallpaper, one of the 5 solid colors, or a user PNG/JPEG file decoded and scaled to screen size via `moolux-picture` (cached in `State`). Add a file picker in Settings → Screen and a **"Set as Background"** action on image files in `desk files` (`files.rs`) and `desk view` (`viewer.rs`).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 

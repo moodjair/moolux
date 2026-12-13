@@ -68,6 +68,7 @@ struct Entry {
 enum Do {
     Open,
     OpenWithEditor,
+    SetBackground(PathBuf),
     OpenTab(PathBuf),
     Go(PathBuf),
     Cut,
@@ -99,6 +100,7 @@ impl Do {
         match self {
             Do::Open => "Open".into(),
             Do::OpenWithEditor => "Open With Text Editor".into(),
+            Do::SetBackground(_) => "Set as Background".into(),
             Do::OpenTab(_) => "Open in New Tab".into(),
             Do::Go(_) => "Open".into(),
             Do::Cut => "Cut".into(),
@@ -996,6 +998,7 @@ impl Files {
                 self.reload();
                 self.message = failed.map_or_else(|| format!("{} item(s) pasted", n), |e| format!("paste: {}", e));
             }
+            Do::SetBackground(path) => self.message = crate::settings::set_background(&path),
             Do::Rename => {
                 if let Some(&i) = self.chosen.iter().next() {
                     self.typing = Typing::Rename(i, base_name(&self.entries[i].name).to_string());
@@ -1098,6 +1101,9 @@ impl Files {
             v.push(Some(Do::Terminal));
         } else {
             v.push(Some(Do::OpenWithEditor));
+        }
+        if e.kind != Kind::Folder && moolux_picture::is_image(&e.name) {
+            v.push(Some(Do::SetBackground(path.clone())));
         }
         if e.kind == Kind::Archive {
             v.push(Some(Do::Extract));

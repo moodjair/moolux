@@ -6,11 +6,13 @@ use std::process::{Command, Stdio};
 
 use crate::admin::{self, as_root};
 use crate::app::{App, Press};
+use crate::dialog::{Dialog, Outcome};
 use crate::canvas::{glyph_w, Canvas, GLYPH_H};
 use crate::keys::bytes_for;
 use crate::ui::{self, Rect};
 use crate::ipc;
 use crate::light;
+use crate::wallpaper;
 use moolux_desk::print;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
@@ -57,10 +59,20 @@ pub fn save_setting(key: &str, value: &str) -> Result<(), String> {
     fs::write(&path, text).map_err(|e| e.to_string())
 }
 
+/// Make a picture file the desktop's background; says what happened.
+pub fn set_background(path: &std::path::Path) -> String {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    match path.to_str().filter(|p| !p.contains('\n')) {
+        Some(p) => save_setting("background", p).map_or_else(|e| e, |()| "set as background".into()),
+        None => "this file's name cannot be used".into(),
+    }
+}
+
 #[derive(Clone, PartialEq)]
 enum Do {
     Zone(String),
-    Background(usize),
+    Background(&'static str),
+    PickPicture,
     LockAfter(u32),
     Mode(String),
     Scale(u32),
@@ -246,6 +258,8 @@ pub struct Settings {
     bt: crate::bluetooth::Page,
     /// The remote screen's password, once asked for.
     shown: String,
+    /// The file chooser for a background picture, while open.
+    picker: Option<Dialog>,
     /// The Backup page: the schedule chosen (off, daily, weekly) and whether a backup on
     /// the same disk as the data is accepted.
     auto_when: String,
@@ -447,10 +461,13 @@ impl Settings {
                 for (i, size) in modes.lines().take(8).enumerate() {
                     button(&mut out, LEFT + (i % 4) as i32 * 126, 404 + (i / 4) as i32 * 28, 118, size, Do::Mode(size.into()), ui::BUTTON);
                 }
-                text(&mut out, 16, "Desktop colour".into());
-                for (i, (name, _)) in BACKGROUNDS.iter().enumerate() {
-                    button(&mut out, LEFT, 40 + i as i32 * 28, 260, name, Do::Background(i), ui::BUTTON);
+                text(&mut out, 16, "Desktop background".into());
+                let names = std::iter::once(wallpaper::BUILT_IN).chain(BACKGROUNDS.iter().map(|b| b.0));
+                for (i, name) in names.enumerate() {
+                    let (x, y) = (LEFT + (i % 2) as i32 * 133, 40 + (i / 2) as i32 * 28);
+                    button(&mut out, x, y, 127, name, Do::Background(name), ui::BUTTON);
                 }
+                button(&mut out, LEFT, 124, 260, "Picture...", Do::PickPicture, ui::BUTTON);
                 // Only a screen with a backlight (a laptop's, mostly) can be dimmed.
                 let at = |x: i32, y: i32, w: i32| Rect { x, y, w, h: GLYPH_H };
                 if let Some(percent) = self.brightness {
@@ -735,8 +752,12 @@ impl Settings {
                 let r = as_root(&mine, &["/bin/timezone", &zone], "");
                 self.report(r, "time zone set");
             }
-            Do::Background(i) => {
-                self.message = save_setting("background", BACKGROUNDS[i].0).map_or_else(|e| e, |()| "changed".into());
+            Do::Background(name) => {
+                self.message = save_setting("background", name).map_or_else(|e| e, |()| "changed".into());
+            }
+            Do::PickPicture => {
+                let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+                self.picker = Some(Dialog::open(std::path::Path::new(&home), &["png", "jpg", "jpeg"]));
             }
             Do::LockAfter(minutes) => {
                 self.message = save_setting("lock", &minutes.to_string()).map_or_else(|e| e, |()| "saved".into());
@@ -1154,8 +1175,10 @@ impl App for Settings {
                 Widget::Text(t) => c.text(r.x, r.y, &ui::clip(&t, room), ui::TEXT),
                 Widget::Button(label, d, colour) => {
                     ui::button(c, r, &label, colour);
-                    if let Do::Background(i) = d {
-                        c.fill(r.x + 6, r.y + 5, 14, 14, BACKGROUNDS[i].1);
+                    if let Do::Background(name) = d {
+                        if let Some(&(_, colour)) = BACKGROUNDS.iter().find(|b| b.0 == name) {
+                            c.fill(r.x + 6, r.y + 5, 14, 14, colour);
+                        }
                     }
                 }
                 Widget::Slider(percent) => {
@@ -1178,9 +1201,16 @@ impl App for Settings {
             }
         }
         c.text(LEFT, H - 28, &ui::clip(&self.message, ((W - LEFT - 8) / glyph_w()) as usize), ui::NOTE);
+        if let Some(d) = &mut self.picker {
+            d.draw(c);
+        }
     }
 
     fn key(&mut self, p: Press) {
+        if let Some(d) = &mut self.picker {
+            let outcome = d.key(&bytes_for(p.code, p.mods, p.locked, false));
+            return self.picked(outcome);
+        }
         let fields: Vec<usize> = self.widgets().iter().filter_map(|(_, w)| if let Widget::Field(i, _) = w { Some(*i) } else { None }).collect();
         // Tab walks the fields, or the pages when there are none.
         if p.code == 15 {
@@ -1202,7 +1232,11 @@ impl App for Settings {
         }
     }
 
-    fn click(&mut self, x: i32, y: i32, _: bool) {
+    fn click(&mut self, x: i32, y: i32, double: bool) {
+        if let Some(d) = &mut self.picker {
+            let outcome = d.click(x, y, double);
+            return self.picked(outcome);
+        }
         if let Some(i) = (0..PAGES.len()).find(|&i| side(i).has(x, y)) {
             return self.show(i);
         }
@@ -1290,6 +1324,9 @@ impl App for Settings {
     }
 
     fn scroll(&mut self, steps: i32) {
+        if let Some(d) = &mut self.picker {
+            return d.scroll(steps);
+        }
         // Over the Screen page the wheel moves the brightness, a step at a time.
         if PAGES[self.page] == "Screen" {
             if let Some(percent) = self.brightness {
@@ -1308,6 +1345,17 @@ impl App for Settings {
 }
 
 impl Settings {
+    fn picked(&mut self, outcome: Outcome) {
+        match outcome {
+            Outcome::Stay => {}
+            Outcome::Cancel => self.picker = None,
+            Outcome::Pick(path) => {
+                self.picker = None;
+                self.message = set_background(&path);
+            }
+        }
+    }
+
     fn slider(&self) -> Option<Rect> {
         self.widgets().into_iter().find_map(|(r, w)| matches!(w, Widget::Slider(_)).then_some(r))
     }

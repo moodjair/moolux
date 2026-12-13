@@ -346,6 +346,19 @@ def desktop():
         type_text('rm .desk.conf\n', 8)
         check('and changes back', screen('large')[0] == 1280)
 
+        def corner(name):
+            width, _, pixels = screen(name)
+            at = (20 * width + width - 20) * 3
+            return tuple(pixels[at:at + 3])
+
+        built_in = corner('wallpaper-default')
+        type_text('echo background=/usr/share/test/red.png > .desk.conf\n', 10)
+        shown = corner('wallpaper-picture')
+        check('a picture of the user becomes the background', shown == (220, 20, 30), '%s' % (shown,))
+        type_text('rm .desk.conf\n', 8)
+        shown = corner('wallpaper-again')
+        check('and the built-in one comes back', shown == built_in, '%s, was %s' % (shown, built_in))
+
         for name in ('tasks', 'network', 'logs'):
             type_text('desk %s &\n' % name, 5)
             screen(name)

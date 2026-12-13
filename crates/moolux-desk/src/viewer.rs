@@ -38,7 +38,7 @@ fn around(path: &Path) -> (Vec<PathBuf>, usize) {
     (files, at)
 }
 
-const BUTTONS: [&str; 8] = ["<", ">", "Fit", "100%", "-", "+", "Open", "Print"];
+const BUTTONS: [&str; 9] = ["<", ">", "Fit", "100%", "-", "+", "Open", "Print", "Set as Background"];
 
 fn buttons() -> Vec<Rect> {
     ui::row(8, 6, &BUTTONS)
@@ -101,6 +101,10 @@ impl Viewer {
                     }
                 }
                 _ => self.message = "nothing to print".into(),
+            },
+            8 => match self.files.get(self.at) {
+                Some(path) if self.picture.is_some() => self.message = crate::settings::set_background(path),
+                _ => self.message = "no picture to set".into(),
             },
             _ => {
                 let here = self.files.get(self.at).cloned().unwrap_or_else(|| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into())));
@@ -169,7 +173,7 @@ impl App for Viewer {
         for (r, label) in all.iter().zip(BUTTONS) {
             ui::button(c, *r, label, ui::BUTTON);
         }
-        let x = all[7].x + all[7].w + 14;
+        let x = all[8].x + all[8].w + 14;
         let zoom = if self.zoom == 0 { "fit".into() } else { format!("{}%", self.zoom) };
         let text = format!("{}/{}   {}   {}", (self.at + 1).min(self.files.len()), self.files.len(), self.message, zoom);
         c.text(x, 10, &ui::clip(&text, ((c.w - x) / glyph_w()).max(0) as usize), ui::TEXT);

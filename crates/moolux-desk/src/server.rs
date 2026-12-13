@@ -240,6 +240,7 @@ struct State {
     signal: Option<i32>,
     /// The network popup's contents and its background `wifi` commands.
     wifi: panel::WifiView,
+    backdrop: crate::wallpaper::Backdrop,
     /// A finger or button is dragging the volume slider; when the level was last sent.
     sliding: bool,
     slid: Instant,
@@ -1601,14 +1602,9 @@ impl State {
 
     fn draw(&mut self, c: &mut Canvas) {
         let (w, h) = self.screen;
-        // Wallpaper: a quiet vertical gradient.
-        let base = wallpaper(self.session.as_ref().map(|x| x.user.home.as_str()));
-        for y in 0..h {
-            // Darker at the top, lighter below, keeping the colour's own hue.
-            let t = 70 + (y * 70 / h.max(1)) as u32;
-            let lift = |shift: u32| ((((base >> shift) & 255) * t / 100).min(255)) << shift;
-            c.fill(0, y, w, 1, lift(16) | lift(8) | lift(0));
-        }
+        let home = self.session.as_ref().map(|x| x.user.home.as_str());
+        let chosen = crate::wallpaper::Choice::parse(&setting(home, "background=").unwrap_or_default());
+        self.backdrop.draw(c, chosen, self.session.as_ref());
         if self.greeting() {
             // With the on-screen keyboard up, the login screen fits into what is left above it.
             let free = self.osk_free().1;
@@ -2073,11 +2069,6 @@ fn setting(home: Option<&str>, key: &str) -> Option<String> {
     home.and_then(|h| read(format!("{}/.desk.conf", h))).and_then(find).or_else(|| read(settings::CONFIG.into()).and_then(find))
 }
 
-fn wallpaper(home: Option<&str>) -> u32 {
-    let name = setting(home, "background=").unwrap_or_default();
-    settings::BACKGROUNDS.iter().find(|b| b.0 == name).unwrap_or(&settings::BACKGROUNDS[0]).1
-}
-
 macro_rules! global {
     ($interface:ty) => {
         impl GlobalDispatch<$interface, ()> for State {
@@ -2461,6 +2452,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         link: panel::Link::Offline,
         signal: None,
         wifi: panel::WifiView::default(),
+        backdrop: Default::default(),
         sliding: false,
         slid: Instant::now(),
         screen_locked: false,
@@ -2595,6 +2587,9 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         state.keyboards.retain(|k| k.is_alive());
         state.children.retain_mut(|c| matches!(c.try_wait(), Ok(None)));
         // The network popup's scan ends on its own time; the loop wakes at least each second.
+        if state.backdrop.poll() {
+            state.dirty = true;
+        }
         if state.wifi.poll() {
             state.dirty = true;
         }

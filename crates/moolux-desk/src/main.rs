@@ -32,6 +32,7 @@ mod tasks;
 mod screenshot;
 mod term;
 mod viewer;
+mod wallpaper;
 mod warnings;
 
 use moolux_desk::{app, canvas, clip, dialog, ipc, keys, rfb, ui};
@@ -62,6 +63,7 @@ fn run() -> Result<(), String> {
         Some("remote") => server::remote::command(&args[1..]),
         Some("open") => ipc::open_remote(&args[1..]),
         Some("save-png") => screenshot::save(&args[1..]),
+        Some("wallpaper") => wallpaper::helper(&args[1..]),
         Some("network") => app::run(&mut network::Network::new()),
         Some("store") => app::run(&mut store::Store::new()),
         Some("play") => app::run(&mut play::Player::new(args.get(1).map(String::as_str))),
