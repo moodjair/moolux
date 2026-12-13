@@ -9,6 +9,7 @@ name = "moolux"
 path = "src/main.rs"
 
 [dependencies]
+zeroize = "1"
 crc32fast = "1"
 fatfs = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

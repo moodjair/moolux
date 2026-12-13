@@ -74,7 +74,9 @@ fn password_element(password: &str, a: &[u8; 6], b: &[u8; 6]) -> Result<AffinePo
     for counter in 1..=255u32 {
         let seed = hmac(&key, &[password.as_bytes(), &[counter as u8]]);
         let value = kdf(&seed, b"SAE Hunting and Pecking", &p, 256);
-        if found.is_none() && value[..] < p[..] {
+        // The point is worked out in every round, also once one is found, so that the time
+        // taken does not tell how early the password gave one.
+        if value[..] < p[..] {
             // x is the candidate; the parity of y comes from the last bit of the seed.
             let mut sec1 = vec![2 + (seed[31] & 1)];
             sec1.extend(&value);
@@ -82,7 +84,7 @@ fn password_element(password: &str, a: &[u8; 6], b: &[u8; 6]) -> Result<AffinePo
                 .ok()
                 .and_then(|e| Option::<AffinePoint>::from(AffinePoint::from_encoded_point(&e)))
             {
-                found = Some(point);
+                found.get_or_insert(point);
             }
         }
         if found.is_some() && counter >= MIN_ROUNDS {

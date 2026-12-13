@@ -16,7 +16,7 @@
   - `tests/qemu.py` (`sound()`, line 1245): increase `bt audio-test /tmp/buds.sbc 5` to `7` seconds so preceding serial commands do not consume ~4.74s of the 5s window and fail `the rest of the file came out of the speakers` (`0.5 < rest < 5.5`) with `5.74s`.
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` and `python3 tests/qemu.py sound`.
 
-- [ ] **[Q-02] P0 Crypto Hardening (`sae.rs` & `crypt.rs`)**
+- [x] **[Q-02] P0 Crypto Hardening (`sae.rs` & `crypt.rs`)**
   - `crates/moolux-wifi/src/sae.rs` (`password_element()`): run the P-256 point decompression check on every iteration up to `MIN_ROUNDS` even after `found.is_some()` (keeping the first valid point) to eliminate the hunting-and-pecking timing side-channel.
   - `crates/moolux-os/src/crypt.rs`: loop `libc::getrandom` on `EINTR` / short reads (matching `crates/moolux-web/src/session.rs`) and zeroize the Argon2id derived key bytes after initializing `ChaCha20Poly1305`.
   - *Verify:* `cargo test -p moolux-wifi -p moolux-os --target x86_64-unknown-linux-musl`.

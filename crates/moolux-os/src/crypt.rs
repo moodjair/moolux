@@ -12,29 +12,41 @@ use std::io::{self, Read, Write};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use zeroize::Zeroizing;
 
 pub const MAGIC: &[u8; 8] = b"MOOBAK01";
 const CHUNK: usize = 64 << 10;
 const HEADER: usize = 8 + 16 + 4;
 
 pub fn random(buf: &mut [u8]) -> io::Result<()> {
-    // SAFETY: the buffer is valid for its length.
-    let n = unsafe { libc::getrandom(buf.as_mut_ptr().cast(), buf.len(), 0) };
-    if n == buf.len() as isize {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
+    let mut done = 0;
+    while done < buf.len() {
+        let rest = &mut buf[done..];
+        // SAFETY: the slice is valid for the length given.
+        let n = unsafe { libc::getrandom(rest.as_mut_ptr().cast(), rest.len(), 0) };
+        match n {
+            1.. => done += n as usize,
+            0 => return Err(io::Error::other("getrandom gave nothing")),
+            _ => {
+                let e = io::Error::last_os_error();
+                if e.kind() != io::ErrorKind::Interrupted {
+                    return Err(e);
+                }
+            }
+        }
     }
+    Ok(())
 }
 
-/// 19 MiB and two passes (Argon2id's recommended minimum), once per backup.
-fn derive(passphrase: &str, salt: &[u8]) -> io::Result<Key> {
+/// The cipher for a passphrase: Argon2id with 19 MiB and two passes (its recommended
+/// minimum), once per backup. The derived key is wiped before this returns.
+fn cipher(passphrase: &str, salt: &[u8]) -> io::Result<ChaCha20Poly1305> {
     let params = Params::new(19 * 1024, 2, 1, Some(32)).map_err(|e| io::Error::other(e.to_string()))?;
-    let mut key = Key::default();
+    let mut key = Zeroizing::new([0u8; 32]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-        .hash_password_into(passphrase.as_bytes(), salt, &mut key)
+        .hash_password_into(passphrase.as_bytes(), salt, &mut *key)
         .map_err(|e| io::Error::other(e.to_string()))?;
-    Ok(key)
+    Ok(ChaCha20Poly1305::new(Key::from_slice(&*key)))
 }
 
 fn nonce(prefix: &[u8], n: u64) -> Nonce {
@@ -57,9 +69,9 @@ impl<W: Write> Encrypt<W> {
         let mut header = [0u8; HEADER];
         header[..8].copy_from_slice(MAGIC);
         random(&mut header[8..])?;
-        let key = derive(passphrase, &header[8..24])?;
+        let cipher = cipher(passphrase, &header[8..24])?;
         out.write_all(&header)?;
-        Ok(Encrypt { out, cipher: ChaCha20Poly1305::new(&key), header, buf: Vec::with_capacity(CHUNK), n: 0 })
+        Ok(Encrypt { out, cipher, header, buf: Vec::with_capacity(CHUNK), n: 0 })
     }
 
     fn seal(&mut self, last: bool) -> io::Result<()> {
@@ -121,8 +133,8 @@ impl<R: Read> Decrypt<R> {
         if &header[..8] != MAGIC {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "this is not an encrypted MooLux backup"));
         }
-        let key = derive(passphrase, &header[8..24])?;
-        Ok(Decrypt { from, cipher: ChaCha20Poly1305::new(&key), header, plain: Vec::new(), at: 0, n: 0, done: false })
+        let cipher = cipher(passphrase, &header[8..24])?;
+        Ok(Decrypt { from, cipher, header, plain: Vec::new(), at: 0, n: 0, done: false })
     }
 
     fn next_chunk(&mut self) -> io::Result<()> {
