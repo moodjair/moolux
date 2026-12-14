@@ -258,8 +258,8 @@
   - Add `wifi hotspot <SSID> <PASSWORD>` AP mode (pure-Rust `nl80211` AP + LAN DHCP/NAT reuse) so a laptop or NUC can share its Ethernet connection over Wi-Fi.
 
 - [ ] **[Q-45] Lightweight Web Admin Dashboard (`moolux web`), SMB/CIFS Shares & Cloud Encrypted Backup (`moolux-os` & `moolux-desk`)**
-  - *(Already done in `moolux-os`: `moolux web [--port 8080]` HTTP admin dashboard in `web.rs` and `moolux mount-smb` in `disk.rs`.)*
-  - Add *"Connect to SMB Share (`smb://`)"* in `desk files` and WebDAV/S3 remote targets to `moolux backup`.
+  - *(Already done in `moolux-os`: `moolux web [--port 8080]` HTTP admin dashboard in `web.rs`, `moolux mount-smb` in `disk.rs`, and HTTPS/WebDAV/S3 `PUT`/`GET` remote targets in `backup.rs`.)*
+  - Add *"Connect to SMB Share (`smb://`)"* in `desk files`.
 
 - [ ] **[Q-46] Custom Global Keyboard Shortcuts & Screen Recorder Audio (`moolux-desk`)**
   - Add **Settings → Keyboard Shortcuts** allowing users to bind/edit custom global hotkeys (`Super+E`, `Super+B`, custom commands) persisted in `/etc/desk.conf`.
@@ -271,8 +271,8 @@
   - Taskbar **Virtual Workspaces** (`1 | 2 | 3 | 4`) indicator with `Ctrl+Alt+Left/Right` and 3-finger touchpad swipe switching.
 
 - [ ] **[Q-48] WireGuard Mobile QR Export & Portable Persistent Live-USB (`moolux-net` & `moolux-os`)**
-  - *(Already done in `moolux-net`: `netctl wg export-qr <name|path.conf>` in `wg.rs`.)*
-  - Add Settings → Network **Export QR** button and `moolux live-usb /dev/sdX` creating a portable bootable USB drive with an automatic persistent `/data` partition on the same stick.
+  - *(Already done in `moolux-net` & `moolux-os`: `netctl wg export-qr <name|path.conf>` in `wg.rs` and `moolux live-usb /dev/sdX --iso MOOLUX.iso` in `usb.rs`.)*
+  - Add Settings → Network **Export QR** button in `moolux-desk`.
 
 - [ ] **[Q-49] Nemo-Class File Manager Upgrades (`desk files` in `moolux-desk`)**
   - Multi-tab (`Ctrl+T`) and side-by-side **Split View (`F3`)** dual-pane mode.

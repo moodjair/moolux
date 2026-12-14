@@ -106,6 +106,7 @@ fn main() {
         Some("bench") => bench::run(rest),
         Some("doctor") => doctor::run(rest),
         Some("usb-data") => usb::run(rest),
+        Some("live-usb") => usb::live_usb(rest),
         Some("rollback") => slots::rollback(),
         // What decides whether an update is kept, checked now.
         Some("health") => slots::health(),

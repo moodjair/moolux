@@ -221,7 +221,27 @@ fn machine_key() -> Option<String> {
 }
 
 pub fn backup(args: &[String]) -> Result<(), String> {
-    let [out] = args else { return Err("usage: moolux backup FILE".into()) };
+    let [out] = args else { return Err("usage: moolux backup FILE_OR_URL".into()) };
+    if out.starts_with("http://") || out.starts_with("https://") {
+        let key = machine_key()
+            .ok_or("remote WebDAV/S3 backups require encryption: run `moolux autobackup key generate` first")?;
+        let tmp = Path::new("/tmp/.moolux-remote-backup.enc");
+        let count = write_encrypted(Path::new("/"), tmp, &key).map_err(|e| format!("{}: {}", out, e))?;
+        let data = fs::read(tmp).map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(tmp);
+        let mut opts = moolux_fetch::Options::default();
+        opts.method = "PUT".to_string();
+        opts.body = data;
+        if let Ok(auth) = std::env::var("MOOLUX_BACKUP_AUTH") {
+            opts.headers.push(("Authorization".into(), auth));
+        }
+        let resp = moolux_fetch::request(out, &opts)?;
+        if !(200..300).contains(&resp.status) {
+            return Err(format!("remote upload {} returned HTTP {}", out, resp.status));
+        }
+        println!("moolux: {} encrypted files uploaded to {}", count, out);
+        return Ok(());
+    }
     let key = machine_key();
     let count = match &key {
         Some(k) => write_encrypted(Path::new("/"), Path::new(out), k),
@@ -236,9 +256,28 @@ pub fn backup(args: &[String]) -> Result<(), String> {
 }
 
 pub fn restore(args: &[String]) -> Result<(), String> {
-    let from = args.iter().find(|a| !a.starts_with("--")).ok_or("usage: moolux restore FILE [--passphrase-stdin]")?;
+    let from = args.iter().find(|a| !a.starts_with("--")).ok_or("usage: moolux restore FILE_OR_URL [--passphrase-stdin]")?;
+    let mut temp_dl = None;
+    let local_from: &str = if from.starts_with("http://") || from.starts_with("https://") {
+        let mut opts = moolux_fetch::Options::default();
+        if let Ok(auth) = std::env::var("MOOLUX_BACKUP_AUTH") {
+            opts.headers.push(("Authorization".into(), auth));
+        }
+        let mut resp = moolux_fetch::request(from, &opts)?;
+        if !(200..300).contains(&resp.status) {
+            return Err(format!("remote download {} returned HTTP {}", from, resp.status));
+        }
+        let mut body = Vec::new();
+        resp.read_to_end(&mut body).map_err(|e| e.to_string())?;
+        let tmp = "/tmp/.moolux-remote-restore.enc".to_string();
+        fs::write(&tmp, &body).map_err(|e| e.to_string())?;
+        temp_dl = Some(tmp);
+        temp_dl.as_deref().unwrap()
+    } else {
+        from
+    };
     let mut magic = [0u8; 8];
-    let encrypted = fs::File::open(from).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && &magic == crypt::MAGIC;
+    let encrypted = fs::File::open(local_from).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && &magic == crypt::MAGIC;
     let count = if encrypted {
         let key = if args.iter().any(|a| a == "--passphrase-stdin") {
             let mut line = String::new();
@@ -247,11 +286,15 @@ pub fn restore(args: &[String]) -> Result<(), String> {
         } else {
             machine_key().ok_or("this backup is encrypted: give its passphrase on standard input with --passphrase-stdin")?
         };
-        read_encrypted(Path::new("/"), Path::new(from), &key)
+        read_encrypted(Path::new("/"), Path::new(local_from), &key)
     } else {
-        read_backup(Path::new("/"), Path::new(from))
+        read_backup(Path::new("/"), Path::new(local_from))
     }
-    .map_err(|e| format!("{}: {}", from, e))?;
+    .map_err(|e| format!("{}: {}", from, e));
+    if let Some(t) = temp_dl {
+        let _ = fs::remove_file(t);
+    }
+    let count = count?;
     println!("moolux: {} files restored; restart to apply the settings", count);
     Ok(())
 }

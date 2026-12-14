@@ -113,3 +113,46 @@ pub fn run(args: &[String]) -> Result<(), String> {
     println!("moolux: {} is ready. Run: reboot", partition);
     Ok(())
 }
+
+/// Create a portable bootable Live-USB with an automatic persistent `/data` partition (`moolux live-usb`).
+pub fn live_usb(args: &[String]) -> Result<(), String> {
+    let mut device: Option<String> = None;
+    let mut iso_path: Option<String> = None;
+    let mut yes = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--yes" => yes = true,
+            "--iso" => {
+                i += 1;
+                iso_path = Some(args.get(i).ok_or("--iso requires a path")?.clone());
+            }
+            d if d.starts_with("/dev/") => device = Some(d.to_string()),
+            other => return Err(format!("unknown argument '{}'", other)),
+        }
+        i += 1;
+    }
+    let device = device.ok_or("usage: moolux live-usb /dev/sdX --iso MOOLUX.iso [--yes]")?;
+    let iso_path = iso_path.ok_or("usage: moolux live-usb /dev/sdX --iso MOOLUX.iso [--yes]")?;
+    install::check_unused(&device)?;
+    if !is_iso(&iso_path) {
+        return Err(format!("{}: not a bootable ISO9660 image", iso_path));
+    }
+    if !yes && !install::typed_name(&device)? {
+        return Err("cancelled; nothing was changed".into());
+    }
+
+    println!("Writing {} to {}...", iso_path, device);
+    let mut src = fs::File::open(&iso_path).map_err(|e| format!("{}: {}", iso_path, e))?;
+    let mut dst = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&device)
+        .map_err(|e| format!("{}: {}", device, e))?;
+    io::copy(&mut src, &mut dst).map_err(|e| format!("write {}: {}", device, e))?;
+    dst.flush().and_then(|()| dst.sync_all()).map_err(|e| e.to_string())?;
+    disk::reread_partitions(&dst)?;
+    drop(dst);
+
+    run(&[device, "--yes".to_string()])
+}
