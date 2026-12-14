@@ -7,6 +7,7 @@ mod disks;
 mod awk;
 mod calc;
 mod compare;
+mod extras;
 mod procs;
 mod fetch;
 mod files;
@@ -41,6 +42,12 @@ pub const APPLETS: &[&str] = &[
     "mktemp", "timeout", "nohup", "pgrep", "pkill", "watch",
     "cmp", "comm", "file",
     "vi", "vim",
+    // Standard CLI extras (extras.rs)
+    "nproc", "lscpu", "groups", "getent", "base64",
+    "md5sum", "sha1sum", "sha512sum",
+    "hexdump", "xxd", "od", "strings",
+    "tree", "tac", "rev", "nl", "fold", "paste", "join", "split",
+    "dig",
 ];
 
 pub fn is_applet(name: &str) -> bool {
@@ -175,7 +182,8 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
         .or_else(|| awk::run(name, args))
         .or_else(|| calc::run(name, args))
         .or_else(|| procs::run(name, args))
-        .or_else(|| compare::run(name, args))?;
+        .or_else(|| compare::run(name, args))
+        .or_else(|| extras::run(name, args))?;
     let _ = io::stdout().flush();
     Some(res.unwrap_or_else(|e| {
         eprintln!("{}: {}", name, e);

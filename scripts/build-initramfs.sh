@@ -72,7 +72,9 @@ for applet in '[' basename cat chmod chown clear cp cut date df dirname dmesg \
     which whoami xargs yes \
     zip unzip xz unxz xzcat bzip2 bunzip2 bzcat zstd unzstd zstdcat \
     awk expr bc mktemp timeout nohup pgrep pkill watch cmp comm file \
-    vi vim; do
+    vi vim \
+    nproc lscpu groups getent base64 md5sum sha1sum sha512sum \
+    hexdump xxd od strings tree tac rev nl fold paste join split dig; do
     ln -sf sh "$ROOTFS_DIR/bin/$applet"
 done
 
