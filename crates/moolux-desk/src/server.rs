@@ -17,6 +17,7 @@ use wayland_server::{Client, DataInit, Dispatch, Display, DisplayHandle, GlobalD
 
 mod history;
 mod kdedeco;
+mod leave;
 mod menu;
 mod osk;
 mod cliphist;
@@ -261,6 +262,7 @@ struct State {
     lock_asked: Option<Instant>,
     /// What a fine wheel turned that does not yet make a notch.
     wheel_rest: i32,
+    leaving: leave::Leaving,
     /// When the caret of the open menu's search field last changed.
     blink: Instant,
     /// A finger or button is dragging the volume slider; when the level was last sent.
@@ -782,7 +784,7 @@ impl State {
 
     fn launch(&mut self, args: &[&str]) {
         if args == ["logout"] {
-            self.log_out();
+            self.leave(leave::Leave::LogOut);
             return;
         }
         if args == ["lock"] {
@@ -996,8 +998,8 @@ impl State {
                 }
             }
             Choice::Login(user) => self.log_in(user),
-            Choice::Restart => drop(Command::new("/bin/reboot").spawn()),
-            Choice::ShutDown => drop(Command::new("/bin/poweroff").spawn()),
+            Choice::Restart => self.leave(leave::Leave::Restart),
+            Choice::ShutDown => self.leave(leave::Leave::ShutDown),
             Choice::Console => self.quit = true,
         }
     }
@@ -1413,6 +1415,19 @@ impl State {
                 self.quit = true;
                 return;
             }
+            // The usual shortcuts: a terminal, the files, the task manager.
+            let app = match code {
+                20 if self.mods & 12 == 12 => Some("term"),
+                18 if self.mods & 64 != 0 => Some("files"),
+                1 if self.mods & 5 == 5 => Some("tasks"),
+                _ => None,
+            };
+            if let Some(app) = app {
+                // Super alone opened the menu as it went down.
+                (self.menu, self.popup, self.dirty) = (false, None, true);
+                self.launch(&[app]);
+                return;
+            }
             // Workspaces, window placing, and the clipboard history.
             if self.desk_key(code) || self.tile_key(code) || self.clips_key(code) {
                 return;
@@ -1710,6 +1725,7 @@ impl State {
         };
         let wait = if self.menu { wait.min(ui::BLINK.as_millis() as i32) } else { wait };
         let wait = self.tip_wait().map_or(wait, |t| t.min(wait));
+        let wait = if self.leave_waits() { wait.min(100) } else { wait };
         self.osk_wait().map_or(wait, |k| k.min(wait)).min(self.desk_wait_ms())
     }
 
@@ -1723,7 +1739,7 @@ impl State {
         if self.greeting() {
             // With the on-screen keyboard up, the login screen fits into what is left above it.
             let free = self.osk_free().1;
-            self.greeter.draw(&mut Canvas { px: &mut c.px[..(w * free) as usize], w, h: free });
+            self.greeter.draw(&mut Canvas { px: &mut c.px[..(w * free) as usize], w, h: free }, &self.clock, self.locked & 2 != 0);
             self.draw_osk(c);
             self.draw_notes(c);
             self.draw_remote(c);
@@ -2715,6 +2731,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         tip: None,
         lock_asked: None,
         wheel_rest: 0,
+        leaving: Default::default(),
         blink: Instant::now(),
         sliding: false,
         slid: Instant::now(),
@@ -2866,6 +2883,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         state.keyboards.retain(|k| k.is_alive());
         state.children.retain_mut(|c| matches!(c.try_wait(), Ok(None)));
         state.finish_drops();
+        state.leave_tick();
         // The network popup's scan ends on its own time; the loop wakes at least each second.
         if state.backdrop.poll() {
             state.dirty = true;

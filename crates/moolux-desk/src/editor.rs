@@ -500,6 +500,8 @@ impl App for Editor {
             return self.finished(outcome);
         }
         self.message.clear();
+        // Working on: a later close asks again.
+        self.close_warned = false;
         // Ctrl+Shift+S: save under another name.
         if p.code == 31 && p.mods & 5 == 5 {
             return self.save_as();

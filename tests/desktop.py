@@ -542,6 +542,33 @@ def dragging():
         out = vm.run('cat /tmp/desk.log')
         check('and a key wakes it', 'desk: screen on' in out and 'rror' not in out, out)
         screen('woken')
+        key('caps_lock', wait=3)
+        screen('lock-caps')
+        key('caps_lock', wait=2)
+        type_text('rahasia123\n', 5)
+        # Unsaved work holds up logging out, once.
+        def running(what):
+            # Started by the desktop, a program shows as "/proc/self/exe term".
+            return vm.run("cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -qE '(exe|desk) %s[%s]' && echo ada-\"\"ya; echo selesai" % (what[:-1], what[-1]))
+
+        key('ctrl-alt-t', wait=6)
+        out = running('term')
+        check('Ctrl+Alt+T opens a terminal', 'ada-ya' in out, out)
+        click(84 + 8 + 3 * 34 + 15, 783, 6)  # the editor on the panel
+        type_text('belum disimpan', 2)
+
+        def log_out():
+            key('meta_l', wait=3)
+            click(56, 751, 9)
+
+        log_out()
+        out = running('edit')
+        check('unsaved work stops logging out', 'ada-ya' in out, out)
+        check('but the terminal was closed', 'ada-ya' not in running('term'))
+        screen('logout-stopped')
+        log_out()
+        out = running('edit')
+        check('asked again, it logs out', 'ada-ya' not in out and 'selesai' in out, out)
     finally:
         vm.kill()
 

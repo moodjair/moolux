@@ -8,7 +8,7 @@ use std::process::{Child, Command};
 
 use moolux_users::{self as users, User};
 
-use crate::canvas::{glyph_w, Canvas};
+use crate::canvas::{glyph_w, Canvas, GLYPH_H};
 use crate::ui::{self, Rect};
 
 pub const SOCKET: &str = "/run/desk/wayland-0";
@@ -135,9 +135,33 @@ pub struct Greeter {
     message: String,
     /// The screen lock of one account: only its password, and no way round it.
     lock: bool,
+    /// The password is shown as typed.
+    show: bool,
 }
 
 const BOX_W: i32 = 360;
+
+/// The button at the right end of the password field.
+fn show_button(field: Rect) -> Rect {
+    Rect { x: field.x + field.w - 52, y: field.y + 2, w: 50, h: field.h - 4 }
+}
+
+/// Text `scale` times the usual size, centred on `cx`.
+fn large(c: &mut Canvas, cx: i32, y: i32, text: &str, scale: i32) {
+    let (w, h) = (text.chars().count() as i32 * glyph_w(), GLYPH_H);
+    let mut px = vec![0u32; (w * h) as usize];
+    let mut small = Canvas { px: &mut px, w, h };
+    for (k, ch) in text.chars().enumerate() {
+        small.glyph(k as i32 * glyph_w(), 0, ch, 0xffffff, true);
+    }
+    let left = cx - w * scale / 2;
+    for (i, _) in px.iter().enumerate().filter(|p| *p.1 != 0) {
+        let (x, row) = (i as i32 % w, i as i32 / w);
+        // A shadow keeps it readable on a light picture.
+        c.fill(left + x * scale + 2, y + row * scale + 2, scale, scale, 0x101010);
+        c.fill(left + x * scale, y + row * scale, scale, scale, 0xf2f2f2);
+    }
+}
 
 impl Greeter {
     pub fn new() -> Greeter {
@@ -176,8 +200,18 @@ impl Greeter {
         (b, names, field, enter, power)
     }
 
-    pub fn draw(&self, c: &mut Canvas) {
+    /// `clock` is "HH:MM"; `caps` says Caps Lock is on.
+    pub fn draw(&self, c: &mut Canvas, clock: &str, caps: bool) {
         let (b, names, field, enter, power) = self.layout((c.w, c.h));
+        // The time and the day above the card, where there is room for them.
+        if b.y >= 110 {
+            let (year, month, day) = crate::panel::today();
+            large(c, c.w / 2, b.y - 100, clock, 4);
+            let date = crate::panel::long_date(year, month, day);
+            let x = (c.w - date.chars().count() as i32 * glyph_w()) / 2;
+            c.text(x + 1, b.y - 27, &date, 0x101010);
+            c.text(x, b.y - 28, &date, 0xf2f2f2);
+        }
         c.shadow(b.x, b.y, b.w, b.h, 18);
         c.round(b.x - 1, b.y - 1, b.w + 2, b.h + 2, 11, ui::BORDER);
         c.round(b.x, b.y, b.w, b.h, 10, 0x2f2f2f);
@@ -195,9 +229,20 @@ impl Greeter {
         }
         c.round(field.x, field.y, field.w, field.h, 4, ui::ACCENT);
         c.round(field.x + 1, field.y + 1, field.w - 2, field.h - 2, 3, ui::FIELD);
-        let stars: String = "*".repeat(self.password.chars().count().min(40));
-        let shown = if self.password.is_empty() { "Password".to_string() } else { format!("{}_", stars) };
+        let room = ((field.w - 68) / glyph_w()).max(4) as usize;
+        let count = self.password.chars().count();
+        // The end of a long one: where the typing is.
+        let typed: String = if self.show { self.password.chars().skip(count.saturating_sub(room - 1)).collect() } else { "*".repeat(count.min(room - 1)) };
+        let shown = if self.password.is_empty() { "Password".to_string() } else { format!("{}_", typed) };
         c.text(field.x + 8, field.y + 6, &shown, if self.password.is_empty() { ui::DIM } else { ui::TEXT });
+        ui::button(c, show_button(field), if self.show { "Hide" } else { "Show" }, ui::BUTTON);
+        if caps {
+            let text = "Caps Lock is ON";
+            let w = text.len() as i32 * glyph_w() + 20;
+            let badge = Rect { x: b.x + (b.w - w) / 2, y: enter.y + 56, w, h: GLYPH_H + 4 };
+            c.round(badge.x, badge.y, badge.w, badge.h, 8, ui::WARN);
+            c.text(badge.x + 10, badge.y + 2, text, 0xffffff);
+        }
         ui::button(c, enter, if self.lock { "Unlock" } else { "Log in" }, ui::ACCENT);
         c.text(b.x + 24, enter.y + 40, &ui::clip(&self.message, ((b.w - 48) / glyph_w()) as usize), 0xe88a8a);
         for (r, label) in power.into_iter().zip(self.buttons()) {
@@ -209,6 +254,7 @@ impl Greeter {
     fn login(&mut self) -> Choice {
         let Some(user) = self.users.get(self.chosen).cloned() else { return Choice::None };
         let password = std::mem::take(&mut self.password);
+        self.show = false;
         // Root without a password is open, as the console is. Other accounts need one.
         let open = user.uid == 0 && !users::has_password(&user.name);
         if open || users::verify(&user.name, &password) {
@@ -235,11 +281,14 @@ impl Greeter {
     }
 
     pub fn click(&mut self, screen: (i32, i32), x: i32, y: i32) -> Choice {
-        let (_, names, _, enter, power) = self.layout(screen);
+        let (_, names, field, enter, power) = self.layout(screen);
         let first = self.chosen.saturating_sub(5);
         if let Some(i) = names.iter().position(|r| r.has(x, y)) {
             self.chosen = first + i;
+            self.show = false;
             self.message.clear();
+        } else if show_button(field).has(x, y) {
+            self.show = !self.show;
         } else if enter.has(x, y) {
             return self.login();
         } else if let Some(i) = power.iter().position(|r| r.has(x, y)) {

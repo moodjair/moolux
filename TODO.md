@@ -98,7 +98,7 @@
   - In `crates/moolux-desk/src/input.rs` and `server.rs`, support horizontal wheel (`REL_HWHEEL` code `6`), smooth high-resolution wheel (`REL_WHEEL_HI_RES` code `11` / `REL_HWHEEL_HI_RES` code `12` via `wl_pointer::axis_value120` / pixel scroll), and forward mouse side buttons (`BTN_SIDE = 0x113`, `BTN_EXTRA = 0x114`) to Wayland clients and `desk files` (navigate Back/Forward in folder history).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-15] Lock Screen Polish, Standard Global Shortcuts & Graceful Logout Unsaved-Work Check (`moolux-desk`)**
+- [x] **[Q-15] Lock Screen Polish, Standard Global Shortcuts & Graceful Logout Unsaved-Work Check (`moolux-desk`)**
   - In `crates/moolux-desk/src/session.rs`: display a prominent clock & date above the lock/login card, show a `"Caps Lock is ON"` warning badge when Caps Lock (`locked & 2 != 0`) is active, and add a show/hide password toggle button in the password field.
   - Add standard Linux shortcuts: `Ctrl+Alt+T` (launch `desk term`), `Super+E` (launch `desk files`), `Ctrl+Shift+Esc` (launch `desk tasks`) in `server.rs`, plus `Ctrl+H` (toggle hidden files) and `Ctrl+L` (focus editable location/path bar) in `files.rs`.
   - Before logging out, restarting, or shutting down from `desk`, send `xdg_toplevel::close()` to open windows and allow a short grace period / warning if an app (`editor.rs` with `changed == true`) declines immediate close due to unsaved changes.
