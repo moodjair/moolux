@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-50]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-55]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -19,7 +19,8 @@
 > | **R4** | `[Q-39]` | `[Q-35]`–`[Q-39]` ArtCraft TLS fix, persistent `mmap` + `memcpy` + occlusion culling, micro-animations, rounded corners + cached frosted blur, `Super+Space` launcher, OSD pill & `Super+V` clipboard | Final visual polish & compositor speedups before public release. |
 > | **R5** | `[Q-44]` | `[Q-40]`–`[Q-44]` idle inhibit/Caffeine, fractional scaling (`125%`/`150%`/`175%`), `xdg_activation_v1`, interactive drag-box region screenshot, Quick Settings grid & smart window memory/dock pin | Laptop HiDPI & daily-driver Wayland protocol polish. |
 > | **R6** | `[Q-49]` | `[Q-45]`–`[Q-49]` intellihide dock + window Exposé, power profiles + `tasks` sparklines/thermal, `edit`/`view`/`files` Quick Look upgrades, hardware media keys, `Super+.` emoji/symbol picker | Power efficiency, built-in app polish & daily workflow speed. |
-> | **Final** | `[Q-50]` | clean ISOs + bundle + `SHA256SUMS-7.0.0` | Public release. |
+> | **R7** | `[Q-54]` | `[Q-50]`–`[Q-54]` webcam/USB audio (`uvcvideo`/`snd_usb_audio`), captive portal detection, WireGuard VPN, SFTP drives + Wi-Fi QR share, screen recorder & day/night auto-theme | Video calls, public Wi-Fi, VPN, wireless sharing & recording. |
+> | **Final** | `[Q-55]` | clean ISOs + bundle + `SHA256SUMS-7.0.0` | Public release. |
 >
 > Small, safe exception: ship earlier if a security or boot-breaking fix lands.
 
@@ -278,8 +279,32 @@
   - Add a lightweight floating searchable picker triggered by `Super+.` (`crates/moolux-desk/src/server/`) containing common symbols (`✓`, `×`, `→`, `←`, `•`, `°`, `±`, `≈`, `€`, `£`, `¥`) and popular emoji categories; selecting an item inserts/copies it immediately into the focused window.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-50] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
-  - Once `[Q-01]`–`[Q-49]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
+- [ ] **[Q-50] Webcam & USB Audio/Mic Readiness for Video Calls (`uvcvideo`, `snd_usb_audio` & `/dev/video*` in Browser) (`fetch-kernel.sh` & `moolux-desk`)**
+  - Add `uvcvideo`, `videobuf2_v4l2`, `videobuf2_vmalloc`, and `snd_usb_audio` kernel modules to `WANTED` in `scripts/fetch-kernel.sh`.
+  - Bind-mount `/dev/video*` (when present) into the browser sandbox (`crates/moolux-desk/src/chromium.rs` and `apps.rs` for Firefox) with appropriate group/device permissions so Google Meet, Zoom Web, and Teams work out of the box on laptops and USB webcams/headsets.
+  - *Verify:* `KERNEL_FLAVOR=lts ./scripts/fetch-kernel.sh` and `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-51] Public Wi-Fi Captive Portal Detection & Auto-Login Prompt (`moolux-wifi` & `moolux-desk`)**
+  - After obtaining a DHCP lease on Wi-Fi, perform a lightweight non-blocking HTTP connectivity probe (`http://nmcheck.gnome.org/check_network_status.txt` or configurable probe URL, following zero redirects); if an HTTP `3xx` redirect or captive portal page is detected, notify the desktop (`desk` notification **"Sign in to Wi-Fi network"**) whose click action opens the portal URL directly in the default browser.
+  - *Verify:* `cargo test -p moolux-wifi -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-52] Built-in WireGuard VPN Support (Kernel Module, Netlink Config & Quick Settings Toggle) (`fetch-kernel.sh`, `moolux-net` & `moolux-desk`)**
+  - Add `wireguard` kernel module to `WANTED` in `scripts/fetch-kernel.sh`.
+  - Add pure-Rust WireGuard Netlink management (`wg up|down|status`) in `crates/moolux-net` reading standard `.conf` profiles stored in `/etc/wireguard/`, and expose **Import `.conf`** + **VPN On/Off** toggle in Settings → Network and the Quick Settings panel.
+  - *Verify:* `cargo test -p moolux-net -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-53] Network Drives (`sftp://`) & Local Wi-Fi QR File Share in `desk files` (`moolux-desk`)**
+  - Add **"Connect to Server" (`sftp://user@host[:port]/path`)** in the `desk files` sidebar (`crates/moolux-desk/src/files.rs`) reusing MooLux's pure-Rust SFTP client protocol to browse, download, upload, and bookmark remote Linux/NAS/NUC folders.
+  - Add a right-click context menu action **"Share on Wi-Fi (QR Code)"** in `desk files` that starts an ephemeral local LAN HTTP server for the selected file/folder (with a random one-time path token) and renders a scannable pure-Rust QR code popup so phones (Android/iOS) can download files wirelessly.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-54] Lightweight Screen Recorder (`Ctrl+Alt+Shift+R`) & Auto Day/Night Theme + Night Light Schedule (`moolux-desk`)**
+  - Add a lightweight built-in screen recorder (`Ctrl+Alt+Shift+R` to start/stop, saving into `~/Videos/recording-YYYYMMDD-HHMMSS.avi` or `.webm`/MJPEG with a blinking red recording dot + elapsed timer in the panel) directly from the compositor framebuffer.
+  - Add configurable **Auto-Schedule** in Settings → Screen for both Night Light (custom start/end hours) and automatic **Light (day) ↔ Dark (night)** theme switching.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-55] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - Once `[Q-01]`–`[Q-54]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 ---
 
