@@ -28,6 +28,7 @@ mod proto;
 pub(crate) mod remote;
 mod shell;
 mod touch;
+mod switcher;
 mod tips;
 mod workspace;
 
@@ -899,6 +900,7 @@ impl State {
     }
 
     fn lock_screen(&mut self) {
+        self.ext.desks.switching = None;
         let Some(user) = self.session.as_ref().map(|s| s.user.clone()) else { return };
         if !moolux_users::has_password(&user.name) {
             self.notify(format!("{} has no password: nothing would be locked (passwd {})", user.name, user.name));
@@ -1394,13 +1396,17 @@ impl State {
                 self.quit = true;
                 return;
             }
-            // Workspaces, and the clipboard history.
-            if self.desk_key(code) || self.clips_key(code) {
+            // Workspaces, window placing, and the clipboard history.
+            if self.desk_key(code) || self.tile_key(code) || self.clips_key(code) {
                 return;
             }
-            // Alt+Tab walks the windows of the workspace, Alt+F4 closes one.
+            // Alt+Tab chooses among the windows of the workspace, Alt+F4 closes one.
             if code == 15 && self.mods & 8 != 0 {
-                self.alt_tab();
+                self.alt_tab(self.mods & 1 != 0);
+                return;
+            }
+            if code == 1 && self.ext.desks.switching.is_some() {
+                (self.ext.desks.switching, self.dirty) = (None, true);
                 return;
             }
             if code == 62 && self.mods & 8 != 0 {
@@ -1473,6 +1479,11 @@ impl State {
                 self.dirty = true;
                 return;
             }
+        }
+        // Letting Alt go ends Alt+Tab. When the keyboard moves, the new window is told what
+        // is held as it gets it.
+        if !down && bit == 8 && self.mods & 8 == 0 && self.switch_done() {
+            return;
         }
         let (serial, time) = (self.serial(), self.time());
         let Some(s) = self.focus.as_ref().filter(|s| s.is_alive()) else { return };
@@ -1878,6 +1889,7 @@ impl State {
             }
         }
         self.draw_desk_label(c);
+        self.draw_alt_tab(c);
         self.draw_notes(c);
         self.draw_tip(c);
         self.draw_drag(c);

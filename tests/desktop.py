@@ -508,6 +508,32 @@ def dragging():
         check('the original stays and nothing went wrong', 'seret.txt' in out and 'rror' not in out and 'desk: seret' not in out, out)
         check('the pointer is on the cursor plane', 'by the display controller' in out, out)
         screen('desktop-icon')
+
+        def at(name, x, y):
+            width, _, pixels = screen(name)
+            return tuple(pixels[(y * width + x) * 3:][:3])
+
+        # The keyboard's window placing, on the file manager's window.
+        inside, outside = at('tile-before', 600, 350), at('tile-wall', 300, 720)
+        key('meta_l-d', wait=3)
+        check('Super+D shows the desktop', at('tile-hidden', 600, 350) != inside)
+        key('meta_l-d', wait=3)
+        check('and brings the windows back', at('tile-back', 600, 350) == inside)
+        key('meta_l-left', wait=4)
+        check('Super+Left fills the left half', at('tile-left', 300, 720) != outside)
+        key('meta_l-down', wait=4)
+        check('Super+Down puts it back to its size', at('tile-restored', 300, 720) == outside)
+        # A second window, then Alt held over the switcher.
+        click(84 + 8 + 2 * 34 + 15, 783, 6)
+        # QEMU waits the hold time after each key of a chord: Alt goes down at once, Tab
+        # after three seconds, and Alt is let go after about nine.
+        monitor(SOCKET, 'sendkey alt-tab 3000')
+        time.sleep(4.5)
+        shown = at('alt-tab', 505, 450)
+        check('Alt+Tab shows the windows while Alt is held', shown == (47, 47, 47), '%s' % (shown,))
+        time.sleep(10)
+        title = at('alt-tab-done', 150, 46)
+        check('letting go brings up the window used before', title == (43, 43, 43), '%s' % (title,))
     finally:
         vm.kill()
 

@@ -1,6 +1,6 @@
 //! Four virtual desktops, as in Cinnamon. Every window lives on one workspace; only the
 //! windows of the current one are drawn, take clicks, show in the panel's window list and
-//! are walked by Alt+Tab. Ctrl+Alt+Left/Right switch, with Shift the focused window comes
+//! are offered by Alt+Tab. Ctrl+Alt+Left/Right switch, with Shift the focused window comes
 //! along, Super+1..4 jump; the panel has a small switcher with a square per workspace.
 
 use std::time::Instant;
@@ -23,6 +23,10 @@ pub struct Desks {
     pub current: usize,
     /// When the label of the last switch went up.
     label: Option<Instant>,
+    /// The Alt+Tab row, while Alt is held.
+    pub switching: Option<super::switcher::Switching>,
+    /// What Super+D put away, to bring back.
+    pub put_away: Vec<wayland_server::protocol::wl_surface::WlSurface>,
 }
 
 /// The workspace `by` steps away; like Cinnamon's default it does not wrap round, so that
@@ -51,12 +55,6 @@ pub fn go(desks: &mut [usize], minimized: &[bool], to: usize, carry: Option<usiz
     carry.filter(|&i| !minimized[i]).or_else(|| focus_after(desks, minimized, to))
 }
 
-/// Alt+Tab: the window brought up next, the bottom-most one of the current workspace, so
-/// that pressing it again and again walks through all of them.
-pub fn next_in_turn(desks: &[usize], current: usize) -> Option<usize> {
-    desks.iter().position(|&d| d == current)
-}
-
 impl State {
     /// Whether a window is on the workspace shown (minimized or not).
     pub(super) fn on_current(&self, i: usize) -> bool {
@@ -82,6 +80,7 @@ impl State {
             p.popup.popup_done();
         }
         (self.menu, self.popup, self.drag, self.resize, self.snap) = (false, None, None, None, None);
+        self.ext.desks.switching = None;
         let surface = focus.map(|i| self.windows[i].surface.clone());
         self.focus_on(surface);
         // The pointer may be over another window now.
@@ -190,14 +189,6 @@ impl State {
             None => 1000,
         }
     }
-
-    /// Alt+Tab within the current workspace.
-    pub(super) fn alt_tab(&mut self) {
-        let desks: Vec<usize> = self.windows.iter().map(|w| w.desk).collect();
-        if let Some(i) = next_in_turn(&desks, self.ext.desks.current) {
-            self.activate(i);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -245,13 +236,5 @@ mod tests {
         assert_eq!(listed(&desks, 2), vec![0]);
         // Back on an empty workspace nothing has the keyboard.
         assert_eq!(go(&mut desks, &minimized, 3, None), None);
-    }
-
-    #[test]
-    fn alt_tab_stays_on_the_workspace() {
-        let desks = [1, 0, 1, 0];
-        assert_eq!(next_in_turn(&desks, 0), Some(1));
-        assert_eq!(next_in_turn(&desks, 1), Some(0));
-        assert_eq!(next_in_turn(&desks, 2), None);
     }
 }

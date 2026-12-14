@@ -73,7 +73,7 @@
   - Draw a translucent accented **snap preview rectangle** in `server.rs` while dragging a window into the left/right/top snap zones (`self.snap.is_some()`), and show a small hover tooltip after ~600 ms over panel/dock icons (app name, WiFi SSID/signal, volume %, battery %).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-11] Visual `Alt+Tab` MRU Switcher Overlay & Keyboard Window Tiling (`Super+Arrows` / `Super+D`) (`moolux-desk`)**
+- [x] **[Q-11] Visual `Alt+Tab` MRU Switcher Overlay & Keyboard Window Tiling (`Super+Arrows` / `Super+D`) (`moolux-desk`)**
   - Track Most-Recently-Used (MRU) focus order per workspace in `crates/moolux-desk/src/server/workspace.rs` and `server.rs`; show a centered visual switcher popup (app icons + titles, highlighting selected window) while `Alt` is held during `Alt+Tab` / `Alt+Shift+Tab`, committing focus when `Alt` is released (so a quick `Alt+Tab` toggles between the two most recent windows).
   - Add keyboard window management shortcuts in `server.rs`: `Super+Left` / `Super+Right` (half-screen snap), `Super+Up` (maximize), `Super+Down` (restore or minimize), and `Super+D` (toggle show desktop / minimize all on current workspace).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
