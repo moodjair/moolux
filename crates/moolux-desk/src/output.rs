@@ -7,7 +7,7 @@ use std::fs::{File, OpenOptions};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 
 use drm::buffer::{Buffer, DrmFourcc};
-use drm::control::{self, connector, crtc, dumbbuffer::DumbBuffer, framebuffer, ClipRect, Device as ControlDevice, PageFlipFlags};
+use drm::control::{self, connector, crtc, dumbbuffer::DumbBuffer, dumbbuffer::DumbMapping, framebuffer, ClipRect, Device as ControlDevice, PageFlipFlags};
 use drm::Device;
 
 use crate::light::Warm;
@@ -28,6 +28,8 @@ impl ControlDevice for Card {}
 /// A buffer the screen can show.
 struct Screen {
     buffer: DumbBuffer,
+    /// The buffer in memory, mapped once for as long as it lives.
+    map: Option<DumbMapping<'static>>,
     fb: framebuffer::Handle,
     /// What changed since this buffer was last written.
     stale: Option<Rect>,
@@ -108,6 +110,13 @@ fn copy(out: &mut [u8], pitch: usize, frame: &[u32], w: usize, scale: usize, are
             None => source,
         };
         let line = &mut out[row * pitch + x * scale * 4..row * pitch + (x + aw) * scale * 4];
+        if scale == 1 {
+            // The pixels are already the buffer's bytes (this machine is little endian):
+            // one copy of the whole run.
+            // SAFETY: any u32 is four valid bytes, and bytes need no alignment.
+            line.copy_from_slice(unsafe { from.align_to::<u8>().1 });
+            continue;
+        }
         for (i, out) in line.chunks_exact_mut(4).enumerate() {
             out.copy_from_slice(&from[i / scale].to_le_bytes());
         }
@@ -157,7 +166,11 @@ impl Output {
     fn screen(card: &Card, size: (u32, u32)) -> std::io::Result<Screen> {
         let buffer = card.create_dumb_buffer(size, DrmFourcc::Xrgb8888, 32)?;
         let fb = card.add_framebuffer(&buffer, 24, 32)?;
-        Ok(Screen { buffer, fb, stale: None })
+        // The mapping borrows the description of the buffer for as long as it lasts: a
+        // copy of it is set aside (a few bytes, once per screen mode).
+        let held: &'static mut DumbBuffer = Box::leak(Box::new(buffer));
+        let map = card.map_dumb_buffer(held).map_err(|e| eprintln!("desk: cannot map the screen: {}", e)).ok();
+        Ok(Screen { buffer, map, fb, stale: None })
     }
 
     /// The sizes the screen offers, the preferred one first.
@@ -185,12 +198,14 @@ impl Output {
         let (Ok(a), Ok(b)) = (Self::screen(&self.card, size), Self::screen(&self.card, size)) else { return false };
         if self.card.set_crtc(self.crtc, Some(a.fb), (0, 0), &[self.connector], Some(mode)).is_err() {
             for s in [a, b] {
+                drop(s.map);
                 let _ = self.card.destroy_framebuffer(s.fb);
                 let _ = self.card.destroy_dumb_buffer(s.buffer);
             }
             return false;
         }
         for old in std::mem::replace(&mut self.screens, [a, b]) {
+            drop(old.map);
             let _ = self.card.destroy_framebuffer(old.fb);
             let _ = self.card.destroy_dumb_buffer(old.buffer);
         }
@@ -302,7 +317,7 @@ impl Output {
         let screen = &mut self.screens[which];
         let area = screen.stale.take()?;
         let pitch = screen.buffer.pitch() as usize;
-        if let Ok(mut map) = self.card.map_dumb_buffer(&mut screen.buffer) {
+        if let Some(map) = &mut screen.map {
             copy(map.as_mut(), pitch, &self.last, w, scale, area, warm);
         }
         Some(area)
@@ -371,6 +386,16 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_of_pixels_copies_as_bytes() {
+        let frame: Vec<u32> = (0..12).collect();
+        let mut out = vec![0xAAu8; 20 * 3];
+        copy(&mut out, 20, &frame, 4, 1, Rect { x: 1, y: 1, w: 2, h: 2 }, None);
+        let at = |x: usize, y: usize| u32::from_le_bytes(out[y * 20 + x * 4..y * 20 + x * 4 + 4].try_into().unwrap());
+        assert_eq!((at(1, 1), at(2, 1), at(1, 2), at(2, 2)), (5, 6, 9, 10));
+        assert_eq!((at(0, 1), at(3, 1), at(1, 0)), (0xAAAAAAAA, 0xAAAAAAAA, 0xAAAAAAAA));
+    }
 
     #[test]
     fn only_what_changed_is_copied() {

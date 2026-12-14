@@ -262,6 +262,9 @@ struct State {
     lock_asked: Option<Instant>,
     /// What a fine wheel turned that does not yet make a notch.
     wheel_rest: i32,
+    /// Applications wait to hear that a frame was shown; when they were last told.
+    frames_due: bool,
+    framed: Instant,
     /// The volume or brightness shown for a moment.
     osd: Option<(Osd, Instant)>,
     leaving: leave::Leaving,
@@ -1757,6 +1760,7 @@ impl State {
         let wait = if self.menu { wait.min(ui::BLINK.as_millis() as i32) } else { wait };
         let wait = self.tip_wait().map_or(wait, |t| t.min(wait));
         let wait = if self.leave_waits() { wait.min(100) } else { wait };
+        let wait = if self.frames_due { wait.min(FRAME.saturating_sub(self.framed.elapsed()).as_millis() as i32 + 1) } else { wait };
         let wait = match self.osd {
             Some((_, since)) => wait.min(OSD_TIME.saturating_sub(since.elapsed()).as_millis() as i32 + 10),
             None => wait,
@@ -1770,7 +1774,12 @@ impl State {
         let w = self.screen.0;
         let home = self.session.as_ref().map(|x| x.user.home.as_str());
         let chosen = crate::wallpaper::Choice::parse(&setting(home, "background=").unwrap_or_default());
-        self.backdrop.draw(c, chosen, self.session.as_ref());
+        // A window over the whole desktop hides the picture, the icons and what is under
+        // it: they are not drawn at all.
+        let cover = if self.greeting() { None } else { self.cover() };
+        if cover.is_none() {
+            self.backdrop.draw(c, chosen, self.session.as_ref());
+        }
         if self.greeting() {
             // With the on-screen keyboard up, the login screen fits into what is left above it.
             let free = self.osk_free().1;
@@ -1782,7 +1791,12 @@ impl State {
             self.draw_software_pointer(c);
             return;
         }
-        for (k, item) in self.desktop_items().iter().enumerate() {
+        let items = if cover.is_none() { self.desktop_items() } else { Vec::new() };
+        if cover.is_some() {
+            // Behind the rounded corners of the window's title bar.
+            c.fill(0, self.top_inset(), w, TITLE_H, ui::BORDER);
+        }
+        for (k, item) in items.iter().enumerate() {
             let (x, y) = self.icon_place(k);
             let (label, kind) = (item.label.as_str(), item.kind);
             if self.clicked_icon.is_some_and(|(j, _)| j == k) {
@@ -1793,7 +1807,7 @@ impl State {
             c.text(lx + 1, y + 50, label, 0x000000);
             c.text(lx, y + 49, label, 0xffffff);
         }
-        for win in self.windows.iter().filter(|w| !w.minimized && w.desk == self.ext.desks.current) {
+        for win in self.windows.iter().skip(cover.unwrap_or(0)).filter(|w| !w.minimized && w.desk == self.ext.desks.current) {
             let (iw, ih) = Self::size_of(&win.surface);
             if iw == 0 {
                 continue;
@@ -2287,8 +2301,37 @@ impl State {
         }
     }
 
+    /// Tell the applications a frame was shown, so that they draw the next one.
     fn send_frames(&mut self) {
-        self.all_frames();
+        self.frames_due = true;
+    }
+
+    /// Do so at most 60 times a second, and not for windows nobody can see: an application
+    /// waiting to hear of it draws nothing meanwhile.
+    fn frames_tick(&mut self) {
+        if !self.frames_due || self.framed.elapsed() < FRAME {
+            return;
+        }
+        let cover = if self.greeting() { None } else { self.cover() };
+        let current = self.ext.desks.current;
+        let hidden: Vec<wl_surface::WlSurface> =
+            self.windows.iter().enumerate().filter(|(i, w)| w.minimized || w.desk != current || cover.is_some_and(|c| *i < c)).map(|(_, w)| w.surface.clone()).collect();
+        self.all_frames(&hidden);
+        (self.frames_due, self.framed) = (false, Instant::now());
+    }
+
+    /// The topmost window that hides everything below the panel, by its place in the list.
+    fn cover(&self) -> Option<usize> {
+        if self.drag.is_some() || self.resize.is_some() || self.ext.desks.switching.is_some() {
+            return None;
+        }
+        let bottom = if self.is_modern() { self.screen.1 } else { self.bar_top() };
+        let room = (self.screen.0, self.top_inset(), bottom);
+        let current = self.ext.desks.current;
+        self.windows.iter().enumerate().rev().filter(|(_, w)| !w.minimized && w.desk == current).find_map(|(i, w)| {
+            let opaque = w.surface.data::<SurfaceData>().is_some_and(|d| !d.alpha.load(std::sync::atomic::Ordering::Relaxed));
+            (opaque && covers((w.x, w.y - TITLE_H), Self::size_of(&w.surface), room)).then_some(i)
+        })
     }
 }
 
@@ -2304,6 +2347,15 @@ fn blank_due(locked: bool, idle: u64, lock_after: Option<u64>) -> bool {
         Some(minutes) if minutes > 0 => idle >= minutes * 60 + BLANK_AFTER,
         _ => false,
     }
+}
+
+/// The least time between two rounds of frame callbacks: 60 a second.
+const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// Whether a window with its title bar at `at` and contents of `size` hides all of a
+/// screen `width` wide between the lines `top` and `bottom`.
+fn covers((x, y): (i32, i32), (w, h): (i32, i32), (width, top, bottom): (i32, i32, i32)) -> bool {
+    x <= 0 && y <= top && x + w >= width && y + TITLE_H + h >= bottom
 }
 
 /// How long the volume or brightness pill stays.
@@ -2814,6 +2866,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         tip: None,
         lock_asked: None,
         wheel_rest: 0,
+        frames_due: false,
+        framed: Instant::now(),
         osd: None,
         leaving: Default::default(),
         blink: Instant::now(),
@@ -2898,6 +2952,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             output.set_power(true);
             state.dirty = true;
         }
+        input::coalesce(&mut events);
         for e in events.drain(..) {
             state.last_input = Instant::now();
             // Releases still go through, so that no key is left looking held.
@@ -3035,6 +3090,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             output.present(&back, state.warm);
             state.send_frames();
         }
+        state.frames_tick();
         if drew || remote.waiting() {
             remote.frame(&back, (screen.0 as usize, screen.1 as usize));
         }
@@ -3105,5 +3161,14 @@ mod tests {
         assert_eq!(volume_step((40, false), 113), (40, true));
         assert_eq!(osd_text(Osd::Volume(40, true)), ("Volume", 0, "Muted".to_string()));
         assert_eq!(osd_text(Osd::Brightness(55)).2, "55%");
+    }
+
+    #[test]
+    fn only_a_window_over_the_whole_desktop_hides_it() {
+        let room = (1000, 0, 700);
+        assert!(covers((0, 0), (1000, 700 - TITLE_H), room));
+        assert!(!covers((0, 0), (999, 700), room));
+        assert!(!covers((1, 0), (1000, 700), room));
+        assert!(!covers((0, 0), (1000, 600), room));
     }
 }

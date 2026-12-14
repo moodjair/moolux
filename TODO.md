@@ -120,7 +120,7 @@
   - Handle keyboard and Bluetooth headset media keys (`KEY_PLAYPAUSE`, `KEY_NEXTSONG`, `KEY_PREVIOUSSONG`, `KEY_STOPCD`) in `server.rs` plus optional subtle synthesized UI sounds (`sounds=on|off` in Settings → Sound).
   - *Verify:* `cargo test -p moolux-sound -p moolux-bt -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/qemu.py sound`.
 
-- [ ] **[Q-19] Compositor Speed & Low-CPU Engine: Persistent `mmap`, Row `memcpy`, Occlusion Culling & 60Hz Frame Pacing (`moolux-desk`)**
+- [x] **[Q-19] Compositor Speed & Low-CPU Engine: Persistent `mmap`, Row `memcpy`, Occlusion Culling & 60Hz Frame Pacing (`moolux-desk`)**
   - In `crates/moolux-desk/src/output.rs`: keep each `Screen`'s dumb buffer persistently mapped (instead of calling `map_dumb_buffer` ioctl + `mmap`/`munmap` on every frame in `present()`), and replace the per-pixel `to_le_bytes()` copy loop with a fast row `memcpy` slice copy when `scale == 1` and `warm.is_none()`.
   - In `crates/moolux-desk/src/server.rs` and `server/proto.rs`: skip compositing the wallpaper and fully occluded windows behind an opaque maximized window (occlusion culling), coalesce pending relative pointer (`EV_REL`) events per poll tick before redrawing, and pace `wl_surface::frame` callbacks to ~60Hz so Chromium/VS Code/Firefox do not waste CPU rendering invisible excess frames.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.

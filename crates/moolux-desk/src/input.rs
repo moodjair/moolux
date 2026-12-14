@@ -49,6 +49,19 @@ pub struct Device {
     touch: bool,
 }
 
+/// Join runs of pointer movements that came in together: the applications are told once
+/// where it went, not every step of a fast mouse.
+pub fn coalesce(events: &mut Vec<Event>) {
+    let mut kept: Vec<Event> = Vec::with_capacity(events.len());
+    for e in events.drain(..) {
+        match (kept.last_mut(), e) {
+            (Some(Event::Move { dx, dy }), Event::Move { dx: more_x, dy: more_y }) => (*dx, *dy) = (dx.saturating_add(more_x), dy.saturating_add(more_y)),
+            (_, e) => kept.push(e),
+        }
+    }
+    *events = kept;
+}
+
 /// Add the devices that are not open yet: drivers can take a while, and things get plugged in.
 pub fn scan(found: &mut Vec<Device>) {
     for n in 0..32 {
@@ -181,6 +194,14 @@ mod tests {
         assert_eq!(out.len(), 2, "{:?}", out);
         assert!(matches!(out[0], Event::Place { x: Some(x), y: Some(y), touch: true } if x == 0.9 && y == 0.5), "{:?}", out);
         assert!(matches!(out[1], Event::Button { code: 0x110, down: true, touch: true }), "{:?}", out);
+    }
+
+    #[test]
+    fn movements_join_but_not_across_a_click() {
+        let step = |dx| Event::Move { dx, dy: 1 };
+        let mut events = vec![step(1), step(2), Event::Button { code: 0x110, down: true, touch: false }, step(3), step(4)];
+        coalesce(&mut events);
+        assert!(matches!(events[..], [Event::Move { dx: 3, dy: 2 }, Event::Button { .. }, Event::Move { dx: 7, dy: 2 }]), "{:?}", events);
     }
 
     #[test]

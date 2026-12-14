@@ -247,10 +247,10 @@ impl State {
     }
 
     /// Frames for every surface, mapped or not, so that no application waits forever.
-    pub(super) fn all_frames(&mut self) {
+    pub(super) fn all_frames(&mut self, hidden: &[wl_surface::WlSurface]) {
         let time = self.time();
         self.ext.surfaces.retain(|s| s.is_alive());
-        for s in &self.ext.surfaces {
+        for s in self.ext.surfaces.iter().filter(|s| !hidden.contains(s)) {
             if let Some(Ok(mut p)) = s.data::<SurfaceData>().map(|d| d.pending.lock()) {
                 for f in p.frames.drain(..) {
                     f.done(time);
