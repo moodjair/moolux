@@ -1,4 +1,5 @@
 mod bootlog;
+mod power;
 mod splash;
 mod storage;
 mod tune;
@@ -356,7 +357,8 @@ fn all_gone() -> bool {
     matches!(waitpid(None::<Pid>, WaitOptions::NOHANG), Err(rustix::io::Errno::CHILD))
 }
 
-fn shutdown(signal: i32) -> ! {
+fn shutdown(signal: i32, watchdog: &mut power::Watchdog) -> ! {
+    watchdog.disarm();
     println!("[init] stopping processes...");
     rustix::fs::sync();
     // SAFETY: from PID 1, -1 means every other process.
@@ -422,11 +424,15 @@ fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
     numlock_on();
     let mut shell: Option<Child> = spawn_console_shell();
 
+    let mut watchdog = power::Watchdog::open();
+    power::spawn_power_button_listener(&SHUTDOWN);
+
     loop {
         let signal = SHUTDOWN.load(Ordering::SeqCst);
         if signal != 0 {
-            shutdown(signal);
+            shutdown(signal, &mut watchdog);
         }
+        watchdog.tick();
         // An error means reap_zombies() already collected the child, so it has exited too.
         if sshd.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
             eprintln!("[init] sshd exited, restarting...");

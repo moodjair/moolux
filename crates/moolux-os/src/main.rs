@@ -14,6 +14,7 @@ mod crypt;
 mod curl;
 mod install;
 mod pkg;
+mod share;
 mod slots;
 mod updater;
 mod usb;
@@ -81,6 +82,7 @@ fn main() {
         Some("crypt-open") => dmcrypt::open_cli(rest),
         Some("mount-ext") => disk::mount_ext_cli(rest),
         Some("eject") => disk::eject_cli(rest),
+        Some("share") => share::run(rest),
         Some("usb-data") => usb::run(rest),
         Some("rollback") => slots::rollback(),
         // What decides whether an update is kept, checked now.
