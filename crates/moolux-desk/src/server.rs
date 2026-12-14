@@ -2564,6 +2564,15 @@ fn setting(home: Option<&str>, key: &str) -> Option<String> {
     home.and_then(|h| read(format!("{}/.desk.conf", h))).and_then(find).or_else(|| read(settings::CONFIG.into()).and_then(find))
 }
 
+/// The touchpad choices of Settings.
+fn read_pads(home: Option<&str>, pads: &mut input::Pads) {
+    let value = |key| setting(home, key).unwrap_or_default();
+    pads.tap = value("tap=") != "off";
+    pads.natural = value("natural=") == "on";
+    pads.typing = value("typing=") != "off";
+    pads.speed = value("pointer_speed=").trim().parse().map_or(100, |v: i32| v.clamp(20, 400));
+}
+
 macro_rules! global {
     ($interface:ty) => {
         impl GlobalDispatch<$interface, ()> for State {
@@ -2882,6 +2891,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
     let mut output = Output::open()?;
     let mut devices = Vec::new();
     input::scan(&mut devices);
+    let mut pads = input::Pads::default();
     let mut lights = (u32::MAX, 0);
     if devices.is_empty() {
         return Err("no keyboard or mouse in /dev/input (modprobe evdev)".into());
@@ -3026,7 +3036,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             let _ = dh.insert_client(stream, Arc::new(Quiet));
         }
         for d in &mut devices {
-            d.read(&mut events);
+            d.read(&mut pads, &mut events);
         }
         // An unplugged device would otherwise keep waking the loop.
         let gone: Vec<usize> = (0..devices.len()).filter(|&i| fds[i + 3].revents & (libc::POLLHUP | libc::POLLERR) != 0).collect();
@@ -3036,6 +3046,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         if scanned.elapsed().as_secs() >= 2 {
             scanned = Instant::now();
             input::scan(&mut devices);
+            read_pads(state.session.as_ref().map(|s| s.user.home.as_str()), &mut pads);
             state.scan_desktop();
         }
         // Input wakes a dark screen. On the open desktop what woke it does nothing else, as

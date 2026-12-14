@@ -21,7 +21,7 @@ const W: i32 = 660;
 const H: i32 = 480;
 const SIDE: i32 = 130;
 const LEFT: i32 = SIDE + 16;
-const PAGES: [&str; 14] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Printers", "Update", "Backup", "Power", "Remote", "Web"];
+const PAGES: [&str; 15] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Printers", "Update", "Backup", "Power", "Remote", "Web", "Touchpad"];
 /// For everybody; each user's own choice is in `~/.desk.conf`.
 pub const CONFIG: &str = "/etc/desk.conf";
 pub const BACKGROUNDS: [(&str, u32); 5] = [("Mint", 0x1f2b24), ("Blue", 0x1d2b3a), ("Purple", 0x2c2140), ("Grey", 0x2a2a2a), ("Red", 0x3a1d22)];
@@ -80,6 +80,7 @@ enum Do {
     Background(&'static str),
     PickPicture,
     Layout(&'static str),
+    Pad(&'static str, &'static str),
     LockAfter(u32),
     Mode(String),
     Scale(u32),
@@ -252,6 +253,8 @@ pub struct Settings {
     interfaces: Vec<String>,
     interface: String,
     selected: String,
+    /// `~/.desk.conf`, as the Touchpad page shows it.
+    pad: String,
     new_admin: bool,
     /// A dangerous button pressed once.
     armed: Option<String>,
@@ -302,7 +305,7 @@ fn progress_lines(line: &str) -> Vec<String> {
 }
 
 fn side(i: usize) -> Rect {
-    Rect { x: 8, y: 8 + i as i32 * 32, w: SIDE - 16, h: 26 }
+    Rect { x: 8, y: 6 + i as i32 * 32, w: SIDE - 16, h: 26 }
 }
 
 fn output(program: &str, args: &[&str]) -> String {
@@ -423,6 +426,10 @@ impl Settings {
                 (self.outputs, self.inputs) = (list("output"), list("input"));
                 vec![format!("Volume: {}", output("/bin/sound", &["volume"]).trim()), format!("Sound goes to {}", to)]
             }
+            "Touchpad" => {
+                self.pad = fs::read_to_string(format!("{}/.desk.conf", std::env::var("HOME").unwrap_or_default())).unwrap_or_default();
+                Vec::new()
+            }
             "Screen" => {
                 // Reading the backlight needs no rights; the desktop writes it.
                 self.brightness = light::Backlight::find(std::path::Path::new(light::BACKLIGHTS)).and_then(|b| b.percent());
@@ -482,6 +489,23 @@ impl Settings {
                 text(&mut out, 16, self.lines.first().cloned().unwrap_or_default());
                 for (i, zone) in self.zones.iter().skip(self.scroll).take(12).enumerate() {
                     button(&mut out, LEFT, 44 + i as i32 * 28, 260, zone, Do::Zone(zone.clone()), ui::BUTTON);
+                }
+            }
+            "Touchpad" => {
+                let value = |key: &str| self.pad.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == key).map(|p| p.1));
+                let rows: [(&str, &str, &str, &[(&str, &str)]); 4] = [
+                    ("Tap to click (two fingers: right button)", "tap", "on", &[("On", "on"), ("Off", "off")]),
+                    ("Scrolling with two fingers", "natural", "off", &[("Natural", "on"), ("Like a wheel", "off")]),
+                    ("Ignore the touchpad while typing", "typing", "on", &[("On", "on"), ("Off", "off")]),
+                    ("Pointer speed", "pointer_speed", "100", &[("Slow", "60"), ("Normal", "100"), ("Fast", "150"), ("Faster", "220")]),
+                ];
+                for (i, (label, key, usual, choices)) in rows.into_iter().enumerate() {
+                    let y = 16 + i as i32 * 70;
+                    text(&mut out, y, label.into());
+                    let now = value(key).unwrap_or(usual);
+                    for (k, &(name, v)) in choices.iter().enumerate() {
+                        button(&mut out, LEFT + k as i32 * 116, y + 24, 108, name, Do::Pad(key, v), if now == v { ui::ACCENT } else { ui::BUTTON });
+                    }
                 }
             }
             "Screen" => {
@@ -863,6 +887,10 @@ impl Settings {
             }
             Do::Mode(size) => self.message = save_setting("mode", &size).map_or_else(|e| e, |()| "changes in a few seconds".into()),
             Do::Scale(n) => self.message = save_setting("scale", &n.to_string()).map_or_else(|e| e, |()| "changes in a few seconds".into()),
+            Do::Pad(key, value) => {
+                self.message = save_setting(key, value).map_or_else(|e| e, |()| "saved: applies within a few seconds".into());
+                self.pad = fs::read_to_string(format!("{}/.desk.conf", std::env::var("HOME").unwrap_or_default())).unwrap_or_default();
+            }
             Do::Keyboard(name) => {
                 crate::keys::set_layout(name);
                 self.message = save_setting("keyboard", name).map_or_else(|e| e, |()| "saved: applies to windows opened from now".into());

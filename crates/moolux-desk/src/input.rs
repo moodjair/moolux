@@ -5,6 +5,10 @@ use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 
+mod touchpad;
+pub use touchpad::Pads;
+use touchpad::Touchpad;
+
 const EV_SYN: u16 = 0;
 const EV_KEY: u16 = 1;
 const EV_REL: u16 = 2;
@@ -19,6 +23,10 @@ const EVIOCGBIT_KEY: u64 = 0x8060_4521;
 /// EVIOCGPROP: bit 1 (INPUT_PROP_DIRECT) is a screen that is touched where it shows.
 const EVIOCGPROP: u64 = 0x8004_4509;
 const BTN_TOUCH: u16 = 0x14a;
+const BTN_TOOL_PEN: u16 = 0x140;
+const BTN_TOOL_FINGER: u16 = 0x145;
+/// Keys held together with others, not typing: Ctrl, Shift, Alt and Super.
+const MODIFIERS: [u16; 8] = [29, 42, 54, 56, 97, 100, 125, 126];
 
 #[derive(Debug)]
 pub enum Event {
@@ -47,6 +55,7 @@ pub struct Device {
     fine: [i32; 2],
     /// A touch screen: its presses become taps, swipes and long presses.
     touch: bool,
+    pad: Option<Touchpad>,
 }
 
 /// Join runs of pointer movements that came in together: the applications are told once
@@ -75,23 +84,36 @@ pub fn scan(found: &mut Vec<Device>) {
             continue;
         };
         let mut abs = [(0, 0); 2];
+        let mut res = [0; 2];
         for (axis, range) in abs.iter_mut().enumerate() {
             let mut info = [0i32; 6];
             // SAFETY: the kernel writes six ints.
             if unsafe { libc::ioctl(file.as_raw_fd(), (EVIOCGABS + axis as u64) as _, info.as_mut_ptr()) } == 0 {
                 *range = (info[1], info[2]);
+                res[axis] = info[5];
             }
         }
-        let touch = is_touch(&file);
+        let kind = kind_of(&file);
+        let touch = kind == Kind::Screen;
+        let pad = (kind == Kind::Pad).then(|| Touchpad::new((abs[0].0, abs[0].1, res[0]), (abs[1].0, abs[1].1, res[1])));
         // Keep the text console from receiving what is typed on the desktop.
         // SAFETY: a plain integer argument.
         unsafe { libc::ioctl(file.as_raw_fd(), EVIOCGRAB as _, 1) };
-        found.push(Device { number: n, file, abs, place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch });
+        found.push(Device { number: n, file, abs, place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch, pad });
     }
 }
 
-/// Absolute without relative motion, or with a "touched" key: a finger, not a mouse.
-fn is_touch(file: &File) -> bool {
+#[derive(Debug, PartialEq)]
+enum Kind {
+    /// A screen that is touched where it shows.
+    Screen,
+    /// A touchpad.
+    Pad,
+    /// Keyboards, mice and the like.
+    Other,
+}
+
+fn kind_of(file: &File) -> Kind {
     let fd = file.as_raw_fd();
     let (mut kinds, mut keys, mut props) = ([0u8; 4], [0u8; 96], [0u8; 4]);
     // SAFETY: each buffer is as long as the size given in the request.
@@ -100,12 +122,27 @@ fn is_touch(file: &File) -> bool {
         libc::ioctl(fd, EVIOCGBIT_KEY as _, keys.as_mut_ptr());
         libc::ioctl(fd, EVIOCGPROP as _, props.as_mut_ptr());
     }
+    classify(&kinds, &keys, &props)
+}
+
+/// Told apart by INPUT_PROP_DIRECT (bit 1) and INPUT_PROP_POINTER (bit 0); else, absolute
+/// without relative motion, or with a "touched" key, is a finger, not a mouse.
+fn classify(kinds: &[u8], keys: &[u8], props: &[u8]) -> Kind {
     let has = |bits: &[u8], n: u16| bits[n as usize / 8] & (1 << (n % 8)) != 0;
-    has(&props, 1) || has(&keys, BTN_TOUCH) || (has(&kinds, EV_ABS) && !has(&kinds, EV_REL))
+    let absolute = has(kinds, EV_ABS);
+    if has(props, 1) {
+        Kind::Screen
+    } else if absolute && !has(keys, BTN_TOOL_PEN) && (has(keys, BTN_TOOL_FINGER) || (has(props, 0) && has(keys, BTN_TOUCH))) {
+        Kind::Pad
+    } else if has(keys, BTN_TOUCH) || (absolute && !has(kinds, EV_REL)) {
+        Kind::Screen
+    } else {
+        Kind::Other
+    }
 }
 
 impl Device {
-    pub fn read(&mut self, out: &mut Vec<Event>) {
+    pub fn read(&mut self, pads: &mut Pads, out: &mut Vec<Event>) {
         const SIZE: usize = std::mem::size_of::<libc::input_event>();
         let mut buf = [0u8; SIZE * 32];
         while let Ok(n) = self.file.read(&mut buf) {
@@ -115,7 +152,14 @@ impl Device {
             for raw in buf[..n].as_chunks::<SIZE>().0 {
                 // SAFETY: the kernel returns whole input_event records.
                 let e: libc::input_event = unsafe { std::ptr::read_unaligned(raw.as_ptr().cast()) };
-                self.translate(e.type_, e.code, e.value, out);
+                let time = e.time.tv_sec as u64 * 1_000_000 + e.time.tv_usec as u64;
+                if e.type_ == EV_KEY && e.code < 0x100 && e.value != 0 && !MODIFIERS.contains(&e.code) {
+                    pads.typed_us = time;
+                }
+                // What is not the touchpad's goes the common way.
+                if !self.pad.as_mut().is_some_and(|pad| pad.take((e.type_, e.code, e.value), time, pads, out)) {
+                    self.translate(e.type_, e.code, e.value, out);
+                }
             }
         }
     }
@@ -183,9 +227,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn touchscreens_and_touchpads_are_told_apart() {
+        let bits = |set: &[u16]| {
+            let mut b = vec![0u8; 96];
+            set.iter().for_each(|&n| b[n as usize / 8] |= 1 << (n % 8));
+            b
+        };
+        let kind = |kinds: &[u16], keys: &[u16], props: &[u16]| classify(&bits(kinds), &bits(keys), &bits(props));
+        // A laptop's I2C precision pad, an older pad without the property, a touch screen,
+        // QEMU's tablet, a plain mouse and a drawing tablet.
+        assert_eq!(kind(&[EV_KEY, EV_ABS], &[0x110, BTN_TOUCH, BTN_TOOL_FINGER], &[0, 2]), Kind::Pad);
+        assert_eq!(kind(&[EV_KEY, EV_ABS], &[BTN_TOUCH, BTN_TOOL_FINGER], &[]), Kind::Pad);
+        assert_eq!(kind(&[EV_KEY, EV_ABS], &[BTN_TOUCH, BTN_TOOL_FINGER], &[1]), Kind::Screen);
+        assert_eq!(kind(&[EV_KEY, EV_REL, EV_ABS], &[0x110], &[]), Kind::Other);
+        assert_eq!(kind(&[EV_KEY, EV_REL], &[0x110], &[0]), Kind::Other);
+        assert_eq!(kind(&[EV_KEY, EV_ABS], &[BTN_TOUCH, BTN_TOOL_PEN], &[0]), Kind::Screen);
+    }
+
+    #[test]
     fn a_touch_lands_where_it_is_reported() {
         let file = File::open("/dev/null").unwrap();
-        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false };
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None };
         let mut out = Vec::new();
         // A touch screen: "touched" first, then the place, then the end of the report.
         for (kind, code, value) in [(EV_KEY, 0x14a, 1), (EV_ABS, 0, 900), (EV_ABS, 1, 500), (EV_SYN, 0, 0)] {
@@ -207,7 +269,7 @@ mod tests {
     #[test]
     fn a_mouse_button_is_not_a_touch() {
         let file = File::open("/dev/null").unwrap();
-        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false };
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None };
         let mut out = Vec::new();
         for (kind, code, value) in [(EV_KEY, 0x110, 1), (EV_ABS, 0, 100), (EV_SYN, 0, 0)] {
             d.translate(kind, code, value, &mut out);
@@ -219,7 +281,7 @@ mod tests {
     #[test]
     fn a_wheel_is_counted_once_in_its_finest_measure() {
         let file = File::open("/dev/null").unwrap();
-        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false };
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None };
         let mut out = Vec::new();
         // A plain wheel down a notch and right a notch; then a fine one, a fifth of a notch
         // up, and a whole one reported both ways.
