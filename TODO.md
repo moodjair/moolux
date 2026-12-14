@@ -298,6 +298,10 @@
 - [ ] **[Q-53] Browser Power Features: HTTPS-Only + DoH, Reader Mode, Password Vault, Tab Search & Page QR (`moolux-browser`)**
   - *(Already done in `moolux-browser/src/privacy.rs`: `upgrade_https`, encrypted-at-rest `PasswordVault`, `extract_reader_html`, `search_tabs`, and `encode_qr_url`.)*
   - Wire UI toggles/overlays into `moolux-browser/src/main.rs` (`F9` Reader Mode, `Ctrl+Shift+A` Tab Search, `Ctrl+Shift+Q` QR Share popup, and Password autofill prompt).
+
+- [ ] **[Q-54] Browser Sync, Per-Site Permissions, Tab Suspension & Print-to-PDF (`moolux-browser`)**
+  - *(Already done in `moolux-browser/src/privacy.rs`: `PermissionStore` per-origin permissions, `tabs_to_suspend` idle tab sleeper, and `export_sync_bundle` / `import_sync_bundle` encrypted profile sync.)*
+  - Wire UI controls in `moolux-browser/src/main.rs`: lock-icon **Site Permissions** popover, automatic 15-minute idle tab suspension, LAN/SFTP Bookmark+Vault sync button, and **`Ctrl+P`** Print / `moolux print` handoff.
 ---
 
 ## Release Milestones (Execution Cut-Line)

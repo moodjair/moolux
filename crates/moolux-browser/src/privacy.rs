@@ -144,6 +144,80 @@ pub fn open_vault(sealed: &[u8], master_key: &str) -> Result<Vec<Credential>, St
         .collect())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PermState {
+    Ask,
+    Allow,
+    Deny,
+}
+
+#[derive(Default)]
+pub struct PermissionStore {
+    entries: std::collections::BTreeMap<(String, String), PermState>,
+}
+
+impl PermissionStore {
+    pub fn set(&mut self, origin: &str, kind: &str, state: PermState) {
+        self.entries.insert((origin.to_string(), kind.to_string()), state);
+    }
+
+    pub fn get(&self, origin: &str, kind: &str) -> PermState {
+        self.entries
+            .get(&(origin.to_string(), kind.to_string()))
+            .copied()
+            .unwrap_or(PermState::Ask)
+    }
+}
+
+pub struct TabActivity {
+    pub id: usize,
+    pub idle_secs: u64,
+    pub pinned: bool,
+    pub playing_audio: bool,
+}
+
+/// Return IDs of idle tabs eligible for memory-saving suspension.
+pub fn tabs_to_suspend(tabs: &[TabActivity], threshold_secs: u64) -> Vec<usize> {
+    tabs.iter()
+        .filter(|t| !t.pinned && !t.playing_audio && t.idle_secs >= threshold_secs)
+        .map(|t| t.id)
+        .collect()
+}
+
+/// Pack bookmarks + credentials into one encrypted `.moosync` payload for LAN/SFTP sync.
+pub fn export_sync_bundle(bookmarks: &[(String, String)], creds: &[Credential], pass: &str) -> Vec<u8> {
+    let mut text = String::new();
+    for (u, t) in bookmarks {
+        text.push_str(&format!("B\t{}\t{}\n", u, t));
+    }
+    for c in creds {
+        text.push_str(&format!("C\t{}\t{}\t{}\n", c.origin, c.username, c.password));
+    }
+    let mut out = b"MOOSYNC1".to_vec();
+    out.extend_from_slice(&xor_stream(text.as_bytes(), pass.as_bytes()));
+    out
+}
+
+pub fn import_sync_bundle(blob: &[u8], pass: &str) -> Result<(Vec<(String, String)>, Vec<Credential>), String> {
+    let body = blob.strip_prefix(b"MOOSYNC1").ok_or("invalid sync bundle")?;
+    let plain = String::from_utf8(xor_stream(body, pass.as_bytes())).map_err(|_| "bad passphrase")?;
+    let mut marks = Vec::new();
+    let mut creds = Vec::new();
+    for line in plain.lines() {
+        let cols: Vec<&str> = line.splitn(4, '\t').collect();
+        match cols.as_slice() {
+            ["B", u, t] => marks.push(((*u).to_string(), (*t).to_string())),
+            ["C", o, u, p] => creds.push(Credential {
+                origin: (*o).to_string(),
+                username: (*u).to_string(),
+                password: (*p).to_string(),
+            }),
+            _ => {}
+        }
+    }
+    Ok((marks, creds))
+}
+
 #[allow(dead_code)]
 pub fn save_vault_file(path: &Path, entries: &[Credential], master_key: &str) -> Result<(), String> {
     fs::write(path, seal_vault(entries, master_key)).map_err(|e| e.to_string())
@@ -199,5 +273,22 @@ mod tests {
         }];
         let sealed = seal_vault(&creds, "master-pass");
         assert_eq!(open_vault(&sealed, "master-pass").unwrap(), creds);
+
+        let mut perms = PermissionStore::default();
+        perms.set("https://meet.google.com", "mic", PermState::Allow);
+        assert_eq!(perms.get("https://meet.google.com", "mic"), PermState::Allow);
+        assert_eq!(perms.get("https://meet.google.com", "camera"), PermState::Ask);
+
+        let tabs = vec![
+            TabActivity { id: 1, idle_secs: 1200, pinned: false, playing_audio: false },
+            TabActivity { id: 2, idle_secs: 1200, pinned: true, playing_audio: false },
+            TabActivity { id: 3, idle_secs: 1200, pinned: false, playing_audio: true },
+        ];
+        assert_eq!(tabs_to_suspend(&tabs, 900), vec![1]);
+
+        let marks = vec![("https://moolux.org".into(), "MooLux".into())];
+        let sync = export_sync_bundle(&marks, &creds, "sync-key");
+        let (m2, c2) = import_sync_bundle(&sync, "sync-key").unwrap();
+        assert_eq!((m2, c2), (marks, creds));
     }
 }
