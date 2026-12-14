@@ -218,6 +218,63 @@ pub fn import_sync_bundle(blob: &[u8], pass: &str) -> Result<(Vec<(String, Strin
     Ok((marks, creds))
 }
 
+/// Import bookmarks from a standard Chrome/Firefox Netscape `bookmarks.html` export.
+pub fn import_netscape_bookmarks_html(html: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in html.lines() {
+        let lower = line.to_ascii_lowercase();
+        let Some(href_pos) = lower.find("href=\"") else {
+            continue;
+        };
+        let rest = &line[href_pos + 6..];
+        let Some(end_q) = rest.find('"') else {
+            continue;
+        };
+        let url = &rest[..end_q];
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            continue;
+        }
+        let title = rest[end_q + 1..]
+            .split_once('>')
+            .and_then(|(_, after)| after.split('<').next())
+            .unwrap_or(url)
+            .trim();
+        out.push((url.to_string(), title.to_string()));
+    }
+    out
+}
+
+/// Import Chrome/Firefox exported passwords CSV (`name,url,username,password` or `url,username,password`).
+pub fn import_passwords_csv(csv: &str) -> Vec<Credential> {
+    let mut out = Vec::new();
+    for (idx, line) in csv.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || (idx == 0 && trimmed.to_ascii_lowercase().contains("username")) {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split(',').map(|s| s.trim().trim_matches('"')).collect();
+        match cols.as_slice() {
+            [_, url, user, pass, ..] if url.starts_with("http") => out.push(Credential {
+                origin: (*url).to_string(),
+                username: (*user).to_string(),
+                password: (*pass).to_string(),
+            }),
+            [url, user, pass] if url.starts_with("http") => out.push(Credential {
+                origin: (*url).to_string(),
+                username: (*user).to_string(),
+                password: (*pass).to_string(),
+            }),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Wrap an HTML document with source metadata comment for offline viewing (`Ctrl+S`).
+pub fn build_offline_snapshot_html(url: &str, html: &str) -> String {
+    format!("<!-- Saved from {} by MooLux Browser -->\n{}", url, html)
+}
+
 #[allow(dead_code)]
 pub fn save_vault_file(path: &Path, entries: &[Credential], master_key: &str) -> Result<(), String> {
     fs::write(path, seal_vault(entries, master_key)).map_err(|e| e.to_string())
@@ -290,5 +347,11 @@ mod tests {
         let sync = export_sync_bundle(&marks, &creds, "sync-key");
         let (m2, c2) = import_sync_bundle(&sync, "sync-key").unwrap();
         assert_eq!((m2, c2), (marks, creds));
+
+        let bm_html = "<DT><A HREF=\"https://rust-lang.org/\">Rust</A>";
+        assert_eq!(import_netscape_bookmarks_html(bm_html), vec![("https://rust-lang.org/".into(), "Rust".into())]);
+        let csv = "name,url,username,password\nExample,https://example.com,bob,pw123\n";
+        assert_eq!(import_passwords_csv(csv).len(), 1);
+        assert!(build_offline_snapshot_html("https://example.com", "<html></html>").contains("Saved from https://example.com"));
     }
 }

@@ -302,6 +302,10 @@
 - [ ] **[Q-54] Browser Sync, Per-Site Permissions, Tab Suspension & Print-to-PDF (`moolux-browser`)**
   - *(Already done in `moolux-browser/src/privacy.rs`: `PermissionStore` per-origin permissions, `tabs_to_suspend` idle tab sleeper, and `export_sync_bundle` / `import_sync_bundle` encrypted profile sync.)*
   - Wire UI controls in `moolux-browser/src/main.rs`: lock-icon **Site Permissions** popover, automatic 15-minute idle tab suspension, LAN/SFTP Bookmark+Vault sync button, and **`Ctrl+P`** Print / `moolux print` handoff.
+
+- [ ] **[Q-55] Browser Migration & Offline Polish: Chrome/Firefox Import & Offline HTML Snapshot (`moolux-browser`)**
+  - *(Already done in `moolux-browser/src/privacy.rs`: `import_netscape_bookmarks_html`, `import_passwords_csv`, and `build_offline_snapshot_html`.)*
+  - Wire **Import Bookmarks/Passwords** and **Save Page Offline (`Ctrl+S`)** into `moolux-browser` menu.
 ---
 
 ## Release Milestones (Execution Cut-Line)
