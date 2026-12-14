@@ -221,13 +221,14 @@
   - *Verify:* `cargo test -p moolux-os -p moolux-init -p moolux-desk --target x86_64-unknown-linux-musl` and QEMU dual-boot/encrypted boot tests.
 
 - [ ] **[Q-36] First-Boot Welcome Wizard (OOBE), Bahasa Indonesia / English UI (`i18n`), `LICENSE` Compliance & Public Landing `README.md`**
+  - *(Already done: root `LICENSE` and `THIRD_PARTY_LICENSES.md`.)*
   - Add a friendly **First-Boot Welcome Wizard** (`desk welcome`, shown once on first live/installed boot) guiding users through **Language (Bahasa Indonesia / English)**, Keyboard layout, WiFi, Desktop Layout (Classic vs. Modern), Theme (Dark/Light), and *"Try MooLux"* vs. *"Install MooLux"*, backed by a lightweight `i18n` string table (`lang=id|en`).
-  - Add root `LICENSE` + `THIRD_PARTY_LICENSES.md` (MooLux userspace license + GPLv2 Linux kernel, GPLv3 GRUB, and redistributable firmware notices) and reorganize `README.md` into a concise public landing page (moving deep manuals to `docs/`).
+  - Reorganize `README.md` into a concise public landing page (moving deep manuals to `docs/`).
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-37] OS Packaging & Self-Updating: `/etc/os-release`, `zstd` Initramfs Compression, Official Update Channel & Daily Update Notifier (`build-initramfs.sh`, `moolux-os` & `moolux-desk`)**
-  - *(Already done in `crates/`: CLI progress bar & `--reboot` in `moolux-os/src/updater.rs`, 2 MiB log rotation in `moolux-init/src/bootlog.rs`, and `/etc/os-release` + `MooLux` cow label in `moolux-sh/src/applets/fetch.rs`.)*
-  - In `scripts/build-initramfs.sh` (single pass): generate standard `/etc/os-release` (`NAME="MooLux"`, `ID=moolux`, `VERSION_ID` from `VERSION`, `PRETTY_NAME="MooLux <VERSION>"`), pre-configure `/etc/update.conf` to `source=https://github.com/moodjair/moolux/releases/download/latest`, and switch initramfs compression from `gzip -9` to `zstd` if Alpine's kernel supports `CONFIG_RD_ZSTD=y` (clean fallback to `gzip -9`).
+  - *(Already done: CLI progress bar & `--reboot` in `moolux-os/src/updater.rs`, 2 MiB log rotation in `moolux-init/src/bootlog.rs`, `/etc/os-release` + `MooLux` cow label in `fetch.rs` & `build-initramfs.sh`, and default `/etc/update.conf` in `build-initramfs.sh`.)*
+  - In `scripts/build-initramfs.sh`: switch initramfs compression from `gzip -9` to `zstd` if Alpine's kernel supports `CONFIG_RD_ZSTD=y` (clean fallback to `gzip -9`).
   - Add a lightweight daily background update check (zero traffic when offline or `source=off`) posting a non-intrusive **"MooLux Update Available"** notification + panel badge linking directly to **Settings → Update** (`Check` / `Install` / `Restart`), plus repeated identical error rate-limiting (`"repeated N times"`) in `bt daemon` / `wifi daemon`.
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` and QEMU boot test (`python3 tests/qemu.py`).
 

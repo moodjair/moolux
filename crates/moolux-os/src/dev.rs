@@ -510,9 +510,31 @@ fn agy() -> Result<(), String> {
     let _ = fs::remove_file(&archive);
     result?;
     note_version("agy", &version)?;
+    write_agy_moolux_guide();
     println!("Antigravity CLI {} installed as {} (checksum checked).", version, bin.join("agy").display());
     println!("Start it with: agy   (it shows a link to log in: open it on another device)");
+    println!("Background remote-control + watchdog (after `agy login`):");
+    println!("  service add agy --restart always --dir /root --env HOME=/root --env PATH=/bin:/data/bin:/data/dev/bin:/usr/bin -- /data/dev/bin/agy remote-control serve && service enable agy && service start agy");
     Ok(())
+}
+
+fn write_agy_moolux_guide() {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
+    let dir = Path::new(&home).join(".gemini");
+    let dst = dir.join("GEMINI.md");
+    if dst.exists() {
+        return;
+    }
+    let _ = fs::create_dir_all(&dir);
+    let _ = fs::write(
+        &dst,
+        "# MooLux OS 7.0 Environment Guide\n\
+You are running on **MooLux OS 7.0**, a pure-Rust static userspace x86_64 Linux system (no GNU Coreutils, no BusyBox, no systemd, no apt).\n\
+- **Commands & Paths:** Standard utilities (`sh`, `ls`, `cat`, `grep`, `find`, `ps`, `df`, `free`, `top`, `ip`, `ss`, `ping`, `env`) live in `/bin` (`/usr/bin/env` and `/usr/bin/sh` are symlinked). Dev tools (`python3`, `git`, `node`, `bash`, `agy`) live in `/data/dev/bin` or `/usr/bin`.\n\
+- **System Utilization:** `top -bn1` (or `top -b -n 1`), `ps aux`, `free -m`, `df -h`, `ip -br addr`, `wifi status`.\n\
+- **Services & Watchdog:** Managed by pure-Rust `svcd` (`service list`, `service status NAME`, `service logs NAME`, `service restart NAME`) — do NOT use `systemctl`.\n\
+- **Packages:** Use `moolux pkg list|install` (static CLI tools) or `moolux dev install [pkg]` (Alpine tools in `/data/dev`).\n",
+    );
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {

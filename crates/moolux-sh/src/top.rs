@@ -888,34 +888,68 @@ fn interactive(delay: Duration) -> i32 {
     }
 }
 
-/// `top [-b] [-n COUNT] [-d SECONDS]`
-pub fn run_top_args(args: &[&str]) -> i32 {
+fn parse_top_args(args: &[&str]) -> Result<(bool, usize, f64), String> {
     let (mut b, mut n, mut delay) = (false, 0usize, 1.5f64);
-    let mut it = args.iter();
-    while let Some(&a) = it.next() {
-        match a {
-            "-b" => b = true,
-            "-n" | "-d" => {
-                let v = it.next().and_then(|v| v.parse::<f64>().ok());
-                match v.filter(|v| (0.1..1e6).contains(v)) {
-                    Some(v) if a == "-n" => n = v as usize,
-                    Some(v) => delay = v,
-                    None => {
-                        eprintln!("top: invalid value for {}", a);
-                        return 1;
+    let mut it = args.iter().copied();
+    while let Some(a) = it.next() {
+        let Some(flags) = a.strip_prefix('-').filter(|s| !s.is_empty()) else {
+            return Err("usage: top [-b] [-n COUNT] [-d SECONDS]".into());
+        };
+        let mut chars = flags.char_indices();
+        while let Some((idx, ch)) = chars.next() {
+            match ch {
+                'b' => b = true,
+                'n' | 'd' => {
+                    let rest = &flags[idx + ch.len_utf8()..];
+                    let raw = if rest.is_empty() {
+                        it.next().ok_or_else(|| format!("top: invalid value for -{}", ch))?
+                    } else {
+                        rest
+                    };
+                    let v = raw
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| (0.1..1e6).contains(v))
+                        .ok_or_else(|| format!("top: invalid value for -{}", ch))?;
+                    if ch == 'n' {
+                        n = v as usize;
+                    } else {
+                        delay = v;
                     }
+                    break;
                 }
-            }
-            _ => {
-                eprintln!("usage: top [-b] [-n COUNT] [-d SECONDS]");
-                return 1;
+                _ => return Err("usage: top [-b] [-n COUNT] [-d SECONDS]".into()),
             }
         }
     }
+    Ok((b, n, delay))
+}
+
+/// `top [-b] [-n COUNT] [-d SECONDS]`
+pub fn run_top_args(args: &[&str]) -> i32 {
+    let (b, n, delay) = match parse_top_args(args) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{}", e);
+            return 1;
+        }
+    };
     let delay = Duration::from_secs_f64(delay);
     if b {
         batch(n.max(1), delay)
     } else {
         interactive(delay)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_top_args;
+
+    #[test]
+    fn accepts_combined_batch_and_count_flags() {
+        assert_eq!(parse_top_args(&["-bn1"]).unwrap(), (true, 1, 1.5));
+        assert_eq!(parse_top_args(&["-b", "-n", "2", "-d0.5"]).unwrap(), (true, 2, 0.5));
+        assert!(parse_top_args(&["-z"]).is_err());
     }
 }

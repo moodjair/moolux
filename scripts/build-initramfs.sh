@@ -26,6 +26,7 @@ echo "[build] Staging rootfs in $ROOTFS_DIR..."
 rm -rf "$ROOTFS_DIR"
 mkdir -p \
     "$ROOTFS_DIR/bin" \
+    "$ROOTFS_DIR/usr/bin" \
     "$ROOTFS_DIR/data" \
     "$ROOTFS_DIR/var/log" \
     "$ROOTFS_DIR/dev/pts" \
@@ -91,6 +92,18 @@ mkdir -p "$ROOTFS_DIR/etc/moolux"
 cp "$ROOT_DIR/scripts/swap.conf" "$ROOTFS_DIR/etc/moolux/swap.conf"
 cp "$ROOT_DIR/scripts/motd" "$ROOTFS_DIR/etc/motd"
 cp "$ROOT_DIR/scripts/profile" "$ROOTFS_DIR/etc/profile"
+
+# Standard Linux paths expected by #!/usr/bin/env scripts and agents (e.g. agy, claude).
+ln -sf /bin/env "$ROOTFS_DIR/usr/bin/env"
+ln -sf /bin/sh "$ROOTFS_DIR/usr/bin/sh"
+ln -sf /bin "$ROOTFS_DIR/sbin"
+ln -sf /bin "$ROOTFS_DIR/usr/sbin"
+
+# Freedesktop os-release & default official update channel.
+VERSION_STR="$(cat "$ROOT_DIR/VERSION")"
+printf 'NAME="MooLux"\nID=moolux\nVERSION_ID="%s"\nPRETTY_NAME="MooLux %s"\nHOME_URL="https://github.com/moodjair/moolux"\n' \
+    "$VERSION_STR" "$VERSION_STR" > "$ROOTFS_DIR/etc/os-release"
+printf 'source=https://github.com/moodjair/moolux/releases/download/latest\n' > "$ROOTFS_DIR/etc/update.conf"
 
 # Installer support: bootloader images and an empty data filesystem (needs GRUB and
 # e2fsprogs on the build host).
