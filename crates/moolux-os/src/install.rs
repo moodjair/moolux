@@ -8,6 +8,7 @@ use std::path::Path;
 use flate2::read::GzDecoder;
 
 use crate::disk::{self, Mounted};
+use crate::dmcrypt;
 use crate::gpt::{self, SECTOR};
 use crate::slots::{self, Payload};
 use crate::usb::is_data;
@@ -184,9 +185,50 @@ fn apply_identity(data: &str, who: &Identity) -> Result<(), String> {
     Ok(())
 }
 
+fn read_passphrase(from_stdin: bool) -> Result<String, String> {
+    if from_stdin {
+        let mut line = String::new();
+        io::stdin().lock().read_line(&mut line).map_err(|e| e.to_string())?;
+        let p = line.trim_end_matches(['\r', '\n']).to_string();
+        if p.chars().count() < moolux_users::MIN_PASSWORD {
+            return Err(format!("the passphrase needs {} characters or more", moolux_users::MIN_PASSWORD));
+        }
+        return Ok(p);
+    }
+    let ask = |prompt: &str| -> Result<String, String> {
+        print!("{}", prompt);
+        io::stdout().flush().map_err(|e| e.to_string())?;
+        let mut t: libc::termios = unsafe { std::mem::zeroed() };
+        let fd = io::stdin().as_raw_fd();
+        let raw_ok = unsafe { libc::tcgetattr(fd, &mut t) } == 0;
+        if raw_ok {
+            let mut noecho = t;
+            noecho.c_lflag &= !libc::ECHO;
+            unsafe { libc::tcsetattr(fd, libc::TCSANOW, &noecho) };
+        }
+        let mut line = String::new();
+        let res = io::stdin().lock().read_line(&mut line);
+        if raw_ok {
+            unsafe { libc::tcsetattr(fd, libc::TCSANOW, &t) };
+            println!();
+        }
+        res.map_err(|e| e.to_string())?;
+        Ok(line.trim_end_matches(['\r', '\n']).to_string())
+    };
+    let p1 = ask("Disk encryption passphrase: ")?;
+    if p1.chars().count() < moolux_users::MIN_PASSWORD {
+        return Err(format!("the passphrase needs {} characters or more", moolux_users::MIN_PASSWORD));
+    }
+    let p2 = ask("Repeat passphrase: ")?;
+    if p1 != p2 {
+        return Err("passphrases do not match".into());
+    }
+    Ok(p1)
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     let (mut device, mut from, mut serial, mut yes) = (None, None, false, false);
-    let (mut data_disk, mut keep) = (None, false);
+    let (mut data_disk, mut keep, mut alongside, mut encrypt, mut pass_stdin) = (None, false, false, false, false);
     let (mut hostname, mut user, mut password_stdin) = (None, None, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -194,6 +236,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "--serial" => serial = true,
             "--yes" => yes = true,
             "--keep-data" => keep = true,
+            "--alongside" => alongside = true,
+            "--encrypt" => encrypt = true,
+            "--passphrase-stdin" => pass_stdin = true,
             "--data" => data_disk = Some(it.next().filter(|d| d.starts_with("/dev/")).ok_or("--data needs a disk, like /dev/sdb")?.as_str()),
             "--from" => from = Some(it.next().ok_or("--from needs a path")?.as_str()),
             "--hostname" => hostname = Some(it.next().ok_or("--hostname needs a name")?.clone()),
@@ -204,6 +249,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
     let device = device.ok_or("which disk? for example: moolux install /dev/sda")?;
+    if alongside && keep {
+        return Err("--alongside and --keep-data cannot be combined".into());
+    }
     // The answers of the guided installer are checked before anything else happens.
     if let Some(h) = &hostname {
         if !valid_hostname(h) {
@@ -243,13 +291,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
             None => None,
         },
     };
-    check_unused(device)?;
+    if !alongside {
+        check_unused(device)?;
+    }
     if let Some(d) = data_disk {
         check_unused(d)?;
         if d == device {
             return Err("--data is for a second disk".into());
         }
     }
+    let passphrase = if encrypt { Some(read_passphrase(pass_stdin)?) } else { None };
 
     // Gather everything before the disk is touched.
     let payload = Payload::find(from, device)?;
@@ -265,62 +316,108 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("{}: {}", device, e))?;
     let size = disk::size_in_bytes(&file)?;
     let total = size / SECTOR;
-    let parts = gpt::layout(total, ESP_MIB)?;
-    let core_room = (parts[0].last - parts[0].first + 1) * SECTOR;
-    if core.len() as u64 > core_room {
-        return Err("the BIOS boot image does not fit".into());
-    }
-    // Everything about the data is checked before anything is written.
-    if keep {
-        match data_disk {
-            Some(d) if data_on(d).is_none() => return Err(format!("there is no MooLux data on {}", d)),
-            None if !is_data(device, parts[2].first * SECTOR) => {
-                return Err(format!("there is no MooLux data where this installer puts it on {}; nothing was changed", device))
+    let (esp, data, windows) = if alongside {
+        let mib = 1024 * 1024 / SECTOR;
+        let (esp_part, gap_first, gap_last) = gpt::find_esp_and_free_space(&mut file, total, (ESP_MIB + 134) * mib)?;
+        let boot_last = gap_first + ESP_MIB * mib - 1;
+        let data_first = boot_last + 1;
+        if !yes {
+            println!(
+                "Dual-boot install on {}: creating MooLux partitions in unallocated space ({:.1} GB); existing partitions are kept.",
+                device,
+                (gap_last - gap_first + 1) as f64 * SECTOR as f64 / 1e9
+            );
+            if !typed_name(device)? {
+                return Err("cancelled; nothing was changed".into());
             }
-            _ => println!("The data (files, settings, accounts) is kept."),
         }
-    } else if let Some(found) = data_on(data_disk.unwrap_or(device)) {
-        println!("WARNING: {} holds MooLux data and it will be lost. To keep it, add --keep-data.", found);
-    }
-    if !yes && !confirmed(device, size)? {
-        return Err("cancelled; nothing was changed".into());
-    }
-    // A second disk gets one partition for the data, and the system disk none.
-    let count = if data_disk.is_some() { 2 } else { 3 };
-    if let (Some(d), false) = (data_disk, keep) {
-        let mut disk2 = fs::OpenOptions::new().read(true).write(true).open(d).map_err(|e| format!("{}: {}", d, e))?;
-        let total2 = disk::size_in_bytes(&disk2)? / SECTOR;
-        if !yes && !confirmed(d, total2 * SECTOR)? {
+        let boot_idx = gpt::append_range(&mut file, total, &gpt::Part { kind: gpt::LINUX, first: gap_first, last: boot_last, name: "moolux-boot" })?;
+        let data_idx = gpt::append_range(&mut file, total, &gpt::Part { kind: gpt::LINUX, first: data_first, last: gap_last, name: "moolux-data" })?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        let _ = disk::reread_partitions(&file);
+        drop(file);
+        let esp_dev = disk::partition(device, boot_idx);
+        let data_dev = disk::partition(device, data_idx);
+        let mut windows_found = false;
+        if let Some(existing_n) = esp_part {
+            let existing_esp = disk::partition(device, existing_n);
+            if let Ok(m) = Mounted::new(&existing_esp, "/run/moolux/esp", "vfat", 0) {
+                let root = Path::new(&m.0);
+                windows_found = root.join("EFI/Microsoft/Boot/bootmgfw.efi").is_file();
+                let moolux_efi = root.join("EFI/moolux");
+                let _ = fs::create_dir_all(&moolux_efi);
+                fs::write(moolux_efi.join("grubx64.efi"), &efi).map_err(|e| e.to_string())?;
+                fs::write(
+                    moolux_efi.join("grub.cfg"),
+                    "search --no-floppy --label MOOBOOT --set=root\nset prefix=($root)/grub\nconfigfile /grub/grub.cfg\n",
+                )
+                .map_err(|e| e.to_string())?;
+                if !root.join("EFI/BOOT/BOOTX64.EFI").exists() {
+                    let _ = fs::create_dir_all(root.join("EFI/BOOT"));
+                    let _ = fs::write(root.join("EFI/BOOT/BOOTX64.EFI"), &efi);
+                }
+            }
+        }
+        (esp_dev, data_dev, windows_found)
+    } else {
+        let parts = gpt::layout(total, ESP_MIB)?;
+        let core_room = (parts[0].last - parts[0].first + 1) * SECTOR;
+        if core.len() as u64 > core_room {
+            return Err("the BIOS boot image does not fit".into());
+        }
+        // Everything about the data is checked before anything is written.
+        if keep {
+            match data_disk {
+                Some(d) if data_on(d).is_none() => return Err(format!("there is no MooLux data on {}", d)),
+                None if !is_data(device, parts[2].first * SECTOR) => {
+                    return Err(format!("there is no MooLux data where this installer puts it on {}; nothing was changed", device))
+                }
+                _ => println!("The data (files, settings, accounts) is kept."),
+            }
+        } else if let Some(found) = data_on(data_disk.unwrap_or(device)) {
+            println!("WARNING: {} holds MooLux data and it will be lost. To keep it, add --keep-data.", found);
+        }
+        if !yes && !confirmed(device, size)? {
             return Err("cancelled; nothing was changed".into());
         }
-        let only = [gpt::whole(total2)?];
-        println!("[install] partitioning {}", d);
-        disk2.seek(SeekFrom::Start(only[0].first * SECTOR)).and_then(|_| disk2.write_all(&[0; 8192])).map_err(|e| e.to_string())?;
-        gpt::write(&mut disk2, total2, &only, &[])?;
-        disk2.sync_all().map_err(|e| e.to_string())?;
-        disk::reread_partitions(&disk2)?;
-    }
+        // A second disk gets one partition for the data, and the system disk none.
+        let count = if data_disk.is_some() { 2 } else { 3 };
+        if let (Some(d), false) = (data_disk, keep) {
+            let mut disk2 = fs::OpenOptions::new().read(true).write(true).open(d).map_err(|e| format!("{}: {}", d, e))?;
+            let total2 = disk::size_in_bytes(&disk2)? / SECTOR;
+            if !yes && !confirmed(d, total2 * SECTOR)? {
+                return Err("cancelled; nothing was changed".into());
+            }
+            let only = [gpt::whole(total2)?];
+            println!("[install] partitioning {}", d);
+            disk2.seek(SeekFrom::Start(only[0].first * SECTOR)).and_then(|_| disk2.write_all(&[0; 8192])).map_err(|e| e.to_string())?;
+            gpt::write(&mut disk2, total2, &only, &[])?;
+            disk2.sync_all().map_err(|e| e.to_string())?;
+            disk::reread_partitions(&disk2)?;
+        }
 
-    println!("[install] partitioning {}", device);
-    patch_bios(&mut boot_code, &mut core, parts[0].first)?;
-    // Old filesystem signatures must not survive inside the new partitions.
-    for part in parts.iter().take(if keep { 2 } else { count }) {
-        file.seek(SeekFrom::Start(part.first * SECTOR))
-            .and_then(|_| file.write_all(&[0; 8192]))
-            .map_err(|e| e.to_string())?;
-    }
-    gpt::write(&mut file, total, &parts[..count], &boot_code)?;
-    file.seek(SeekFrom::Start(parts[0].first * SECTOR))
-        .and_then(|_| file.write_all(&core))
-        .and_then(|()| file.sync_all())
-        .map_err(|e| format!("bootloader: {}", e))?;
-    disk::reread_partitions(&file)?;
-    drop(file);
-    let esp = disk::partition(device, 2);
-    let data = match data_disk {
-        Some(d) if keep => data_on(d).ok_or("the data disk disappeared")?,
-        Some(d) => disk::partition(d, 1),
-        None => disk::partition(device, 3),
+        println!("[install] partitioning {}", device);
+        patch_bios(&mut boot_code, &mut core, parts[0].first)?;
+        // Old filesystem signatures must not survive inside the new partitions.
+        for part in parts.iter().take(if keep { 2 } else { count }) {
+            file.seek(SeekFrom::Start(part.first * SECTOR))
+                .and_then(|_| file.write_all(&[0; 8192]))
+                .map_err(|e| e.to_string())?;
+        }
+        gpt::write(&mut file, total, &parts[..count], &boot_code)?;
+        file.seek(SeekFrom::Start(parts[0].first * SECTOR))
+            .and_then(|_| file.write_all(&core))
+            .and_then(|()| file.sync_all())
+            .map_err(|e| format!("bootloader: {}", e))?;
+        disk::reread_partitions(&file)?;
+        drop(file);
+        let esp_dev = disk::partition(device, 2);
+        let data_dev = match data_disk {
+            Some(d) if keep => data_on(d).ok_or("the data disk disappeared")?,
+            Some(d) => disk::partition(d, 1),
+            None => disk::partition(device, 3),
+        };
+        (esp_dev, data_dev, false)
     };
     for _ in 0..50 {
         if Path::new(&data).exists() {
@@ -340,28 +437,38 @@ pub fn run(args: &[String]) -> Result<(), String> {
         fs::write(root.join("EFI/BOOT/BOOTX64.EFI"), &efi).map_err(|e| e.to_string())?;
         payload.write_slot(root, "a")?;
         slots::write_env(root, "a", None)?;
-        slots::write_menu(root, serial)?;
+        slots::write_menu_with_windows(root, serial, windows)?;
     }
 
     if keep {
         println!("[install] done. Remove the installation media, then: reboot");
         return Ok(());
     }
-    println!("[install] data partition");
+    println!("[install] data partition{}", if passphrase.is_some() { " (encrypted)" } else { "" });
+    let target_data = match &passphrase {
+        Some(pass) => {
+            dmcrypt::format(&data, pass)?;
+            dmcrypt::open(&data, pass)?
+        }
+        None => data.clone(),
+    };
     {
         let mut out = fs::OpenOptions::new()
             .write(true)
-            .open(&data)
-            .map_err(|e| format!("{}: {}", data, e))?;
+            .open(&target_data)
+            .map_err(|e| format!("{}: {}", target_data, e))?;
         io::copy(&mut GzDecoder::new(&data_image[..]), &mut out)
             .and_then(|_| out.sync_all())
-            .map_err(|e| format!("{}: {}", data, e))?;
+            .map_err(|e| format!("{}: {}", target_data, e))?;
     }
-    let mounted = Mounted::new(&data, "/run/moolux/data", "ext4", 0)?;
-    grow(&mounted.0, &data)?;
+    let mounted = Mounted::new(&target_data, "/run/moolux/data", "ext4", 0)?;
+    grow(&mounted.0, &target_data)?;
     keep_settings(&mounted.0, true)?;
     apply_identity(&mounted.0, &who)?;
     drop(mounted);
+    if passphrase.is_some() {
+        let _ = dmcrypt::close("moopersist");
+    }
 
     println!("[install] done. Remove the installation media, then: reboot");
     println!("[install] The firewall is on (SSH only). Open ports with: firewall allow 80");

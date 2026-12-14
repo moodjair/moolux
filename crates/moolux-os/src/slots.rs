@@ -244,7 +244,7 @@ pub fn write_env(root: &Path, default: &str, trial: Option<&str>) -> Result<(), 
         .map_err(|e| format!("{}: {}", path.display(), e))
 }
 
-fn menu(serial: bool, has_other: bool) -> String {
+fn menu(serial: bool, has_other: bool, windows: bool) -> String {
     // The last console= gets the shell. `init=/init` makes a broken /init a panic (and so a
     // reboot into the old version) instead of letting the kernel fall back to /bin/sh.
     let console = if serial {
@@ -298,6 +298,9 @@ if [ \"$slot\" = \"b\" ]; then set prev_slot=a; else set prev_slot=b; fi
     out.push_str(&entry("    ", "MooLux OS: slot a", "a", ""));
     out.push_str(&entry("    ", "MooLux OS: slot b", "b", ""));
     out.push_str("}\n");
+    if windows {
+        out.push_str("menuentry \"Windows Boot Manager\" {\n    search --file --no-floppy --set=root /EFI/Microsoft/Boot/bootmgfw.efi\n    chainloader /EFI/Microsoft/Boot/bootmgfw.efi\n}\n");
+    }
     out
 }
 
@@ -305,11 +308,11 @@ fn has_other_slot(root: &Path, active: &str) -> bool {
     root.join(other(active)).join("vmlinuz").is_file()
 }
 
-pub fn write_menu(root: &Path, serial: bool) -> Result<(), String> {
+pub fn write_menu_with_windows(root: &Path, serial: bool, windows: bool) -> Result<(), String> {
     let has_other = root.join("a/vmlinuz").is_file() && root.join("b/vmlinuz").is_file();
     let path = root.join("grub/grub.cfg");
     let tmp = root.join("grub/grub.cfg.new");
-    fs::write(&tmp, menu(serial, has_other))
+    fs::write(&tmp, menu(serial, has_other, windows))
         .and_then(|()| fs::File::open(&tmp)?.sync_all())
         .and_then(|()| fs::rename(&tmp, &path))
         .map_err(|e| format!("grub.cfg: {}", e))
@@ -323,7 +326,9 @@ fn serial_from_cfg_or_cmdline(root: &Path) -> bool {
 }
 
 fn sync_menu(root: &Path, active: &str) -> Result<(), String> {
-    let desired = menu(serial_from_cfg_or_cmdline(root), has_other_slot(root, active));
+    let windows = root.join("EFI/Microsoft/Boot/bootmgfw.efi").is_file()
+        || fs::read_to_string(root.join("grub/grub.cfg")).is_ok_and(|c| c.contains("Windows Boot Manager"));
+    let desired = menu(serial_from_cfg_or_cmdline(root), has_other_slot(root, active), windows);
     let path = root.join("grub/grub.cfg");
     if fs::read_to_string(&path).ok().as_deref() == Some(desired.as_str()) {
         return Ok(());
@@ -629,7 +634,7 @@ mod tests {
     #[test]
     fn menu_has_a_picture_on_bios_and_a_safe_graphics_entry() {
         for serial in [false, true] {
-            let m = super::menu(serial, true);
+            let m = super::menu(serial, true, false);
             assert!(m.contains("if [ \"$grub_platform\" = pc ]; then\n    set gfxpayload=1024x768x32,auto\n"));
             assert!(m.contains("menuentry \"MooLux OS\" {\n"));
             assert!(m.contains("menuentry \"MooLux OS (previous version)\" {\n"));
@@ -647,11 +652,14 @@ mod tests {
 
     #[test]
     fn menu_without_other_slot_omits_previous_and_fallback() {
-        let m = super::menu(false, false);
+        let m = super::menu(false, false, false);
         assert!(m.contains("menuentry \"MooLux OS\" {\n"));
         assert!(!m.contains("previous version"));
         assert!(!m.contains("set fallback=1"));
         assert!(m.contains("submenu \"Advanced options\" {\n"));
+        let w = super::menu(false, false, true);
+        assert!(w.contains("Windows Boot Manager"));
+        assert!(w.contains("/EFI/Microsoft/Boot/bootmgfw.efi"));
     }
 
     const TEST_KEY: &str = "f237ca0bee5db8f47300f9b70444565ce5e33f828686a9a92fb35d24b444a75d";

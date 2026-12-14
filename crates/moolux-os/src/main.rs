@@ -7,6 +7,7 @@ mod backup;
 mod dev;
 mod disk;
 mod diskmgr;
+mod dmcrypt;
 mod fsck;
 mod gpt;
 mod crypt;
@@ -18,7 +19,9 @@ mod updater;
 mod usb;
 
 const USAGE: &str = "usage:
-  moolux install DISK [--serial] [--from DIR|BUNDLE] [--yes]   ERASES the disk
+  moolux install DISK [--serial] [--from DIR|BUNDLE] [--yes]   ERASES the disk (unless --alongside)
+          [--alongside]      keep existing OS & partitions, install in free GPT space
+          [--encrypt]        encrypt the data partition (dm-crypt AES-XTS)
           [--hostname NAME]  the new system's computer name
           [--user NAME --password-stdin]  its first account (administrator); the password is the first line of stdin, needs --yes
           [--data DISK2]     keep files and settings on a second disk
@@ -75,6 +78,7 @@ fn main() {
         Some("swap") => moolux_health::swap::command(rest),
         Some("fsck") => fsck::run(rest),
         Some("status") => slots::status(),
+        Some("crypt-open") => dmcrypt::open_cli(rest),
         Some("usb-data") => usb::run(rest),
         Some("rollback") => slots::rollback(),
         // What decides whether an update is kept, checked now.

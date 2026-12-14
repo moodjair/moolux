@@ -2,7 +2,9 @@
 //! and holds /data and /var/log.
 
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
+use std::os::fd::AsRawFd;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -102,6 +104,59 @@ fn overlay(name: &str) -> Result<(), String> {
         .map_err(|e| format!("overlay on {}: {}", target, e))
 }
 
+fn find_encrypted_device() -> Option<String> {
+    let mut names: Vec<String> = fs::read_dir("/sys/class/block")
+        .ok()?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names.into_iter().map(|n| format!("/dev/{}", n)).find(|path| {
+        let mut magic = [0u8; 9];
+        fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok_and(|()| &magic == b"MOOCRYPT1")
+    })
+}
+
+fn unlock_encrypted_device(dev: &str) -> bool {
+    for attempt in 1..=3 {
+        print!("Unlock encrypted MooLux disk ({}, attempt {}/3): ", dev, attempt);
+        let _ = std::io::stdout().flush();
+        let mut t: libc::termios = unsafe { std::mem::zeroed() };
+        let fd = std::io::stdin().as_raw_fd();
+        let raw_ok = unsafe { libc::tcgetattr(fd, &mut t) } == 0;
+        if raw_ok {
+            let mut noecho = t;
+            noecho.c_lflag &= !libc::ECHO;
+            unsafe { libc::tcsetattr(fd, libc::TCSANOW, &noecho) };
+        }
+        let mut pass = String::new();
+        let read_ok = std::io::stdin().lock().read_line(&mut pass).is_ok();
+        if raw_ok {
+            unsafe { libc::tcsetattr(fd, libc::TCSANOW, &t) };
+            println!();
+        }
+        if !read_ok {
+            return false;
+        }
+        let Ok(mut child) = Command::new("/bin/moolux")
+            .args(["crypt-open", dev])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+        else {
+            return false;
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = writeln!(stdin, "{}", pass.trim_end_matches(['\r', '\n']));
+        }
+        if child.wait().is_ok_and(|s| s.success()) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Mount the persistent disk if there is one. Returns the device used.
 pub fn mount_persistent() -> Option<String> {
     let cmdline = fs::read_to_string("/proc/cmdline").unwrap_or_default();
@@ -112,6 +167,14 @@ pub fn mount_persistent() -> Option<String> {
     let device = loop {
         if let Some(d) = find_device() {
             break d;
+        }
+        if let Some(enc) = find_encrypted_device() {
+            if unlock_encrypted_device(&enc) {
+                if let Some(d) = find_device() {
+                    break d;
+                }
+            }
+            return None;
         }
         if Instant::now() >= deadline {
             return None;

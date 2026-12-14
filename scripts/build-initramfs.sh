@@ -94,6 +94,7 @@ cp "$ROOT_DIR/scripts/motd" "$ROOTFS_DIR/etc/motd"
 cp "$ROOT_DIR/scripts/profile" "$ROOTFS_DIR/etc/profile"
 
 # Standard Linux paths expected by #!/usr/bin/env scripts and agents (e.g. agy, claude).
+ln -sf sh "$ROOTFS_DIR/bin/bash"
 ln -sf /bin/env "$ROOTFS_DIR/usr/bin/env"
 ln -sf /bin/sh "$ROOTFS_DIR/usr/bin/sh"
 ln -sf /bin "$ROOTFS_DIR/sbin"

@@ -141,6 +141,143 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
 }
 
+/// Find an existing ESP partition number (1-based) and the largest free aligned GPT gap `(first, last)`.
+pub fn find_esp_and_free_space<D: Read + Seek>(disk: &mut D, total: u64, min_sectors: u64) -> Result<(Option<u32>, u64, u64), String> {
+    let io = |e: std::io::Error| format!("partition table: {}", e);
+    let read = |disk: &mut D, sector: u64, length: usize| -> Result<Vec<u8>, String> {
+        let mut b = vec![0; length];
+        disk.seek(SeekFrom::Start(sector * SECTOR)).map_err(io)?;
+        disk.read_exact(&mut b).map_err(io)?;
+        Ok(b)
+    };
+    let head = read(disk, 1, 512)?;
+    let header_size = u32_at(&head, 12) as usize;
+    if &head[..8] != b"EFI PART" || !(92..=512).contains(&header_size) {
+        return Err("no GPT partition table on this disk (required for --alongside)".into());
+    }
+    let (count, width) = (u32_at(&head, 80) as usize, u32_at(&head, 84) as usize);
+    if count > 1024 || width != ENTRY {
+        return Err("the partition table is unusual".into());
+    }
+    let table_at = u64_at(&head, 72);
+    let sectors = (count * width).div_ceil(SECTOR as usize) as u64;
+    let table = read(disk, table_at, (sectors * SECTOR) as usize)?;
+    let first_usable = u64_at(&head, 40).max(2048);
+    let last_usable = total.saturating_sub(sectors + 2).min(u64_at(&head, 48));
+
+    let esp_guid = guid(ESP);
+    let mut esp_part = None;
+    let mut used: Vec<(u64, u64)> = Vec::new();
+    for (i, e) in table[..count * width].chunks(width).enumerate() {
+        if e[..16] == [0; 16] {
+            continue;
+        }
+        let s = u64_at(e, 32);
+        let l = u64_at(e, 40);
+        if e[..16] == esp_guid && esp_part.is_none() {
+            esp_part = Some(i as u32 + 1);
+        }
+        used.push((s, l));
+    }
+    used.sort_unstable();
+
+    let mut best: Option<(u64, u64)> = None;
+    let mut cursor = first_usable.div_ceil(2048) * 2048;
+    for (s, l) in used {
+        if s > cursor {
+            let end = (s / 8 * 8).saturating_sub(1);
+            if end >= cursor + min_sectors && best.is_none_or(|(bs, bl)| end - cursor > bl - bs) {
+                best = Some((cursor, end));
+            }
+        }
+        cursor = cursor.max((l + 1).div_ceil(2048) * 2048);
+    }
+    if last_usable >= cursor {
+        let end = ((last_usable + 1) / 8 * 8).saturating_sub(1);
+        if end >= cursor + min_sectors && best.is_none_or(|(bs, bl)| end - cursor > bl - bs) {
+            best = Some((cursor, end));
+        }
+    }
+    let (gap_first, gap_last) = best.ok_or("not enough unallocated GPT space (shrink an existing partition first)")?;
+    Ok((esp_part, gap_first, gap_last))
+}
+
+/// Add a named GPT partition `[first..=last]` without disturbing existing partitions.
+pub fn append_range<D: Read + Write + Seek>(disk: &mut D, total: u64, p: &Part) -> Result<u32, String> {
+    let io = |e: std::io::Error| format!("partition table: {}", e);
+    let read = |disk: &mut D, sector: u64, length: usize| -> Result<Vec<u8>, String> {
+        let mut b = vec![0; length];
+        disk.seek(SeekFrom::Start(sector * SECTOR)).map_err(io)?;
+        disk.read_exact(&mut b).map_err(io)?;
+        Ok(b)
+    };
+    let mut mbr = read(disk, 0, 512)?;
+    let mut head = read(disk, 1, 512)?;
+    let header_size = u32_at(&head, 12) as usize;
+    if &head[..8] != b"EFI PART" || !(92..=512).contains(&header_size) {
+        return Err("no GPT partition table on this disk".into());
+    }
+    let (count, width) = (u32_at(&head, 80) as usize, u32_at(&head, 84) as usize);
+    let table_at = u64_at(&head, 72);
+    let sectors = (count * width).div_ceil(SECTOR as usize) as u64;
+    let mut table = read(disk, table_at, (sectors * SECTOR) as usize)?;
+
+    let mut free = None;
+    for (i, e) in table[..count * width].chunks(width).enumerate() {
+        if e[..16] == [0; 16] {
+            free = free.or(Some(i));
+        } else {
+            let (s, l) = (u64_at(e, 32), u64_at(e, 40));
+            if p.first <= l && p.last >= s {
+                return Err(format!("partition {} overlaps [{}, {}]", i + 1, p.first, p.last));
+            }
+        }
+    }
+    let index = free.ok_or("the partition table is full")?;
+    let e = &mut table[index * width..(index + 1) * width];
+    e.fill(0);
+    e[..16].copy_from_slice(&guid(p.kind));
+    e[16..32].copy_from_slice(&random_guid()?);
+    e[32..40].copy_from_slice(&p.first.to_le_bytes());
+    e[40..48].copy_from_slice(&p.last.to_le_bytes());
+    for (j, unit) in p.name.encode_utf16().take(36).enumerate() {
+        e[56 + 2 * j..58 + 2 * j].copy_from_slice(&unit.to_le_bytes());
+    }
+
+    let last_usable = total.saturating_sub(sectors + 2);
+    let backup = total - 1;
+    let entries_crc = crc32fast::hash(&table[..count * width]);
+    head[48..56].copy_from_slice(&last_usable.to_le_bytes());
+    head[88..92].copy_from_slice(&entries_crc.to_le_bytes());
+    let seal = |h: &[u8], own: u64, other: u64, table: u64| {
+        let mut h = h.to_vec();
+        h[24..32].copy_from_slice(&own.to_le_bytes());
+        h[32..40].copy_from_slice(&other.to_le_bytes());
+        h[72..80].copy_from_slice(&table.to_le_bytes());
+        h[16..20].fill(0);
+        let crc = crc32fast::hash(&h[..header_size]);
+        h[16..20].copy_from_slice(&crc.to_le_bytes());
+        h
+    };
+    for e in mbr[446..510].chunks_mut(16) {
+        if e[4] == 0xee {
+            e[12..16].copy_from_slice(&((total - 1).min(u32::MAX as u64) as u32).to_le_bytes());
+        }
+    }
+    let mut put = |sector: u64, data: &[u8]| {
+        disk.seek(SeekFrom::Start(sector * SECTOR))
+            .and_then(|_| disk.write_all(data))
+            .map_err(io)
+    };
+    let backup_table = backup - sectors;
+    put(backup_table, &table)?;
+    put(backup, &seal(&head, backup, 1, backup_table))?;
+    put(table_at, &table)?;
+    put(1, &seal(&head, 1, backup, table_at))?;
+    put(0, &mbr)?;
+    Ok(index as u32 + 1)
+}
+
 /// Add a Linux partition from `start` to the end of the disk, leaving the existing ones
 /// alone. The table's backup moves to the real end of the disk. Returns its number.
 pub fn append<D: Read + Write + Seek>(disk: &mut D, total: u64, start: u64) -> Result<u32, String> {
@@ -269,5 +406,30 @@ mod tests {
         assert_eq!(u64_at(&bytes, 1024 + 32), 64);
         assert_eq!(u64_at(&bytes, 1024 + ENTRY + 32), 524_288);
         assert_eq!(&bytes[(big as usize - 1) * 512..][..8], b"EFI PART");
+    }
+
+    #[test]
+    fn finds_existing_esp_and_allocates_in_free_gap() {
+        let path = std::env::temp_dir().join(format!("gpt-dual-{}", std::process::id()));
+        let mut f = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        let total = 4_000_000u64; // ~2 GiB
+        f.set_len(total * SECTOR).unwrap();
+        let existing = [
+            Part { kind: ESP, first: 2048, last: 204_800, name: "EFI system partition" },
+            Part { kind: LINUX, first: 206_848, last: 1_200_000, name: "Windows" },
+        ];
+        write(&mut f, total, &existing, &[]).unwrap();
+        let (esp_idx, gap_first, gap_last) = find_esp_and_free_space(&mut f, total, 500_000).unwrap();
+        assert_eq!(esp_idx, Some(1));
+        assert!(gap_first >= 1_200_001 && gap_last > gap_first + 500_000);
+        let p3 = append_range(&mut f, total, &Part { kind: LINUX, first: gap_first, last: gap_first + 100_000, name: "moolux-boot" }).unwrap();
+        assert_eq!(p3, 3);
+        let _ = fs::remove_file(&path);
     }
 }

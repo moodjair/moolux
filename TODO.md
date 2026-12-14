@@ -216,9 +216,9 @@
   - *Verify:* `cargo test -p moolux-os -p moolux-init --target x86_64-unknown-linux-musl` and QEMU boot/trial/rollback check (`python3 tests/qemu.py`).
 
 - [ ] **[Q-35] Safe Dual-Boot Installer (Alongside Windows) & Optional Laptop Disk Encryption (`moolux install --encrypt`) (`moolux-os`, `moolux-init` & `moolux-desk`)**
-  - Extend `moolux install` (`crates/moolux-os/src/install.rs`) and Guided Installer (`installer.rs`) with **"Install to Free Space / Selected Partition (Keep Existing OS)"**: reuse an existing ESP safely (`EFI/moolux/grubx64.efi` without touching `EFI/Microsoft/Boot/bootmgfw.efi`), create MooLux partitions in free GPT space, and auto-add a **"Windows Boot Manager"** chainload entry when Windows is detected.
-  - Add opt-in **"Encrypt personal data"** (`moolux install --encrypt` / `dm-crypt` with Argon2id + AES-XTS keyslot on `MOOPERSIST`) with a clean early-boot passphrase unlock prompt in `moolux-init`.
-  - *Verify:* `cargo test -p moolux-os -p moolux-init -p moolux-desk --target x86_64-unknown-linux-musl` and QEMU dual-boot/encrypted boot tests.
+  - *(Already done in `moolux-os` & `moolux-init`: `moolux install --alongside` free-space GPT allocator + existing ESP `EFI/moolux/` install + `Windows Boot Manager` chainload in `slots.rs`, and `moolux install --encrypt` `MOOCRYPT1` `dm-crypt` AES-XTS + `moolux-init` early-boot passphrase unlock.)*
+  - Expose **"Install Alongside Existing OS"** and **"Encrypt personal data"** checkboxes in the desktop Guided Installer (`crates/moolux-desk/src/installer.rs`) forwarding `--alongside` and `--encrypt --passphrase-stdin` to `moolux install`.
+  - *Verify:* `cargo test -p moolux-os -p moolux-init -p moolux-desk --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-36] First-Boot Welcome Wizard (OOBE), Bahasa Indonesia / English UI (`i18n`), `LICENSE` Compliance & Public Landing `README.md`**
   - *(Already done: root `LICENSE` and `THIRD_PARTY_LICENSES.md`.)*
