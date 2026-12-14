@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-40]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-45]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -17,7 +17,8 @@
 > | **R2** | `[Q-26]` | `[Q-16]`–`[Q-26]` NUC drivers/firmware, audio, theme, power button/suspend, file associations, Ventoy, USB net, mDNS | Needs `fetch-kernel.sh` and a bigger initramfs; keep kernel/firmware changes together; suspend (`Q-22`) is the riskiest. |
 > | **R3** | `[Q-34]` | `[Q-27]`–`[Q-34]` touchpad, 2-in-1, universal drivers, dual-boot, multi-monitor/OOBE, MTP/LICENSE, multi-tab terminal, tidy GRUB menu | Laptop work; needs the Lenovo Gen 9 2-in-1 for a real test. |
 > | **R4** | `[Q-39]` | `[Q-35]`–`[Q-39]` ArtCraft TLS fix, persistent `mmap` + `memcpy` + occlusion culling, micro-animations, rounded corners + cached frosted blur, `Super+Space` launcher, OSD pill & `Super+V` clipboard | Final visual polish & compositor speedups before public release. |
-> | **Final** | `[Q-40]` | clean ISOs + bundle + `SHA256SUMS-7.0.0` | Public release. |
+> | **R5** | `[Q-44]` | `[Q-40]`–`[Q-44]` idle inhibit/Caffeine, fractional scaling (`125%`/`150%`/`175%`), `xdg_activation_v1`, interactive drag-box region screenshot, Quick Settings grid & smart window memory/dock pin | Laptop HiDPI & daily-driver Wayland protocol polish. |
+> | **Final** | `[Q-45]` | clean ISOs + bundle + `SHA256SUMS-7.0.0` | Public release. |
 >
 > Small, safe exception: ship earlier if a security or boot-breaking fix lands.
 
@@ -228,8 +229,31 @@
   - Bind **`Super+V`** to open a floating **Clipboard History Popup** backed by `crates/moolux-desk/src/server/cliphist.rs` so clicking or pressing Enter on an entry immediately re-copies/pastes it.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-40] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
-  - Once `[Q-01]`–`[Q-39]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
+- [ ] **[Q-40] Wayland Idle Inhibit (`zwp_idle_inhibit_manager_v1`) & Keep-Awake (Caffeine) Toggle (`moolux-desk`)**
+  - Implement `zwp_idle_inhibit_manager_v1` / `zwp_idle_inhibitor_v1` in `crates/moolux-desk/src/server/proto.rs` and `server.rs` so video players (Chromium, Firefox, VLC) and presentations automatically prevent idle screen lock and DPMS monitor blanking while an inhibitor is active on a visible surface.
+  - Add a manual **Keep Awake (Caffeine)** toggle in the panel / Quick Settings so users can hold the screen awake on demand.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-41] Fractional Scaling (`125%` / `150%` / `175%`) & `wp_fractional_scale_manager_v1` (`moolux-desk`)**
+  - Extend `crates/moolux-desk/src/output.rs`, `settings.rs`, and `server/proto.rs` beyond integer `1x`/`2x` scaling to support **`125%`, `150%`, and `175%`** display scaling (ideal for 13"–14" laptops such as Lenovo Gen 9 2-in-1 with 1920×1200 / 2.2K / 2.8K panels) and advertise `wp_fractional_scale_manager_v1` + `wp_viewporter` so Chromium, Firefox, VS Code, and native MooLux apps render sharply at fractional scales.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-42] Wayland Window Activation (`xdg_activation_v1`) for Seamless Link & App Focus (`moolux-desk`)**
+  - Implement `xdg_activation_v1` in `crates/moolux-desk/src/server/proto.rs` and `server.rs` so clicking a link in Terminal, VS Code, or Antigravity (or invoking an already-open single-instance app like Chromium/Firefox) raises and focuses the target window automatically instead of leaving it hidden behind the active window.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-43] Interactive Region Screenshot (`Shift+PrintScreen` Drag-Box, Crosshair & Instant Clipboard Copy) (`moolux-desk`)**
+  - Upgrade `Shift+PrintScreen` in `crates/moolux-desk/src/server.rs` and `screenshot.rs` to enter an interactive dimmed-screen capture overlay with crosshair cursor, drag-box selection, live `W×H` dimension badge, `Esc` to cancel, and instant save + `image/png` clipboard copy on mouse release.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-44] Unified Quick Settings Panel Grid, Smart Window Placement/Memory & Pin/Reorder Dock Icons (`moolux-desk`)**
+  - Combine quick toggles (Wi-Fi, Bluetooth, Night Light, Dark/Light theme, Keep Awake, Do Not Disturb) plus Volume and Brightness sliders into a single clean **Quick Settings** popup in the panel (`server.rs` / `panel.rs`).
+  - Add **Smart Window Placement** (cascade offset so newly opened windows do not stack directly on top of each other) and remember last window sizes for native apps (`desk term`, `desk files`, `desk edit`) in `~/.desk.conf`.
+  - Allow right-clicking Dock/Taskbar app icons to **Pin to Dock / Unpin** and drag-to-reorder pinned favorites in `modern` and `classic` layouts.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-45] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - Once `[Q-01]`–`[Q-44]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 ---
 
