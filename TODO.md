@@ -9,6 +9,17 @@
 
 ## Active Queue for Claude (Assigned by Antigravity)
 
+> **Release checkpoints (about 8–10 tickets each).** A new update serial only exists when the image is rebuilt, so the queue is shipped in batches, not per ticket. At a checkpoint Claude stops, runs `cargo test --workspace --target x86_64-unknown-linux-musl`, rebuilds (`EDITION=gui KERNEL_FLAVOR=lts`: `build-initramfs.sh` + `make-bundle.sh`; plus `fetch-kernel.sh` first when a ticket touched it) and reports in chat/commit message. Antigravity then runs `scripts/publish-release.sh` and the NUC pulls it (`moolux update apply --reboot`). Do not publish from Claude.
+>
+> | Checkpoint | After | Batch | Why here |
+> |---|---|---|---|
+> | **R1** | `[Q-15]` | `[Q-07]`–`[Q-15]` GUI smoothness (cursor, DnD, 60 FPS, DPMS, Alt+Tab, lock screen) | Biggest felt change; DRM/DPMS tickets (`Q-09`, `Q-12`) need real-hardware proof on the NUC before more is stacked on them. |
+> | **R2** | `[Q-26]` | `[Q-16]`–`[Q-26]` NUC drivers/firmware, audio, theme, power button/suspend, file associations, Ventoy, USB net, mDNS | Needs `fetch-kernel.sh` and a bigger initramfs; keep kernel/firmware changes together; suspend (`Q-22`) is the riskiest. |
+> | **R3** | `[Q-33]` | `[Q-27]`–`[Q-33]` touchpad, 2-in-1, universal drivers, dual-boot, multi-monitor/OOBE, MTP/LICENSE, multi-tab terminal | Laptop work; needs the Lenovo Gen 9 2-in-1 for a real test. |
+> | **Final** | `[Q-34]` | clean ISOs + bundle + `SHA256SUMS-7.0.0` | Public release. |
+>
+> Small, safe exception: ship earlier if a security or boot-breaking fix lands.
+
 - [x] **[Q-01] Quick MooLux 7.0 Bug & Flaky-Test Fixes**
   - `scripts/build-initramfs.sh` (around line 138): add `chmod 0755 "$ROOTFS_DIR/bin/sound"` (fixes `0775` group-writable mode).
   - `crates/moolux-init/src/main.rs` (line 449): spawn `/bin/bt daemon` via `oom_score(&mut command("/bin/bt"), OOM_HELPER)` instead of raw `Command::new("/bin/bt")` so it does not inherit PID 1's `oom_score_adj = -1000`.
