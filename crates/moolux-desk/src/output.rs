@@ -1,13 +1,20 @@
-//! The screen, through kernel mode setting with a "dumb" buffer (no GPU needed).
+//! The screen, through kernel mode setting with "dumb" buffers (no GPU needed). Frames are
+//! written into the buffer not being shown and flipped to at the next refresh, and only the
+//! part that changed is copied. The pointer goes on the display controller's cursor plane
+//! where there is one, so that moving it draws nothing.
 
 use std::fs::{File, OpenOptions};
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 
 use drm::buffer::{Buffer, DrmFourcc};
-use drm::control::{self, connector, crtc, dumbbuffer::DumbBuffer, framebuffer, ClipRect, Device as ControlDevice};
+use drm::control::{self, connector, crtc, dumbbuffer::DumbBuffer, framebuffer, ClipRect, Device as ControlDevice, PageFlipFlags};
 use drm::Device;
 
 use crate::light::Warm;
+use crate::ui::Rect;
+
+/// The side of the cursor plane's picture, in screen pixels: every controller takes this.
+const CURSOR: usize = 64;
 
 struct Card(File);
 impl AsFd for Card {
@@ -18,10 +25,34 @@ impl AsFd for Card {
 impl Device for Card {}
 impl ControlDevice for Card {}
 
-pub struct Output {
-    card: Card,
+/// A buffer the screen can show.
+struct Screen {
     buffer: DumbBuffer,
     fb: framebuffer::Handle,
+    /// What changed since this buffer was last written.
+    stale: Option<Rect>,
+}
+
+struct Pointer {
+    buffer: DumbBuffer,
+    /// The picture in the buffer and where its corner is, to set only what changes.
+    image: Vec<u32>,
+    at: (i32, i32),
+    shown: bool,
+}
+
+pub struct Output {
+    card: Card,
+    screens: [Screen; 2],
+    front: usize,
+    /// A flip was asked for and has not happened yet.
+    flipping: bool,
+    /// False once the driver refused a flip: the shown buffer is then written directly.
+    flips: bool,
+    /// The last frame given, and through which filter, to find what changed.
+    last: Vec<u32>,
+    warm: Option<u32>,
+    pointer: Option<Pointer>,
     /// The size the desktop is drawn at: the mode divided by the scale.
     pub width: i32,
     pub height: i32,
@@ -29,6 +60,56 @@ pub struct Output {
     crtc: crtc::Handle,
     connector: connector::Handle,
     modes: Vec<control::Mode>,
+}
+
+/// The smallest rectangle holding every pixel that differs between two frames `w` wide.
+fn changed(old: &[u32], new: &[u32], w: usize) -> Option<Rect> {
+    let mut rows = old.chunks_exact(w).zip(new.chunks_exact(w)).enumerate().filter(|(_, (a, b))| a != b);
+    let (first, (a, b)) = rows.next()?;
+    let span = |a: &[u32], b: &[u32]| {
+        let left = a.iter().zip(b).position(|(a, b)| a != b).unwrap_or(0);
+        let right = a.iter().zip(b).rposition(|(a, b)| a != b).unwrap_or(0);
+        (left, right)
+    };
+    let (mut left, mut right) = span(a, b);
+    let mut bottom = first;
+    for (y, (a, b)) in rows {
+        let (l, r) = span(a, b);
+        (left, right, bottom) = (left.min(l), right.max(r), y);
+    }
+    Some(Rect { x: left as i32, y: first as i32, w: (right - left + 1) as i32, h: (bottom - first + 1) as i32 })
+}
+
+fn joined(a: Option<Rect>, b: Rect) -> Rect {
+    let Some(a) = a else { return b };
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
+}
+
+/// Copy `area` of a frame `w` wide into a buffer of `pitch` bytes a line, `scale` times as
+/// large, through the night light's filter. The filter is applied here, in the copy every
+/// changed pixel makes anyway, so it costs a multiplication per pixel.
+fn copy(out: &mut [u8], pitch: usize, frame: &[u32], w: usize, scale: usize, area: Rect, warm: Option<Warm>) {
+    let (x, y, aw, ah) = (area.x as usize, area.y as usize, area.w as usize, area.h as usize);
+    let mut warmed: Vec<u32> = Vec::new();
+    for row in y * scale..(y + ah) * scale {
+        let source = &frame[row / scale * w + x..row / scale * w + x + aw];
+        let from: &[u32] = match warm {
+            Some(warm) => {
+                // A doubled screen shows each row twice: filter it once.
+                if row % scale == 0 || warmed.is_empty() {
+                    warmed.clear();
+                    warmed.extend(source.iter().map(|&p| warm.apply(p)));
+                }
+                &warmed
+            }
+            None => source,
+        };
+        let line = &mut out[row * pitch + x * scale * 4..row * pitch + (x + aw) * scale * 4];
+        for (i, out) in line.chunks_exact_mut(4).enumerate() {
+            out.copy_from_slice(&from[i / scale].to_le_bytes());
+        }
+    }
 }
 
 impl Output {
@@ -63,10 +144,18 @@ impl Output {
             .filter_map(|&e| card.get_encoder(e).ok())
             .find_map(|e| e.crtc().or_else(|| res.filter_crtcs(e.possible_crtcs()).first().copied()))
             .ok_or("no display controller for the screen")?;
-        let buffer = card.create_dumb_buffer((w as u32, h as u32), DrmFourcc::Xrgb8888, 32).map_err(err)?;
-        let fb = card.add_framebuffer(&buffer, 24, 32).map_err(err)?;
-        card.set_crtc(crtc, Some(fb), (0, 0), &[con.handle()], Some(mode)).map_err(err)?;
-        Ok(Output { card, buffer, fb, width: w as i32, height: h as i32, scale: 1, crtc, connector: con.handle(), modes: con.modes().to_vec() })
+        let size = (w as u32, h as u32);
+        let screens = [Self::screen(&card, size).map_err(err)?, Self::screen(&card, size).map_err(err)?];
+        card.set_crtc(crtc, Some(screens[0].fb), (0, 0), &[con.handle()], Some(mode)).map_err(err)?;
+        // Without a cursor plane the desktop draws the pointer itself.
+        let pointer = card.create_dumb_buffer((CURSOR as u32, CURSOR as u32), DrmFourcc::Argb8888, 32).ok().map(|buffer| Pointer { buffer, image: Vec::new(), at: (i32::MIN, 0), shown: false });
+        Ok(Output { card, screens, front: 0, flipping: false, flips: true, last: Vec::new(), warm: None, pointer, width: w as i32, height: h as i32, scale: 1, crtc, connector: con.handle(), modes: con.modes().to_vec() })
+    }
+
+    fn screen(card: &Card, size: (u32, u32)) -> std::io::Result<Screen> {
+        let buffer = card.create_dumb_buffer(size, DrmFourcc::Xrgb8888, 32)?;
+        let fb = card.add_framebuffer(&buffer, 24, 32)?;
+        Ok(Screen { buffer, fb, stale: None })
     }
 
     /// The sizes the screen offers, the preferred one first.
@@ -89,47 +178,166 @@ impl Output {
         if (self.width, self.height, self.scale) == (logical.0, logical.1, scale) {
             return false;
         }
-        let Ok(buffer) = self.card.create_dumb_buffer((w as u32, h as u32), DrmFourcc::Xrgb8888, 32) else { return false };
-        let Ok(fb) = self.card.add_framebuffer(&buffer, 24, 32) else { return false };
-        if self.card.set_crtc(self.crtc, Some(fb), (0, 0), &[self.connector], Some(mode)).is_err() {
-            let _ = self.card.destroy_framebuffer(fb);
-            let _ = self.card.destroy_dumb_buffer(buffer);
+        self.wait_flip();
+        let size = (w as u32, h as u32);
+        let (Ok(a), Ok(b)) = (Self::screen(&self.card, size), Self::screen(&self.card, size)) else { return false };
+        if self.card.set_crtc(self.crtc, Some(a.fb), (0, 0), &[self.connector], Some(mode)).is_err() {
+            for s in [a, b] {
+                let _ = self.card.destroy_framebuffer(s.fb);
+                let _ = self.card.destroy_dumb_buffer(s.buffer);
+            }
             return false;
         }
-        let _ = self.card.destroy_framebuffer(std::mem::replace(&mut self.fb, fb));
-        let _ = self.card.destroy_dumb_buffer(std::mem::replace(&mut self.buffer, buffer));
+        for old in std::mem::replace(&mut self.screens, [a, b]) {
+            let _ = self.card.destroy_framebuffer(old.fb);
+            let _ = self.card.destroy_dumb_buffer(old.buffer);
+        }
+        (self.front, self.last) = (0, Vec::new());
+        // The cursor is set again for the new mode.
+        if let Some(p) = &mut self.pointer {
+            (p.image, p.at, p.shown) = (Vec::new(), (i32::MIN, 0), false);
+        }
         (self.width, self.height, self.scale) = (logical.0, logical.1, scale);
         true
     }
 
-    /// Put a finished frame (width x height pixels) on the screen, through the night light's
-    /// filter when it is on. The filter is applied here, in the one copy every frame makes
-    /// anyway, so it costs a multiplication per pixel and nothing per window.
+    /// Wait for the flip asked for last, so that the buffer to write is off the screen.
+    fn wait_flip(&mut self) {
+        if std::mem::take(&mut self.flipping) {
+            let mut fd = libc::pollfd { fd: self.card.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: one valid pollfd.
+            if unsafe { libc::poll(&mut fd, 1, 100) } > 0 {
+                let _ = self.card.receive_events().map(|events| events.count());
+            }
+        }
+    }
+
+    /// Put a finished frame (width x height pixels) on the screen.
     pub fn present(&mut self, frame: &[u32], warm: Option<Warm>) {
-        let pitch = self.buffer.pitch() as usize;
         let (w, h, scale) = (self.width as usize, self.height as usize, self.scale as usize);
-        let mut warmed: Vec<u32> = Vec::new();
-        if let Ok(mut map) = self.card.map_dumb_buffer(&mut self.buffer) {
-            for y in 0..h * scale {
-                let row = &mut map.as_mut()[y * pitch..y * pitch + w * scale * 4];
-                let source = &frame[y / scale * w..(y / scale + 1) * w];
-                let from: &[u32] = match warm {
-                    Some(warm) => {
-                        // A doubled screen shows each row twice: filter it once.
-                        if y % scale == 0 {
-                            warmed.clear();
-                            warmed.extend(source.iter().map(|&p| warm.apply(p)));
-                        }
-                        &warmed
-                    }
-                    None => source,
-                };
-                for (i, out) in row.chunks_exact_mut(4).enumerate() {
-                    out.copy_from_slice(&from[i / scale].to_le_bytes());
+        let tint = warm.map(|warm| warm.apply(0x00ff_ffff));
+        let whole = Rect { x: 0, y: 0, w: self.width, h: self.height };
+        let damage = if self.last.len() != frame.len() || tint != self.warm { Some(whole) } else { changed(&self.last, frame, w) };
+        let Some(damage) = damage else { return };
+        self.warm = tint;
+        if self.last.len() == frame.len() {
+            for y in damage.y as usize..(damage.y + damage.h) as usize {
+                let row = y * w + damage.x as usize..y * w + (damage.x + damage.w) as usize;
+                self.last[row.clone()].copy_from_slice(&frame[row]);
+            }
+        } else {
+            self.last = frame[..w * h].to_vec();
+        }
+        for s in &mut self.screens {
+            s.stale = Some(joined(s.stale, damage));
+        }
+        if self.flips {
+            self.wait_flip();
+            let back = 1 - self.front;
+            self.write(back, warm);
+            match self.card.page_flip(self.crtc, self.screens[back].fb, PageFlipFlags::EVENT, None) {
+                Ok(()) => return (self.front, self.flipping) = (back, true),
+                Err(e) => {
+                    eprintln!("desk: no page flips on this screen ({}): drawing on the shown buffer", e);
+                    self.flips = false;
+                    self.screens[self.front].stale = Some(whole);
                 }
             }
         }
+        let area = self.write(self.front, warm);
         // Virtual screens only repaint what they are told has changed.
-        let _ = self.card.dirty_framebuffer(self.fb, &[ClipRect::new(0, 0, (w * scale) as u16, (h * scale) as u16)]);
+        if let Some(a) = area {
+            let s = scale as i32;
+            let _ = self.card.dirty_framebuffer(self.screens[self.front].fb, &[ClipRect::new((a.x * s) as u16, (a.y * s) as u16, ((a.x + a.w) * s) as u16, ((a.y + a.h) * s) as u16)]);
+        }
+    }
+
+    /// Bring a buffer up to the last frame; what was written.
+    fn write(&mut self, which: usize, warm: Option<Warm>) -> Option<Rect> {
+        let (w, scale) = (self.width as usize, self.scale as usize);
+        let screen = &mut self.screens[which];
+        let area = screen.stale.take()?;
+        let pitch = screen.buffer.pitch() as usize;
+        if let Ok(mut map) = self.card.map_dumb_buffer(&mut screen.buffer) {
+            copy(map.as_mut(), pitch, &self.last, w, scale, area, warm);
+        }
+        Some(area)
+    }
+
+    /// The side of the pointer's picture in desktop pixels, when the screen has a cursor
+    /// plane that has not failed.
+    pub fn pointer_side(&self) -> Option<i32> {
+        self.pointer.as_ref().map(|_| CURSOR as i32 / self.scale)
+    }
+
+    /// Show the pointer's picture (ARGB, `pointer_side` square) with its corner at a point of
+    /// the desktop. False when the driver will not have it: it is then not asked again.
+    // The cursor ioctls the crate calls old are the simple ones; drivers that only do atomic
+    // still answer them.
+    #[allow(deprecated)]
+    pub fn pointer(&mut self, image: Vec<u32>, hot: (i32, i32), at: (i32, i32), warm: Option<Warm>) -> bool {
+        let scale = self.scale;
+        let side = CURSOR / scale as usize;
+        let at = (at.0 * scale, at.1 * scale);
+        let Some(p) = &mut self.pointer else { return false };
+        let image: Vec<u32> = match warm {
+            Some(warm) => image.into_iter().map(|px| warm.apply(px)).collect(),
+            None => image,
+        };
+        let mut ok = true;
+        if p.at != at {
+            ok = self.card.move_cursor(self.crtc, at).is_ok();
+            p.at = at;
+        }
+        if ok && (!p.shown || p.image != image) {
+            let pitch = p.buffer.pitch() as usize;
+            if let Ok(mut map) = self.card.map_dumb_buffer(&mut p.buffer) {
+                let whole = Rect { x: 0, y: 0, w: side as i32, h: side as i32 };
+                copy(map.as_mut(), pitch, &image, side, scale as usize, whole, None);
+            }
+            ok = self.card.set_cursor2(self.crtc, Some(&p.buffer), (hot.0 * scale, hot.1 * scale)).is_ok()
+                || self.card.set_cursor(self.crtc, Some(&p.buffer)).is_ok();
+            (p.image, p.shown) = (image, true);
+        }
+        if !ok {
+            let _ = self.card.set_cursor(self.crtc, None::<&DumbBuffer>);
+            self.pointer = None;
+        }
+        ok
+    }
+
+    /// Take the pointer off the cursor plane: the desktop draws it for now.
+    // The cursor ioctls the crate calls old are the simple ones; drivers that only do atomic
+    // still answer them.
+    #[allow(deprecated)]
+    pub fn hide_pointer(&mut self) {
+        if let Some(p) = &mut self.pointer {
+            if std::mem::take(&mut p.shown) {
+                let _ = self.card.set_cursor(self.crtc, None::<&DumbBuffer>);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_changed_is_copied() {
+        let old = vec![0u32; 8 * 6];
+        let mut new = old.clone();
+        assert_eq!(changed(&old, &new, 8).map(|r| (r.x, r.y, r.w, r.h)), None);
+        (new[8 + 5], new[3 * 8 + 2]) = (1, 2);
+        let area = changed(&old, &new, 8).unwrap();
+        assert_eq!((area.x, area.y, area.w, area.h), (2, 1, 4, 3));
+        // Doubled, into a buffer with room to spare on each line.
+        let mut out = vec![0xAAu8; 80 * 12];
+        copy(&mut out, 80, &new, 8, 2, area, None);
+        let at = |x: usize, y: usize| u32::from_le_bytes(out[y * 80 + x * 4..y * 80 + x * 4 + 4].try_into().unwrap());
+        assert_eq!((at(10, 2), at(11, 3), at(4, 6)), (1, 1, 2));
+        assert_eq!((at(3, 2), at(10, 1), at(12, 2)), (0xAAAAAAAA, 0xAAAAAAAA, 0xAAAAAAAA));
+        let both = joined(Some(area), Rect { x: 0, y: 5, w: 1, h: 1 });
+        assert_eq!((both.x, both.y, both.w, both.h), (0, 1, 6, 5));
     }
 }

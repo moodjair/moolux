@@ -208,8 +208,17 @@ impl State {
     }
 
     /// The application's own cursor, or a drawn shape; false: draw the usual arrow.
-    pub(super) fn draw_cursor(&self, c: &mut Canvas) -> bool {
-        let (px, py) = self.pointer;
+    /// Whether the application's cursor, its hot spot at `hot`, fits in a square of `side`.
+    pub(super) fn cursor_fits(&self, hot: (i32, i32), side: i32) -> bool {
+        let Some(Cursor::Surface(s, hx, hy)) = &self.ext.cursor else { return true };
+        if !s.is_alive() {
+            return true;
+        }
+        let (w, h) = Self::size_of(s);
+        *hx <= hot.0 && *hy <= hot.1 && w - hx <= side - hot.0 && h - hy <= side - hot.1
+    }
+
+    pub(super) fn draw_cursor(&self, c: &mut Canvas, (px, py): (i32, i32)) -> bool {
         match &self.ext.cursor {
             None => false,
             Some(Cursor::Hidden) => true,

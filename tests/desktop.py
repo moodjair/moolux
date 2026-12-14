@@ -123,10 +123,10 @@ def heard_tone(path, hz):
     return False
 
 
-def machine(initrd, console, extra=()):
+def machine(initrd, console, extra=(), vga='std'):
     return VM(nics=[], extra=list(extra), boot=[
         '-kernel', KERNEL, '-initrd', initrd, '-m', '3G', '-smp', '4', '-append', console + ' panic=10',
-        '-vga', 'std', '-display', 'none', '-monitor', 'unix:%s,server,nowait' % SOCKET,
+        '-vga', vga, '-display', 'none', '-monitor', 'unix:%s,server,nowait' % SOCKET,
         '-netdev', 'user,id=n', '-device', 'virtio-net-pci,netdev=n'])
 
 
@@ -479,7 +479,9 @@ def dragging():
         monitor(SOCKET, 'mouse_button 0')
         time.sleep(4)
 
-    vm = machine(INITRD, 'console=tty0 console=ttyS0')
+    # virtio has a cursor plane, so the pointer is the display controller's here; the
+    # other tests run on a screen without one.
+    vm = machine(INITRD, 'console=tty0 console=ttyS0', vga='virtio')
     try:
         vm.term.read(90, until=r'# ', idle=6)
         vm.send('\r')
@@ -503,7 +505,8 @@ def dragging():
         drag(287, 228, 1150, 400, 'drag-to-desktop')  # seret.txt, the seventh item
         expect(vm, 'a file dragged onto the desktop is copied there', 'ls %s/Desktop' % home, 'seret.txt')
         out = vm.run('ls %s; cat /tmp/desk.log' % home)
-        check('the original stays and nothing went wrong', 'seret.txt' in out and 'desk:' not in out, out)
+        check('the original stays and nothing went wrong', 'seret.txt' in out and 'rror' not in out and 'desk: seret' not in out, out)
+        check('the pointer is on the cursor plane', 'by the display controller' in out, out)
         screen('desktop-icon')
     finally:
         vm.kill()

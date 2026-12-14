@@ -251,6 +251,8 @@ struct State {
     modern: bool,
     /// The left button is down, for the pressed look of what it is on.
     left_down: bool,
+    /// The pointer is on the cursor plane of the screen, not in the picture.
+    hw_cursor: bool,
     /// When the caret of the open menu's search field last changed.
     blink: Instant,
     /// A finger or button is dragging the volume slider; when the level was last sent.
@@ -1470,11 +1472,13 @@ impl State {
         let (w, h) = self.screen;
         match event {
             Event::Move { dx, dy } => {
+                let (alone, dirty) = (self.pointer_alone(), self.dirty);
                 self.touch = false;
                 self.pointer = ((self.pointer.0 + dx).clamp(0, w - 1), (self.pointer.1 + dy).clamp(0, h - 1));
-                self.pointer_moved();
+                self.moved(alone, dirty);
             }
             Event::Place { x, y, touch } => {
+                let (alone, dirty) = (self.pointer_alone(), self.dirty);
                 self.touch = touch;
                 if let Some(x) = x {
                     self.pointer.0 = (x * (w - 1) as f64) as i32;
@@ -1485,7 +1489,7 @@ impl State {
                 if self.press.is_some() {
                     self.finger_moved();
                 } else {
-                    self.pointer_moved();
+                    self.moved(alone, dirty);
                 }
             }
             Event::Button { code, down, touch } => {
@@ -1658,7 +1662,7 @@ impl State {
             self.draw_osk(c);
             self.draw_notes(c);
             self.draw_remote(c);
-            self.draw_pointer(c);
+            self.draw_software_pointer(c);
             return;
         }
         for (k, item) in self.desktop_items().iter().enumerate() {
@@ -1855,7 +1859,7 @@ impl State {
         self.draw_notes(c);
         self.draw_drag(c);
         self.draw_remote(c);
-        self.draw_pointer(c);
+        self.draw_software_pointer(c);
     }
 
     fn draw_popup(&self, c: &mut Canvas, p: Popup) {
@@ -2079,7 +2083,14 @@ impl State {
         x < self.start_w() || status || clock || launchers
     }
 
-    fn draw_pointer(&self, c: &mut Canvas) {
+    fn draw_software_pointer(&self, c: &mut Canvas) {
+        if !self.hw_cursor {
+            self.draw_pointer(c, self.pointer);
+        }
+    }
+
+    /// The pointer as it looks where it now is, drawn with its hot spot at `at`.
+    fn draw_pointer(&self, c: &mut Canvas, at: (i32, i32)) {
         let (px, py) = self.pointer;
         // Over a window's edge, or resizing: a double arrow.
         let edges = match &self.resize {
@@ -2088,22 +2099,68 @@ impl State {
             None => None,
         };
         if let Some(e) = edges {
-            if proto::draw_shape(c, px, py, touch::shape(e)) {
+            if proto::draw_shape(c, at.0, at.1, touch::shape(e)) {
                 return;
             }
         }
         if self.over_button(px, py) {
-            return cursors::draw(c, px, py, &cursors::HAND, cursors::Turn::None);
+            return cursors::draw(c, at.0, at.1, &cursors::HAND, cursors::Turn::None);
         }
-        if self.draw_cursor(c) {
+        if self.draw_cursor(c, at) {
             return;
         }
-        cursors::draw(c, px, py, &cursors::ARROW, cursors::Turn::None);
+        cursors::draw(c, at.0, at.1, &cursors::ARROW, cursors::Turn::None);
+    }
+
+    /// The pointer's picture for a cursor plane `side` pixels square, with its hot spot.
+    /// None when an application's cursor does not fit there.
+    fn pointer_image(&self, side: i32) -> Option<(Vec<u32>, (i32, i32))> {
+        let hot = (side / 4, side / 4);
+        if !self.cursor_fits(hot, side) {
+            return None;
+        }
+        let render = |back: u32| {
+            let mut px = vec![back; (side * side) as usize];
+            self.draw_pointer(&mut Canvas { px: &mut px, w: side, h: side }, hot);
+            px
+        };
+        Some((see_through(&render(0), &render(0x00ff_ffff)), hot))
+    }
+
+    /// Whether moving the pointer here changes nothing in the picture but the pointer: it is
+    /// over a window or the bare desktop, with nothing following it.
+    fn pointer_alone(&self) -> bool {
+        let (x, y) = self.pointer;
+        !(self.greeting() || self.menu || self.popup.is_some() || self.dragging() || self.drag.is_some() || self.resize.is_some() || self.sliding || self.press.is_some() || self.selecting.is_some())
+            && !self.on_shell(x, y)
+            && !self.osk_covers(x, y)
+            && !self.window_at(x, y).is_some_and(|w| w.1)
+    }
+
+    /// The pointer moved: the picture is drawn again only when something in it follows.
+    fn moved(&mut self, from_alone: bool, was_dirty: bool) {
+        self.pointer_moved();
+        if self.hw_cursor && from_alone && !was_dirty && self.pointer_alone() {
+            self.dirty = false;
+        }
     }
 
     fn send_frames(&mut self) {
         self.all_frames();
     }
+}
+
+/// ARGB from the same picture drawn on black and on white: what differs between the two is
+/// what shows through, and the one on black is the colour already scaled by the cover.
+fn see_through(black: &[u32], white: &[u32]) -> Vec<u32> {
+    black
+        .iter()
+        .zip(white)
+        .map(|(&b, &w)| {
+            let through = ((w >> 16) & 0xff).saturating_sub((b >> 16) & 0xff);
+            ((255 - through) << 24) | (b & 0x00ff_ffff)
+        })
+        .collect()
 }
 
 /// The bell of the notifications, 16 by 18 from (x, y): crossed out for do not disturb, a
@@ -2543,6 +2600,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         backdrop: Default::default(),
         modern: false,
         left_down: false,
+        hw_cursor: false,
         blink: Instant::now(),
         sliding: false,
         slid: Instant::now(),
@@ -2713,6 +2771,21 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             lock_after = setting(state.session.as_ref().map(|s| s.user.home.as_str()), "lock=").and_then(|v| v.parse().ok()).or(Some(10));
             // Also turns the evening schedule on and off as the clock passes its hours.
             state.read_night_light();
+        }
+        // The pointer goes on the cursor plane unless someone watches from afar, who would
+        // not see it there.
+        let side = output.pointer_side().filter(|_| !remote.connected());
+        let image = side.and_then(|side| state.pointer_image(side));
+        let hw = match image {
+            Some((image, hot)) => output.pointer(image, hot, (state.pointer.0 - hot.0, state.pointer.1 - hot.1), state.warm),
+            None => {
+                output.hide_pointer();
+                false
+            }
+        };
+        if hw != state.hw_cursor {
+            (state.hw_cursor, state.dirty) = (hw, true);
+            eprintln!("desk: the pointer is drawn {}", if hw { "by the display controller" } else { "into the picture" });
         }
         let drew = state.dirty;
         if state.dirty {

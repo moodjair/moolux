@@ -63,7 +63,7 @@
   - Implement `App::drag_over` & `App::dropped` (`text/uri-list`) in `editor.rs` (open dropped file), `term.rs` (paste shell-quoted dropped file/folder paths into PTY), `play.rs` (play dropped audio), `pdf.rs` (open dropped PDF), and `viewer.rs` (open dropped image).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-09] 60 FPS Smooth Compositing: DRM Hardware Cursor Plane, Double-Buffered Page Flip & Dirty-Rect Damage Tracking (`moolux-desk`)**
+- [x] **[Q-09] 60 FPS Smooth Compositing: DRM Hardware Cursor Plane, Double-Buffered Page Flip & Dirty-Rect Damage Tracking (`moolux-desk`)**
   - In `crates/moolux-desk/src/output.rs`: use DRM hardware cursor plane (`set_cursor2` / `move_cursor` with a 64×64 ARGB dumb buffer, falling back cleanly to software `draw_pointer` if the driver/VM rejects hardware cursor) so mouse motion does not force full-screen software redraws.
   - Allocate two `DumbBuffer` framebuffers in `Output` for tear-free double-buffered presentation and track a bounding damage rectangle (`dirty_rect: Option<Rect>`) in `server.rs` so small updates (like a blinking caret or clock tick) only composite and copy the changed region instead of the entire 1080p/4K screen.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/desktop.py` (if GUI ISO/VM available).
