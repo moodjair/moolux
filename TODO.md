@@ -137,10 +137,11 @@
   - **4× Supersampled Glass Squircle Icons (`crates/moolux-desk/src/ui.rs`):** replace jagged 1-bit `disc()`/`circle()` icon drawing with a cached 4× supersampled (16× MSAA box-downsampled) ARGB icon renderer styled as uniform glass squircle tiles (soft vertical gradient, 1px top specular rim highlight, subtle inner symbol drop shadow) so icons are razor-smooth at `20px`, `32px`, `40px`, and `64px`; for installed Debian add-ons (`chrome`, `chromium`, `firefox`, `vscode`, `onlyoffice`, `vlc`, `artcraft`), prefer downsampled native high-res PNG icons from `/usr/share/icons/hicolor/` when present.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-22] Event-Driven Micro-Animations, Smooth Pixel Scrolling & Instant Launch Feedback (`moolux-desk`)**
+- [ ] **[Q-22] Event-Driven Micro-Animations, Smooth Pixel Scrolling, Instant Launch Feedback & Software Store Polish (`moolux-desk`)**
   - Add lightweight, event-driven ease-out animations (120–150 ms, zero CPU when idle) in `crates/moolux-desk/src/server.rs` for opening/closing the Start menu / App Grid, panel popups, window minimize/restore, and workspace switching (`Super+Ctrl+Left/Right`).
   - Upgrade scrolling in `files.rs`, `editor.rs`, `settings.rs`, and `store.rs` to smooth pixel-level inertial steps (compatible with hi-res wheel & 2-finger touchpad scrolling).
   - Show immediate (<50 ms) launch feedback (pulsing dock/taskbar indicator or busy cursor cleared when the new toplevel maps) when launching heavy add-ons (Chromium, Firefox, VS Code, OnlyOffice, ArtCraft).
+  - Polish **Software** (`crates/moolux-desk/src/store.rs`): add a visible draggable `ui::Scrollbar`, a live search box + category filter (`All` / `Apps` / `CLI Packages` / `Installed`) so entries past row 8 (such as `VLC`, `OnlyOffice`, `Firefox`, `tn5250j`, and all `moolux pkg` items like `tn5250`) are immediately discoverable, and an animated indeterminate/streaming progress bar showing live install output instead of a static `"this can take several minutes"` line.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-23] Linux Mint-Style Multi-Tab Terminal (`Ctrl+Shift+T`, `[+]` Tab Bar, Context Menu, Find & Zoom) (`moolux-desk`)**
