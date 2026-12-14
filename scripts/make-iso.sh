@@ -59,40 +59,43 @@ if serial --unit=0 --speed=115200; then
     terminal_output console serial
 fi
 
-menuentry "$TITLE $VERSION (screen and keyboard)" {
-    linux /boot/bzImage console=ttyS0,115200 console=tty0 moolux.wait=5
+menuentry "$TITLE $VERSION" {
+    linux /boot/bzImage quiet loglevel=3 console=ttyS0,115200 console=tty0 moolux.wait=5
     initrd /boot/initramfs.cpio.gz
 }
-menuentry "$TITLE $VERSION (serial console, 115200)" {
-    linux /boot/bzImage console=tty0 console=ttyS0,115200 moolux.wait=5
-    initrd /boot/initramfs.cpio.gz
-}
-menuentry "$TITLE $VERSION (ignore the persistent disk)" {
-    linux /boot/bzImage console=ttyS0,115200 console=tty0 moolux.nopersist
-    initrd /boot/initramfs.cpio.gz
-}
-menuentry "$TITLE $VERSION (serial console, ignore the persistent disk)" {
-    linux /boot/bzImage console=tty0 console=ttyS0,115200 moolux.nopersist
-    initrd /boot/initramfs.cpio.gz
-}
-CFG
-
-# Safe graphics: no card driver takes over from the firmware's picture.
-cat >> "$STAGE/boot/grub/grub.cfg" <<CFG
-menuentry "$TITLE $VERSION (safe graphics, no video driver)" {
-    linux /boot/bzImage console=ttyS0,115200 console=tty0 nomodeset moolux.wait=5
-    initrd /boot/initramfs.cpio.gz
-}
+submenu "Advanced options" {
+    menuentry "$TITLE $VERSION (safe graphics, no video driver)" {
+        linux /boot/bzImage console=ttyS0,115200 console=tty0 nomodeset moolux.wait=5
+        initrd /boot/initramfs.cpio.gz
+    }
+    menuentry "$TITLE $VERSION (ignore the persistent disk)" {
+        linux /boot/bzImage console=ttyS0,115200 console=tty0 moolux.nopersist
+        initrd /boot/initramfs.cpio.gz
+    }
+    menuentry "$TITLE $VERSION (MooLux Rescue, recovery shell)" {
+        linux /boot/bzImage console=ttyS0,115200 console=tty0 moolux.rescue moolux.wait=5
+        initrd /boot/initramfs.cpio.gz
+    }
+    menuentry "$TITLE $VERSION (serial console, 115200)" {
+        linux /boot/bzImage console=tty0 console=ttyS0,115200 moolux.wait=5
+        initrd /boot/initramfs.cpio.gz
+    }
+    menuentry "$TITLE $VERSION (serial console, ignore the persistent disk)" {
+        linux /boot/bzImage console=tty0 console=ttyS0,115200 moolux.nopersist
+        initrd /boot/initramfs.cpio.gz
+    }
 CFG
 
 if [ "$EDITION" = gui ]; then
     cat >> "$STAGE/boot/grub/grub.cfg" <<CFG
-menuentry "$TITLE $VERSION (text console, no desktop)" {
-    linux /boot/bzImage console=ttyS0,115200 console=tty0 moolux.text moolux.wait=5
-    initrd /boot/initramfs.cpio.gz
-}
+    menuentry "$TITLE $VERSION (text console, no desktop)" {
+        linux /boot/bzImage console=ttyS0,115200 console=tty0 moolux.text moolux.wait=5
+        initrd /boot/initramfs.cpio.gz
+    }
 CFG
 fi
+
+echo "}" >> "$STAGE/boot/grub/grub.cfg"
 
 grub-mkrescue -o "$ISO" "$STAGE" >/dev/null 2>&1 || { echo "grub-mkrescue failed" >&2; exit 1; }
 echo "[iso] Done: $ISO ($(du -h "$ISO" | cut -f1))"

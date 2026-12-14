@@ -1,4 +1,5 @@
 mod bootlog;
+mod splash;
 mod storage;
 mod tune;
 
@@ -256,11 +257,19 @@ fn numlock_on() {
 
 /// The serial console cannot be a controlling terminal, so Ctrl+C would never arrive.
 /// Run the shell on the real tty behind it, in its own session.
-/// The desktop edition starts its desktop once, unless asked not to (`moolux.text`).
+fn rescue_mode() -> bool {
+    fs::read_to_string("/proc/cmdline")
+        .unwrap_or_default()
+        .split_whitespace()
+        .any(|w| w == "moolux.rescue")
+}
+
+/// The desktop edition starts its desktop once, unless asked not to (`moolux.text` or `moolux.rescue`).
 /// When it ends, the console login takes over as on the text edition.
 fn desktop_wanted() -> bool {
     static TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     !TRIED.swap(true, Ordering::SeqCst)
+        && !rescue_mode()
         && std::path::Path::new("/bin/desk").exists()
         && !fs::read_to_string("/proc/cmdline").unwrap_or_default().split_whitespace().any(|w| w == "moolux.text")
 }
@@ -293,9 +302,14 @@ fn spawn_console_shell() -> Option<Child> {
         return spawn_service("/bin/login");
     };
     // Only on a real screen: a serial console has none to draw on.
+    let rescue = rescue_mode();
     let desktop = term == "linux" && desktop_wanted();
+    if rescue {
+        println!("\n=== MooLux Rescue Mode (recovery shell) ===");
+        println!("Useful commands: moolux fsck | moolux rollback | moolux restore | firewall off | reboot\n");
+    }
     // The desktop raises its own protection; what it starts is normal again.
-    let mut cmd = command(if desktop { "/bin/desk" } else { "/bin/login" });
+    let mut cmd = command(if desktop { "/bin/desk" } else if rescue { "/bin/sh" } else { "/bin/login" });
     if desktop {
         cmd.arg("--boot");
     }
@@ -385,23 +399,26 @@ fn spawn_router() -> Option<Child> {
 }
 
 fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
-    // Firewalls must be in place before anything starts listening.
-    match command("/bin/netctl").args(["firewall", "apply"]).status() {
-        Ok(s) if s.success() => {}
-        _ => eprintln!("[init] WARNING: the firewall is not active"),
-    }
-    if fs::metadata(ROUTER_CONF).is_ok() {
-        match command("/bin/netctl").args(["router", "firewall"]).status() {
+    let rescue = rescue_mode();
+    if !rescue {
+        // Firewalls must be in place before anything starts listening.
+        match command("/bin/netctl").args(["firewall", "apply"]).status() {
             Ok(s) if s.success() => {}
-            _ => eprintln!("[init] WARNING: router firewall is not active"),
+            _ => eprintln!("[init] WARNING: the firewall is not active"),
+        }
+        if fs::metadata(ROUTER_CONF).is_ok() {
+            match command("/bin/netctl").args(["router", "firewall"]).status() {
+                Ok(s) if s.success() => {}
+                _ => eprintln!("[init] WARNING: router firewall is not active"),
+            }
         }
     }
     let mut router: Option<Child> = None;
     let mut services: Option<Child> = None;
-    let mut confirming = false;
+    let mut confirming = rescue;
     let mut wireless: Option<Child> = None;
     let mut bluetooth: Option<Child> = None;
-    let mut sshd: Option<Child> = spawn_service("/bin/sshd");
+    let mut sshd: Option<Child> = (!rescue).then(|| spawn_service("/bin/sshd")).flatten();
     numlock_on();
     let mut shell: Option<Child> = spawn_console_shell();
 
@@ -437,36 +454,38 @@ fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
         reap_zombies();
         bootlog.tick();
 
-        // `wifi` saves networks here; the daemon connects while the file exists.
-        if wireless.is_none() && fs::metadata("/etc/wifi.conf").is_ok() {
-            wireless = quiet(oom_score(&mut command("/bin/wifi"), OOM_HELPER).arg("daemon").env("PATH", "/bin"), "wifi")
-                .spawn()
-                .map_err(|e| eprintln!("[init] failed to start wifi: {}", e))
-                .ok();
-        }
-        // `bt on` makes /etc/bluetooth; the daemon keeps paired devices connected.
-        if bluetooth.is_none() && fs::metadata("/etc/bluetooth").is_ok() && fs::metadata("/bin/bt").is_ok() {
-            bluetooth = quiet(oom_score(&mut command("/bin/bt"), OOM_HELPER).arg("daemon").env("PATH", "/bin"), "bluetooth")
-                .spawn()
-                .map_err(|e| eprintln!("[init] failed to start bt: {}", e))
-                .ok();
-        }
-        if services.is_none() {
-            services = spawn_service("/bin/svcd");
-        }
-        // Keep or give up a freshly installed update (does nothing otherwise).
-        if !confirming {
-            confirming = true;
-            if let Err(e) = command("/bin/moolux").arg("confirm").env("PATH", "/bin").spawn() {
-                eprintln!("[init] failed to run /bin/moolux: {}", e);
+        if !rescue {
+            // `wifi` saves networks here; the daemon connects while the file exists.
+            if wireless.is_none() && fs::metadata("/etc/wifi.conf").is_ok() {
+                wireless = quiet(oom_score(&mut command("/bin/wifi"), OOM_HELPER).arg("daemon").env("PATH", "/bin"), "wifi")
+                    .spawn()
+                    .map_err(|e| eprintln!("[init] failed to start wifi: {}", e))
+                    .ok();
             }
-        }
-        if router.is_none() && fs::metadata(ROUTER_CONF).is_ok() {
-            router = spawn_router();
-        }
-        if sshd.is_none() {
-            thread::sleep(Duration::from_millis(500));
-            sshd = spawn_service("/bin/sshd");
+            // `bt on` makes /etc/bluetooth; the daemon keeps paired devices connected.
+            if bluetooth.is_none() && fs::metadata("/etc/bluetooth").is_ok() && fs::metadata("/bin/bt").is_ok() {
+                bluetooth = quiet(oom_score(&mut command("/bin/bt"), OOM_HELPER).arg("daemon").env("PATH", "/bin"), "bluetooth")
+                    .spawn()
+                    .map_err(|e| eprintln!("[init] failed to start bt: {}", e))
+                    .ok();
+            }
+            if services.is_none() {
+                services = spawn_service("/bin/svcd");
+            }
+            // Keep or give up a freshly installed update (does nothing otherwise).
+            if !confirming {
+                confirming = true;
+                if let Err(e) = command("/bin/moolux").arg("confirm").env("PATH", "/bin").spawn() {
+                    eprintln!("[init] failed to run /bin/moolux: {}", e);
+                }
+            }
+            if router.is_none() && fs::metadata(ROUTER_CONF).is_ok() {
+                router = spawn_router();
+            }
+            if sshd.is_none() {
+                thread::sleep(Duration::from_millis(500));
+                sshd = spawn_service("/bin/sshd");
+            }
         }
         if shell.is_none() {
             shell = spawn_console_shell();
@@ -491,6 +510,7 @@ fn main() {
     }
     // Kept for as long as init runs; if it dies, hardware plugged in later is ignored.
     let _watcher = load_kernel_modules();
+    splash::draw();
     // Before anything reads /etc.
     let disk = storage::mount_persistent();
     let bootlog = bootlog::BootLog::begin();

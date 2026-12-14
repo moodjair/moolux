@@ -21,6 +21,7 @@ const LABEL: &[u8; 11] = b"MOOBOOT    ";
 const ENV: &str = "grub/grubenv";
 const HEADER: &str = "# GRUB Environment Block\n";
 const MEDIA: &str = "/run/moolux/media";
+const VENTOY_MEDIA: &str = "/run/moolux/ventoy";
 const HEALTH_TIME: Duration = Duration::from_secs(180);
 /// With WiFi saved: an access point may refuse a machine that just rebooted for several
 /// minutes before letting it back in.
@@ -139,7 +140,7 @@ impl Payload {
         })
     }
 
-    /// `--from`, or else the ISO we were booted from.
+    /// `--from`, or else the ISO we were booted from (including Ventoy USB ISOs).
     pub fn find(from: Option<&str>, target: &str) -> Result<Payload, String> {
         if let Some(path) = from {
             if Path::new(path).is_dir() {
@@ -164,6 +165,10 @@ impl Payload {
                 println!("[install] using the system on {}", device);
                 return Ok(p);
             }
+        }
+        if let Some((source, payload)) = find_ventoy_iso(target) {
+            println!("[install] using the ISO {}", source);
+            return Ok(payload);
         }
         Err("no installation media found; give --from DIR or --from BUNDLE".into())
     }
@@ -239,7 +244,7 @@ pub fn write_env(root: &Path, default: &str, trial: Option<&str>) -> Result<(), 
         .map_err(|e| format!("{}: {}", path.display(), e))
 }
 
-fn menu(serial: bool) -> String {
+fn menu(serial: bool, has_other: bool) -> String {
     // The last console= gets the shell. `init=/init` makes a broken /init a panic (and so a
     // reboot into the old version) instead of letting the kernel fall back to /bin/sh.
     let console = if serial {
@@ -247,9 +252,9 @@ fn menu(serial: bool) -> String {
     } else {
         "console=ttyS0,115200 console=tty0"
     };
-    let entry = |title: &str, slot: &str, extra: &str| {
+    let entry = |indent: &str, title: &str, slot: &str, extra: &str| {
         format!(
-            "menuentry \"{title}\" {{\n    linux /{slot}/vmlinuz {console} init=/init panic=10 pci=noaer moolux.wait=5 moolux.slot={slot}{extra}\n    initrd /{slot}/initrd\n}}\n"
+            "{indent}menuentry \"{title}\" {{\n{indent}    linux /{slot}/vmlinuz {console} init=/init panic=10 pci=noaer moolux.wait=5 moolux.slot={slot}{extra}\n{indent}    initrd /{slot}/initrd\n{indent}}}\n"
         )
     };
     let mut out = String::from(
@@ -269,27 +274,65 @@ set default_slot=a
 set try_slot=
 load_env -f $prefix/grubenv
 set slot=$default_slot
-# If the chosen entry cannot even be loaded, boot the known good slot.
-if [ \"$default_slot\" = \"b\" ]; then set fallback=2; else set fallback=1; fi
 if [ -n \"$try_slot\" ]; then
     set slot=$try_slot
     set try_slot=
     # Forget the trial before booting it: a failure then falls back by itself.
     save_env -f $prefix/grubenv try_slot
 fi
+if [ \"$slot\" = \"b\" ]; then set prev_slot=a; else set prev_slot=b; fi
 ",
     );
-    out.push_str(&entry("MooLux OS (slot $slot)", "$slot", ""));
-    out.push_str(&entry("MooLux OS: slot a", "a", ""));
-    out.push_str(&entry("MooLux OS: slot b", "b", ""));
-    out.push_str(&entry("MooLux OS (ignore the persistent disk)", "$slot", " moolux.nopersist"));
-    // Last, so the fallback numbers above keep meaning slot a and slot b.
-    out.push_str(&entry("MooLux OS (safe graphics, no video driver)", "$slot", " nomodeset"));
+    if has_other {
+        out.push_str("# If the chosen entry cannot even be loaded, boot the previous slot.\nset fallback=1\n");
+    }
+    out.push_str(&entry("", "MooLux OS", "$slot", " quiet loglevel=3"));
+    if has_other {
+        out.push_str(&entry("", "MooLux OS (previous version)", "$prev_slot", " quiet loglevel=3"));
+    }
+    out.push_str("submenu \"Advanced options\" {\n");
+    out.push_str(&entry("    ", "MooLux OS (safe graphics, no video driver)", "$slot", " nomodeset"));
+    out.push_str(&entry("    ", "MooLux OS (ignore the persistent disk)", "$slot", " moolux.nopersist"));
+    out.push_str(&entry("    ", "MooLux OS (text console, no desktop)", "$slot", " moolux.text"));
+    out.push_str(&entry("    ", "MooLux Rescue (recovery shell)", "$slot", " moolux.rescue"));
+    out.push_str(&entry("    ", "MooLux OS: slot a", "a", ""));
+    out.push_str(&entry("    ", "MooLux OS: slot b", "b", ""));
+    out.push_str("}\n");
     out
 }
 
+fn has_other_slot(root: &Path, active: &str) -> bool {
+    root.join(other(active)).join("vmlinuz").is_file()
+}
+
 pub fn write_menu(root: &Path, serial: bool) -> Result<(), String> {
-    fs::write(root.join("grub/grub.cfg"), menu(serial)).map_err(|e| format!("grub.cfg: {}", e))
+    let has_other = root.join("a/vmlinuz").is_file() && root.join("b/vmlinuz").is_file();
+    let path = root.join("grub/grub.cfg");
+    let tmp = root.join("grub/grub.cfg.new");
+    fs::write(&tmp, menu(serial, has_other))
+        .and_then(|()| fs::File::open(&tmp)?.sync_all())
+        .and_then(|()| fs::rename(&tmp, &path))
+        .map_err(|e| format!("grub.cfg: {}", e))
+}
+
+fn serial_from_cfg_or_cmdline(root: &Path) -> bool {
+    if let Ok(cfg) = fs::read_to_string(root.join("grub/grub.cfg")) {
+        return cfg.contains("console=tty0 console=ttyS0,115200");
+    }
+    fs::read_to_string("/proc/cmdline").is_ok_and(|c| c.contains("console=tty0 console=ttyS0,115200"))
+}
+
+fn sync_menu(root: &Path, active: &str) -> Result<(), String> {
+    let desired = menu(serial_from_cfg_or_cmdline(root), has_other_slot(root, active));
+    let path = root.join("grub/grub.cfg");
+    if fs::read_to_string(&path).ok().as_deref() == Some(desired.as_str()) {
+        return Ok(());
+    }
+    let tmp = root.join("grub/grub.cfg.new");
+    fs::write(&tmp, &desired)
+        .and_then(|()| fs::File::open(&tmp)?.sync_all())
+        .and_then(|()| fs::rename(&tmp, &path))
+        .map_err(|e| format!("grub.cfg: {}", e))
 }
 
 fn booted_slot() -> Option<&'static str> {
@@ -489,7 +532,9 @@ pub fn confirm() -> Result<(), String> {
         };
         if good >= 10 {
             let s = state()?;
-            write_env(Path::new(&s.esp.0), booted, None)?;
+            let root = Path::new(&s.esp.0);
+            write_env(root, booted, None)?;
+            let _ = sync_menu(root, booted);
             say(&format!("[update] slot {} works and is now the default", booted));
             return Ok(());
         }
@@ -500,19 +545,113 @@ pub fn confirm() -> Result<(), String> {
     Ok(())
 }
 
+struct LoopDevice(fs::File);
+
+impl LoopDevice {
+    fn attach(iso: &fs::File) -> Option<(String, Self)> {
+        use std::os::fd::AsRawFd;
+        const LOOP_CTL_GET_FREE: libc::c_ulong = 0x4C82;
+        const LOOP_SET_FD: libc::c_ulong = 0x4C00;
+        let ctl = fs::OpenOptions::new().read(true).write(true).open("/dev/loop-control").ok()?;
+        // SAFETY: LOOP_CTL_GET_FREE takes no argument and returns the free loop index.
+        let idx = unsafe { libc::ioctl(ctl.as_raw_fd(), LOOP_CTL_GET_FREE as _) };
+        if idx < 0 {
+            return None;
+        }
+        let dev_path = format!("/dev/loop{}", idx);
+        let dev = fs::OpenOptions::new().read(true).write(true).open(&dev_path).ok()?;
+        // SAFETY: LOOP_SET_FD attaches an open regular file descriptor to the loop device.
+        if unsafe { libc::ioctl(dev.as_raw_fd(), LOOP_SET_FD as _, iso.as_raw_fd()) } < 0 {
+            return None;
+        }
+        Some((dev_path, LoopDevice(dev)))
+    }
+}
+
+impl Drop for LoopDevice {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        const LOOP_CLR_FD: libc::c_ulong = 0x4C01;
+        // SAFETY: LOOP_CLR_FD detaches the backing file on close.
+        unsafe { libc::ioctl(self.0.as_raw_fd(), LOOP_CLR_FD as _) };
+    }
+}
+
+fn find_iso_files(dir: &Path, depth: u8, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() && depth > 0 {
+            find_iso_files(&path, depth - 1, out);
+        } else if path.is_file() {
+            let lower = name.to_ascii_lowercase();
+            if lower.starts_with("moolux") && lower.ends_with(".iso") {
+                out.push(path);
+            }
+        }
+    }
+}
+
+fn find_ventoy_iso(target: &str) -> Option<(String, Payload)> {
+    for device in disk::block_devices() {
+        if device.starts_with(target) {
+            continue;
+        }
+        for fstype in ["vfat", "exfat", "ntfs3", "ext4"] {
+            let Ok(part) = Mounted::new(&device, VENTOY_MEDIA, fstype, libc::MS_RDONLY) else {
+                continue;
+            };
+            let mut isos = Vec::new();
+            find_iso_files(Path::new(&part.0), 2, &mut isos);
+            for iso_path in isos {
+                let Ok(file) = fs::File::open(&iso_path) else { continue };
+                let Some((loop_dev, _loop_guard)) = LoopDevice::attach(&file) else { continue };
+                let Ok(media) = Mounted::new(&loop_dev, MEDIA, "iso9660", libc::MS_RDONLY) else {
+                    continue;
+                };
+                if let Some(p) = Payload::from_directory(&Path::new(&media.0).join("boot")) {
+                    return Some((iso_path.display().to_string(), p));
+                }
+            }
+            break;
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn menu_has_a_picture_on_bios_and_a_safe_graphics_entry() {
         for serial in [false, true] {
-            let m = super::menu(serial);
+            let m = super::menu(serial, true);
             assert!(m.contains("if [ \"$grub_platform\" = pc ]; then\n    set gfxpayload=1024x768x32,auto\n"));
+            assert!(m.contains("menuentry \"MooLux OS\" {\n"));
+            assert!(m.contains("menuentry \"MooLux OS (previous version)\" {\n"));
+            assert!(m.contains("set fallback=1\n"));
+            assert!(m.contains("submenu \"Advanced options\" {\n"));
             assert!(m.contains("moolux.slot=$slot nomodeset\n"));
-            // `fallback=1` and `fallback=2` in the menu count on this order.
-            let a = m.find("menuentry \"MooLux OS: slot a").unwrap();
-            let b = m.find("menuentry \"MooLux OS: slot b").unwrap();
-            assert!(a < b && b < m.find("safe graphics").unwrap());
+            assert!(m.contains("moolux.slot=$slot moolux.rescue\n"));
+            let top = m.find("menuentry \"MooLux OS\"").unwrap();
+            let prev = m.find("menuentry \"MooLux OS (previous version)").unwrap();
+            let adv = m.find("submenu \"Advanced options\"").unwrap();
+            let safe = m.find("safe graphics").unwrap();
+            assert!(top < prev && prev < adv && adv < safe);
         }
+    }
+
+    #[test]
+    fn menu_without_other_slot_omits_previous_and_fallback() {
+        let m = super::menu(false, false);
+        assert!(m.contains("menuentry \"MooLux OS\" {\n"));
+        assert!(!m.contains("previous version"));
+        assert!(!m.contains("set fallback=1"));
+        assert!(m.contains("submenu \"Advanced options\" {\n"));
     }
 
     const TEST_KEY: &str = "f237ca0bee5db8f47300f9b70444565ce5e33f828686a9a92fb35d24b444a75d";
