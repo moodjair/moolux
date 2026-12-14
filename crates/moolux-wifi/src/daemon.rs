@@ -4,6 +4,7 @@
 use std::fs;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,13 +17,30 @@ pub const RELOAD: &str = "/run/wifi.reload";
 /// While this names a living process (the interactive tool trying a login), stay away.
 pub const HOLD: &str = "/run/wifi.hold";
 
-/// Written atomically so that a reader never sees half a line.
+static LAST_STATUS: Mutex<(String, usize)> = Mutex::new((String::new(), 0));
+
+/// Written atomically so that a reader never sees half a line, with repeated-message rate limiting.
 fn status(text: &str) {
     let temporary = format!("{}.new", STATUS);
     if fs::write(&temporary, format!("{}\n", text)).is_ok() {
         let _ = fs::rename(temporary, STATUS);
     }
     let up = fs::read_to_string("/proc/uptime").ok().and_then(|u| u.split('.').next()?.parse::<u64>().ok()).unwrap_or(0);
+    if let Ok(mut guard) = LAST_STATUS.lock() {
+        if guard.0 == text {
+            guard.1 += 1;
+            if guard.1 % 50 == 0 {
+                println!("[wifi +{}s] (previous message repeated {} times)", up, guard.1);
+                guard.1 = 0;
+            }
+            return;
+        }
+        if guard.1 > 0 {
+            println!("[wifi +{}s] (previous message repeated {} times)", up, guard.1);
+        }
+        guard.0 = text.to_string();
+        guard.1 = 0;
+    }
     println!("[wifi +{}s] {}", up, text);
 }
 

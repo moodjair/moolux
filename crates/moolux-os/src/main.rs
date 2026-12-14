@@ -79,6 +79,8 @@ fn main() {
         Some("fsck") => fsck::run(rest),
         Some("status") => slots::status(),
         Some("crypt-open") => dmcrypt::open_cli(rest),
+        Some("mount-ext") => disk::mount_ext_cli(rest),
+        Some("eject") => disk::eject_cli(rest),
         Some("usb-data") => usb::run(rest),
         Some("rollback") => slots::rollback(),
         // What decides whether an update is kept, checked now.

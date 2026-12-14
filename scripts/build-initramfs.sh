@@ -258,7 +258,11 @@ OUTPUT="$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"
 echo "[build] Packing $OUTPUT..."
 (
     cd "$ROOTFS_DIR"
-    find . -print0 | cpio --null -o --format=newc -R 0:0 2>/dev/null | gzip -9 > "$OUTPUT"
+    if [ "${INITRAMFS_COMP:-zstd}" = zstd ] && command -v zstd >/dev/null 2>&1; then
+        find . -print0 | cpio --null -o --format=newc -R 0:0 2>/dev/null | zstd -T0 -19 -q > "$OUTPUT"
+    else
+        find . -print0 | cpio --null -o --format=newc -R 0:0 2>/dev/null | gzip -9 > "$OUTPUT"
+    fi
 )
 
 echo "[build] Done: $OUTPUT ($(du -h "$OUTPUT" | cut -f1))"
