@@ -174,6 +174,14 @@ impl State {
         x >= 0 && x < MENU_W && y >= self.menu_layout().top - HEAD && y < self.screen.1 - PANEL_H
     }
 
+    /// Whether something that can be chosen is at this point of the open menu.
+    pub(super) fn menu_has_entry(&self, x: i32, y: i32) -> bool {
+        if self.is_modern() {
+            return self.grid_at(x, y).is_some();
+        }
+        self.on_menu(x, y) && y >= self.menu_layout().top
+    }
+
     fn start(&mut self, entry: &Entry) {
         self.menu = false;
         let args: Vec<&str> = entry.args.iter().map(String::as_str).collect();

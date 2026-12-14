@@ -244,6 +244,8 @@ struct State {
     backdrop: crate::wallpaper::Backdrop,
     /// `layout=modern` in the settings.
     modern: bool,
+    /// The left button is down, for the pressed look of what it is on.
+    left_down: bool,
     /// When the caret of the open menu's search field last changed.
     blink: Instant,
     /// A finger or button is dragging the volume slider; when the level was last sent.
@@ -1096,6 +1098,9 @@ impl State {
     fn button(&mut self, code: u32, down: bool) {
         let (x, y) = self.pointer;
         self.dirty = true;
+        if code == 0x110 {
+            self.left_down = down;
+        }
         // The indicator of a remote viewer takes the click that disconnects it.
         if code == 0x110 && self.remote_banner_click(x, y, down) {
             return;
@@ -1639,6 +1644,8 @@ impl State {
     }
 
     fn draw(&mut self, c: &mut Canvas) {
+        ui::forget_spots();
+        ui::set_pointer(self.pointer, self.left_down);
         let w = self.screen.0;
         let home = self.session.as_ref().map(|x| x.user.home.as_str());
         let chosen = crate::wallpaper::Choice::parse(&setting(home, "background=").unwrap_or_default());
@@ -1689,7 +1696,8 @@ impl State {
                 (self.pointer.0 - cx).abs() < TITLE_H / 2 && (self.pointer.1 - cy).abs() < TITLE_H / 2
             };
             let (cx, cy) = cell(0);
-            let close = if under(0) { ui::WARN } else if active { ui::ACCENT } else { 0x5a5a5a };
+            let pressed = self.left_down;
+            let close = if under(0) && pressed { 0x9c3b3b } else if under(0) { ui::WARN } else if active { ui::ACCENT } else { 0x5a5a5a };
             c.circle(cx, cy, 8, close);
             for d in -3..=3 {
                 c.fill(cx + d, cy + d, 2, 2, 0x2b2b2b);
@@ -1698,13 +1706,14 @@ impl State {
             let others: &[(i32, bool)] = if win.fixed { &[(1, false)] } else { &[(1, true), (2, false)] };
             for &(k, maximize) in others {
                 let (cx, cy) = cell(k);
+                let back = if pressed { 0x222222 } else { 0x4a4a4a };
                 if under(k) {
-                    c.circle(cx, cy, 9, 0x4a4a4a);
+                    c.circle(cx, cy, 9, back);
                 }
                 let mark = if active { 0xc8c8c8 } else { 0x7a7a7a };
                 if maximize {
                     c.fill(cx - 4, cy - 4, 9, 9, mark);
-                    c.fill(cx - 3, cy - 2, 7, 6, if under(k) { 0x4a4a4a } else { bar });
+                    c.fill(cx - 3, cy - 2, 7, 6, if under(k) { back } else { bar });
                 } else {
                     c.fill(cx - 4, cy + 2, 9, 2, mark);
                 }
@@ -2044,6 +2053,32 @@ impl State {
         }
     }
 
+    /// Whether a click at this point of the desktop's own furniture does something.
+    fn over_button(&self, x: i32, y: i32) -> bool {
+        if self.greeting() || self.drag.is_some() || self.resize.is_some() {
+            return false;
+        }
+        if let Some(p) = self.popup {
+            if self.popup_rect(p).has(x, y) {
+                return matches!(p, Popup::Desktop(..)) || ui::spot_at(x, y).is_some_and(|s| s.1 == ui::Cursor::Hand);
+            }
+        }
+        if self.menu {
+            return self.menu_has_entry(x, y);
+        }
+        if self.is_modern() && self.dock().1.iter().any(|r| r.has(x, y)) {
+            return true;
+        }
+        if !self.on_bar(y) {
+            return false;
+        }
+        let status = x >= self.screen.0 - self.right_w() - 6;
+        let clock = x >= self.bell_x() && x < self.clock_x() + 50;
+        // The classic panel also has the shortcuts and the windows' buttons.
+        let launchers = !self.is_modern() && x >= self.start_w() && x < self.tasks_left() + self.task_width() * self.tasks().len() as i32;
+        x < self.start_w() || status || clock || launchers
+    }
+
     fn draw_pointer(&self, c: &mut Canvas) {
         let (px, py) = self.pointer;
         // Over a window's edge, or resizing: a double arrow.
@@ -2056,6 +2091,9 @@ impl State {
             if proto::draw_shape(c, px, py, touch::shape(e)) {
                 return;
             }
+        }
+        if self.over_button(px, py) {
+            return cursors::draw(c, px, py, &cursors::HAND, cursors::Turn::None);
         }
         if self.draw_cursor(c) {
             return;
@@ -2502,6 +2540,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         wifi: panel::WifiView::default(),
         backdrop: Default::default(),
         modern: false,
+        left_down: false,
         blink: Instant::now(),
         sliding: false,
         slid: Instant::now(),

@@ -14,6 +14,7 @@ use wayland_client::protocol::{
     wl_shm_pool, wl_surface,
 };
 use wayland_client::{event_created_child, Connection, Dispatch, Proxy, QueueHandle, WEnum};
+use wayland_protocols::wp::cursor_shape::v1::client::{wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1};
 use wayland_protocols::wp::text_input::zv3::client::{zwp_text_input_manager_v3, zwp_text_input_v3};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
@@ -54,6 +55,10 @@ pub trait App {
     fn release(&mut self, _x: i32, _y: i32) {}
     fn motion(&mut self, _x: i32, _y: i32) {}
     fn scroll(&mut self, _steps: i32) {}
+    /// The pointer's look at a point of the window: by default, as noted while drawing.
+    fn cursor(&self, x: i32, y: i32) -> crate::ui::Cursor {
+        crate::ui::spot_at(x, y).map_or(crate::ui::Cursor::Arrow, |s| s.1)
+    }
     /// Another descriptor to wait for, and what to do when it can be read.
     fn fd(&self) -> Option<RawFd> {
         None
@@ -160,6 +165,12 @@ struct State {
     held: Option<(u32, Instant)>,
     /// The keyboard came or went: the window looks different.
     refocused: bool,
+    shape_manager: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
+    shape_device: Option<wp_cursor_shape_device_v1::WpCursorShapeDeviceV1>,
+    /// Whether the pointer is over the window, and the serial of its coming in, which
+    /// setting its shape needs.
+    inside: bool,
+    entered: Option<u32>,
     clicks: Vec<(i32, i32, bool)>,
     last_click: Option<(Instant, i32, i32)>,
     wheel: i32,
@@ -183,6 +194,9 @@ struct State {
     selection: Option<wl_data_offer::WlDataOffer>,
 }
 
+wayland_client::delegate_noop!(State: ignore wp_cursor_shape_manager_v1::WpCursorShapeManagerV1);
+wayland_client::delegate_noop!(State: ignore wp_cursor_shape_device_v1::WpCursorShapeDeviceV1);
+
 impl Dispatch<wl_registry::WlRegistry, ()> for State {
     fn event(s: &mut Self, r: &wl_registry::WlRegistry, e: wl_registry::Event, _: &(), _: &Connection, q: &QueueHandle<Self>) {
         if let wl_registry::Event::Global { name, interface, version } = e {
@@ -192,6 +206,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 "xdg_wm_base" => s.wm = Some(r.bind(name, 1, q, ())),
                 "wl_seat" => s.seat = Some(r.bind(name, version.min(5), q, ())),
                 "zwp_text_input_manager_v3" => s.text_manager = Some(r.bind(name, 1, q, ())),
+                "wp_cursor_shape_manager_v1" => s.shape_manager = Some(r.bind(name, 1, q, ())),
                 "wl_data_device_manager" => s.data_manager = Some(r.bind(name, version.min(3), q, ())),
                 _ => {}
             }
@@ -475,7 +490,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
 impl Dispatch<wl_pointer::WlPointer, ()> for State {
     fn event(s: &mut Self, _: &wl_pointer::WlPointer, e: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match e {
-            wl_pointer::Event::Enter { surface_x, surface_y, .. } => s.at = (surface_x as i32, surface_y as i32),
+            wl_pointer::Event::Enter { serial, surface_x, surface_y, .. } => {
+                (s.at, s.moved, s.entered, s.inside) = ((surface_x as i32, surface_y as i32), true, Some(serial), true);
+            }
             wl_pointer::Event::Motion { surface_x, surface_y, .. } => (s.at, s.moved) = ((surface_x as i32, surface_y as i32), true),
             wl_pointer::Event::Button { button: 0x110, state: WEnum::Value(wl_pointer::ButtonState::Pressed), serial, .. } => {
                 s.press_serial = serial;
@@ -490,7 +507,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
             wl_pointer::Event::Button { button: 0x112, state: WEnum::Value(wl_pointer::ButtonState::Pressed), .. } => s.middles.push(s.at),
             wl_pointer::Event::Axis { value, .. } => s.wheel += if value > 0.0 { 1 } else { -1 },
             // A drag took the pointer away, or it left with the button held.
-            wl_pointer::Event::Leave { .. } => s.button_down = false,
+            wl_pointer::Event::Leave { .. } => (s.button_down, s.inside, s.moved) = (false, false, true),
             _ => {}
         }
     }
@@ -606,6 +623,9 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
     let mut dirty = true;
     // When the caret last changed.
     let mut blink = Instant::now();
+    // The place under the pointer, to redraw when it changes; the shape last set, and the
+    // serial it is set with.
+    let (mut hovered, mut shape, mut serial) = (None, crate::ui::Cursor::Arrow, 0);
     while !app.done() {
         let (w, h) = s.wanted;
         if app.resizable() && w > 0 && h > 0 && (w, h) != (pixels.w, pixels.h) {
@@ -613,8 +633,30 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
             app.resize(pixels.w, pixels.h);
             (s.free, dirty) = (true, true);
         }
+        let pointer = if s.inside { s.at } else { (-1, -1) };
+        crate::ui::set_pointer(pointer, s.button_down);
+        let over = crate::ui::spot_at(pointer.0, pointer.1);
+        if over != hovered {
+            (hovered, dirty) = (over, true);
+        }
+        if s.shape_device.is_none() {
+            s.shape_device = s.shape_manager.as_ref().zip(s.pointer.as_ref()).map(|(m, p)| m.get_pointer(p, &qh, ()));
+        }
+        let entered = s.entered.take();
+        serial = entered.unwrap_or(serial);
+        let want = app.cursor(pointer.0, pointer.1);
+        if let Some(device) = s.shape_device.as_ref().filter(|_| s.inside && (entered.is_some() || want != shape)) {
+            use wp_cursor_shape_device_v1::Shape;
+            device.set_shape(serial, match want {
+                crate::ui::Cursor::Arrow => Shape::Default,
+                crate::ui::Cursor::Text => Shape::Text,
+                crate::ui::Cursor::Hand => Shape::Pointer,
+            });
+            shape = want;
+        }
         if dirty && s.free {
             crate::ui::caret_forget();
+            crate::ui::forget_spots();
             app.draw(&mut pixels.canvas());
             surface.attach(Some(&pixels.buffer), 0, 0);
             surface.damage(0, 0, pixels.w, pixels.h);

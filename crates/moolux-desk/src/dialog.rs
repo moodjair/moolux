@@ -248,6 +248,9 @@ impl Dialog {
         c.round(a.x - 1, a.y - 1, a.w + 2, a.h + 2, 8, ui::BORDER);
         c.round(a.x, a.y, a.w, a.h, 7, ui::BACK);
         let (side, list, field, buttons, up) = self.layout();
+        // The dialog covers what is below it, spots and all; its places are clicked.
+        ui::spot(Rect { x: 0, y: 0, w: c.w, h: c.h }, ui::Cursor::Arrow);
+        ui::spot(side, ui::Cursor::Hand);
         ui::button(c, up, "^", ui::BUTTON);
         let title = if self.saving { "Save as" } else { "Open" };
         let path = self.dir.to_string_lossy();

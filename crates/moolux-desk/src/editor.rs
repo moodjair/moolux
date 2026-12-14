@@ -416,6 +416,7 @@ impl App for Editor {
     fn draw(&mut self, c: &mut Canvas) {
         c.fill(0, 0, c.w, c.h, ui::FIELD);
         c.fill(0, 0, c.w, BAR_H, ui::BAR);
+        ui::spot(Rect { x: 0, y: BAR_H, w: c.w, h: c.h - BAR_H - 24 }, ui::Cursor::Text);
         for (r, label) in buttons().into_iter().zip(BUTTONS) {
             ui::button(c, r, label, ui::BUTTON);
         }

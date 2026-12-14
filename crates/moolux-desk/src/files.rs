@@ -1561,6 +1561,9 @@ impl App for Files {
             if y + SIDE_ROW > h - STATUS_H {
                 break;
             }
+            if !matches!(row, Side::Heading(_)) {
+                ui::spot(Rect { x: 4, y, w: SIDE - 9, h: SIDE_ROW }, ui::Cursor::Hand);
+            }
             match &row {
                 Side::Heading(t) => c.text(10, y + 6, t, ui::DIM),
                 _ => {
@@ -1596,6 +1599,9 @@ impl App for Files {
         c.fill(0, 0, w, TOOL_H, ui::BAR);
         c.fill(0, TOOL_H - 1, w, 1, ui::BACK);
         let t = self.toolbar();
+        for r in t.nav.iter().chain(&t.views).chain([&t.find]).copied().chain(self.crumb_rects().into_iter().map(|c| c.0)) {
+            ui::spot(r, ui::Cursor::Hand);
+        }
         let can = [!self.tab().past.is_empty(), !self.tab().future.is_empty(), dir.parent().is_some(), true];
         for (k, r) in t.nav.iter().enumerate() {
             ui::button(c, *r, "", ui::BUTTON);

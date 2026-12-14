@@ -52,7 +52,7 @@
   - In `crates/moolux-desk/src/editor.rs`: add `Ctrl+Left` / `Ctrl+Right` word jump, `Ctrl+Y` / `Ctrl+Shift+Z` Redo stack, and triple-click whole-line selection.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-07] Dynamic Mouse Cursor Shapes (`TEXT` / `HAND`) & Button Hover/Pressed States (`moolux-desk`)**
+- [x] **[Q-07] Dynamic Mouse Cursor Shapes (`TEXT` / `HAND`) & Button Hover/Pressed States (`moolux-desk`)**
   - Bind `wp_cursor_shape_manager_v1` in `crates/moolux-desk/src/app.rs` and add `fn cursor(&self, x: i32, y: i32) -> CursorShape` on `trait App` so native MooLux apps switch to I-beam (`Text`) over editable text (`editor.rs`, `term.rs`, text inputs) and pointing finger (`Pointer`/`HAND`) over clickable buttons/links/sidebar items (compositor panel/dock/menus in `server.rs` should also show `cursors::HAND` on hover).
   - Enhance `ui::button` (and titlebar `[–]` `[□]` `[×]` buttons in `server.rs`, highlighting `[×]` in `ui::WARN` red on hover) with subtle hover-lighten and pressed-darken visual feedback.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.

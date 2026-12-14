@@ -130,6 +130,7 @@ impl App for Terminal {
 
     fn draw(&mut self, c: &mut Canvas) {
         c.fill(0, 0, c.w, c.h, BG);
+        ui::spot(ui::Rect { x: 0, y: 0, w: c.w, h: c.h }, ui::Cursor::Text);
         let first = self.grid.history.len() - self.back.min(self.grid.history.len());
         for row in 0..self.rows {
             for col in 0..self.cols {

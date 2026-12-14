@@ -1,8 +1,9 @@
 //! Buttons and the colours the applications share.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::Mutex;
 
-use crate::canvas::{glyph_w, text_width, Canvas, GLYPH_H};
+use crate::canvas::{glyph_w, mix, text_width, Canvas, GLYPH_H};
 
 /// How long the caret stays lit, and dark.
 pub const BLINK: std::time::Duration = std::time::Duration::from_millis(500);
@@ -132,6 +133,7 @@ impl TextInput {
     /// Paint the text from (x, y) in at most `room` cells, with the caret if the field has
     /// the keyboard. A secret is shown as stars.
     pub fn draw(&self, c: &mut Canvas, (x, y): (i32, i32), room: usize, text: &str, secret: bool, typing: bool) {
+        spot(Rect { x: x - 6, y: y - 4, w: room as i32 * glyph_w() + 12, h: GLYPH_H + 8 }, Cursor::Text);
         let chars: Vec<char> = text.chars().map(|ch| if secret { '*' } else { ch }).collect();
         let from = self.from(&chars, room.max(1));
         let mut shown = String::new();
@@ -226,7 +228,62 @@ impl Rect {
     }
 }
 
+/// What the pointer looks like over something.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Cursor {
+    #[default]
+    Arrow,
+    /// Over text that can be typed into or selected.
+    Text,
+    /// Over what a click acts on.
+    Hand,
+}
+
+static POINTER: (AtomicI32, AtomicI32) = (AtomicI32::new(-1), AtomicI32::new(-1));
+static PRESSED: AtomicBool = AtomicBool::new(false);
+/// The places drawn since `forget_spots` where the pointer changes, the topmost last.
+static SPOTS: Mutex<Vec<(Rect, Cursor)>> = Mutex::new(Vec::new());
+
+fn spots() -> std::sync::MutexGuard<'static, Vec<(Rect, Cursor)>> {
+    SPOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Where the pointer is and whether its button is down, for the hover and pressed looks.
+/// (-1, -1) when it is elsewhere.
+pub fn set_pointer((x, y): (i32, i32), pressed: bool) {
+    POINTER.0.store(x, Ordering::Relaxed);
+    POINTER.1.store(y, Ordering::Relaxed);
+    PRESSED.store(pressed, Ordering::Relaxed);
+}
+
+/// Note a place where the pointer changes; to be called while drawing.
+pub fn spot(r: Rect, cursor: Cursor) {
+    spots().push((r, cursor));
+}
+
+pub fn forget_spots() {
+    spots().clear();
+}
+
+/// The topmost place noted at a point, by its number and cursor.
+pub fn spot_at(x: i32, y: i32) -> Option<(usize, Cursor)> {
+    spots().iter().enumerate().rev().find(|(_, (r, _))| r.has(x, y)).map(|(i, &(_, c))| (i, c))
+}
+
+/// A button's colour: lighter under the pointer, darker while pressed.
+fn shaded(r: Rect, colour: u32) -> u32 {
+    if !r.has(POINTER.0.load(Ordering::Relaxed), POINTER.1.load(Ordering::Relaxed)) {
+        colour
+    } else if PRESSED.load(Ordering::Relaxed) {
+        mix(colour, 0x000000, 60)
+    } else {
+        mix(colour, 0xffffff, 28)
+    }
+}
+
 pub fn button(c: &mut Canvas, r: Rect, label: &str, colour: u32) {
+    let colour = shaded(r, colour);
+    spot(r, Cursor::Hand);
     c.round(r.x, r.y, r.w, r.h, 4, BORDER);
     c.round(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 3, colour);
     let width = crate::canvas::text_width(label);
@@ -540,6 +597,23 @@ pub fn icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
 #[cfg(test)]
 mod input_tests {
     use super::*;
+
+    #[test]
+    fn buttons_shade_and_change_the_pointer() {
+        let mut px = vec![0u32; 100 * 40];
+        let mut c = Canvas { px: &mut px, w: 100, h: 40 };
+        let r = Rect { x: 10, y: 5, w: 60, h: 24 };
+        set_pointer((-1, -1), false);
+        assert_eq!(shaded(r, BUTTON), BUTTON);
+        set_pointer((20, 10), false);
+        assert!(shaded(r, BUTTON) > BUTTON);
+        set_pointer((20, 10), true);
+        assert!(shaded(r, BUTTON) < BUTTON);
+        button(&mut c, r, "", BUTTON);
+        assert_eq!(spot_at(20, 10).map(|s| s.1), Some(Cursor::Hand));
+        assert_eq!(spot_at(0, 0), None);
+        set_pointer((-1, -1), false);
+    }
 
     #[test]
     fn the_caret_moves_and_edits_in_the_middle() {
