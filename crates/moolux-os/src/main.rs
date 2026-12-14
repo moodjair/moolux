@@ -14,6 +14,7 @@ mod crypt;
 mod curl;
 mod install;
 mod pkg;
+mod power;
 mod share;
 mod slots;
 mod updater;
@@ -82,6 +83,8 @@ fn main() {
         Some("crypt-open") => dmcrypt::open_cli(rest),
         Some("mount-ext") => disk::mount_ext_cli(rest),
         Some("eject") => disk::eject_cli(rest),
+        Some("suspend") => power::suspend(),
+        Some("power") => power::power_cli(rest),
         Some("share") => share::run(rest),
         Some("usb-data") => usb::run(rest),
         Some("rollback") => slots::rollback(),

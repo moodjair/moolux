@@ -8,7 +8,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const EV_KEY: u16 = 1;
+const EV_SW: u16 = 5;
 const KEY_POWER: u16 = 116;
+const SW_LID: u16 = 0;
 
 /// Hardware watchdog handle (`/dev/watchdog` or `/dev/watchdog0`).
 pub struct Watchdog {
@@ -49,7 +51,7 @@ impl Watchdog {
     }
 }
 
-/// Inspect a raw 24-byte `struct input_event` on 64-bit Linux.
+/// Inspect a raw 24-byte `struct input_event` on 64-bit Linux for `KEY_POWER` press.
 pub fn is_power_key_press(ev: &[u8]) -> bool {
     if ev.len() < 24 {
         return false;
@@ -58,6 +60,17 @@ pub fn is_power_key_press(ev: &[u8]) -> bool {
     let code = u16::from_ne_bytes([ev[18], ev[19]]);
     let value = i32::from_ne_bytes([ev[20], ev[21], ev[22], ev[23]]);
     kind == EV_KEY && code == KEY_POWER && value == 1
+}
+
+/// Inspect a raw 24-byte `struct input_event` on 64-bit Linux for laptop `SW_LID` close.
+pub fn is_lid_close_event(ev: &[u8]) -> bool {
+    if ev.len() < 24 {
+        return false;
+    }
+    let kind = u16::from_ne_bytes([ev[16], ev[17]]);
+    let code = u16::from_ne_bytes([ev[18], ev[19]]);
+    let value = i32::from_ne_bytes([ev[20], ev[21], ev[22], ev[23]]);
+    kind == EV_SW && code == SW_LID && value == 1
 }
 
 /// Spawn a lightweight background thread watching `/dev/input/event*` for `KEY_POWER`.
@@ -82,6 +95,13 @@ pub fn spawn_power_button_listener(shutdown_flag: &'static AtomicI32) {
                             eprintln!("[init] KEY_POWER pressed, shutting down...");
                             shutdown_flag.store(libc::SIGUSR2, Ordering::SeqCst);
                             return;
+                        }
+                        if is_lid_close_event(&buf) && fs::metadata("/run/moolux.nosuspend").is_err() {
+                            eprintln!("[init] lid closed, suspending...");
+                            let _ = std::process::Command::new("/bin/moolux")
+                                .arg("suspend")
+                                .env("PATH", "/bin")
+                                .status();
                         }
                     }
                 }
@@ -134,5 +154,11 @@ mod tests {
         // Key release (value = 0) should not trigger shutdown.
         ev[20..24].copy_from_slice(&0i32.to_ne_bytes());
         assert!(!is_power_key_press(&ev));
+
+        let mut lid = [0u8; 24];
+        lid[16..18].copy_from_slice(&EV_SW.to_ne_bytes());
+        lid[18..20].copy_from_slice(&SW_LID.to_ne_bytes());
+        lid[20..24].copy_from_slice(&1i32.to_ne_bytes());
+        assert!(is_lid_close_event(&lid));
     }
 }

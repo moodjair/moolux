@@ -420,6 +420,7 @@ fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
     let mut confirming = rescue;
     let mut wireless: Option<Child> = None;
     let mut bluetooth: Option<Child> = None;
+    let mut mdns: Option<Child> = None;
     let mut sshd: Option<Child> = (!rescue).then(|| spawn_service("/bin/sshd")).flatten();
     numlock_on();
     let mut shell: Option<Child> = spawn_console_shell();
@@ -456,6 +457,9 @@ fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
         if bluetooth.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
             bluetooth = None;
         }
+        if mdns.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
+            mdns = None;
+        }
 
         reap_zombies();
         bootlog.tick();
@@ -477,6 +481,11 @@ fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
             }
             if services.is_none() {
                 services = spawn_service("/bin/svcd");
+            }
+            if mdns.is_none() && fs::metadata("/bin/netctl").is_ok() {
+                mdns = quiet(oom_score(&mut command("/bin/netctl"), OOM_HELPER).arg("mdns").env("PATH", "/bin"), "mdns")
+                    .spawn()
+                    .ok();
             }
             // Keep or give up a freshly installed update (does nothing otherwise).
             if !confirming {
