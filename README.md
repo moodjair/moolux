@@ -65,4 +65,4 @@ python3 tests/desktop.py     # Automated GUI desktop + compositor tests
 
 ## License
 
-MooLux OS is dual-licensed under **MIT** and **Apache-2.0** (see [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)).
+MooLux OS is licensed under the **MIT License** (see [LICENSE](LICENSE) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)).

@@ -1,104 +1,75 @@
-# MooLux OS — Architecture & Design
+# MooLux OS 7.0 — Architecture & Design
 
-This document defines the technical design for MooLux OS before implementation begins. All contributors (human and AI) should follow these design decisions unless explicitly revised.
+This document describes the architecture of **MooLux OS 7.0**, an `x86_64` desktop, server, and router OS whose entire native userspace is written in pure Rust (`x86_64-unknown-linux-musl`).
 
 ---
 
 ## 1. Core Design Principles
 
-1. **Pure-Rust Userspace:**
-   - Every executable in `initramfs.cpio.gz` is compiled from Rust using the `x86_64-unknown-linux-musl` target as a statically linked binary (`-C target-feature=+crt-static` / musl default).
-   - **Zero C userspace tools:** Do not include BusyBox, glibc, `sh`/`bash`, `iproute2`, `iptables`, or `systemd`.
-   - **Direct kernel interaction:** Use Rust syscall wrappers (e.g., `rustix` or `nix`) and Netlink crates (e.g., `rtnetlink`, `netlink-packet-route`) rather than shelling out.
+1. **100% Pure-Rust Native Userspace:**
+   - Every core binary in `initramfs` is statically linked (`static-pie`) against `x86_64-unknown-linux-musl` with zero BusyBox, zero GNU Coreutils, zero glibc, and zero systemd.
+   - Userspace interacts directly with the Linux kernel via syscalls (`rustix` / `libc`), Netlink (`rtnetlink`, `nl80211`, `nfnetlink`, `genetlink` WireGuard), DRM/KMS, ALSA, and `evdev`.
 2. **Two-Artifact Boot Model:**
-   - `bzImage`: Minimal Linux kernel for `x86_64`.
-   - `initramfs.cpio.gz`: Compressed cpio archive (`newc` format) containing `/init` (PID 1) and supporting binaries/directories.
-3. **Fail-Safe PID 1:**
-   - In Linux, if PID 1 exits, the kernel panics (`Attempted to kill init!`).
-   - `/init` must handle panics/errors gracefully, reap orphaned child processes (`waitpid(-1, WNOHANG)` on `SIGCHLD`), and only terminate via explicit `reboot(RB_POWER_OFF)` / `reboot(RB_AUTOBOOT)` syscalls.
+   - `bzImage`: Mainline Alpine `virt` (QEMU/server) or `lts` (desktop/laptop hardware + firmware) Linux kernel.
+   - `initramfs.cpio.gz`: `zstd`-compressed (or `gzip` fallback) cpio `newc` rootfs containing `/init` and all native Rust binaries.
+3. **Fail-Safe PID 1 & A/B OTA:**
+   - `/init` (`moolux-init`) never exits normally, reaps orphaned children, runs a hardware `/dev/watchdog`, handles `KEY_POWER` / `SW_LID`, and shuts down via `reboot(2)`.
+   - Installed systems use dual A/B root/kernel slots with automatic rollback if a new slot fails health verification, plus optional `--alongside` dual-boot and `--encrypt` (`dm-crypt` AES-XTS) personal storage.
 
 ---
 
 ## 2. Boot & PID 1 Lifecycle (`moolux-init`)
 
-When the Linux kernel finishes hardware initialization and unpacks `initramfs.cpio.gz` into tmpfs, it executes `/init` as PID 1.
-
 ```text
-Kernel boots
+Kernel boots (bzImage + initramfs)
   └── execve("/init") as PID 1
-        ├── 1. Mount virtual filesystems:
-        │      - devtmpfs -> /dev
-        │      - proc     -> /proc
-        │      - sysfs    -> /sys
-        │      - tmpfs    -> /run, /tmp
-        │      - devpts   -> /dev/pts (optional, for PTYs)
-        ├── 2. Initialize console & logging (dmesg / kmsg / serial ttyS0)
-        ├── 3. Apply kernel sysctl parameters via /proc/sys/*
-        │      - e.g., net.ipv4.ip_forward = 1
-        ├── 4. Bring up network interfaces & routing via Netlink
-        │      - lo (127.0.0.1/8)
-        │      - eth0 / eth1 (static or DHCP)
-        ├── 5. Apply firewall / NAT rules (Netfilter / nftables)
-        ├── 6. Start & supervise background services (DHCP, DNS, etc.)
-        └── 7. Run interactive console shell (moolux-sh) & reap loop
+        ├── 1. Mount devtmpfs (/dev), proc (/proc), sysfs (/sys), tmpfs (/run, /tmp), devpts
+        ├── 2. Early-boot /dev/fb0 splash (GUI mode) & rotating boot log (/var/log/boot.log)
+        ├── 3. Unlock encrypted /data (dm-crypt) if configured, mount persistent storage & zram swap
+        ├── 4. Apply kernel sysctls (/proc/sys/*) & firewall rules (/bin/netctl firewall apply)
+        ├── 5. Start & supervise daemons: svcd, sshd, netctl mdns, wifi daemon, bt daemon, router daemon
+        ├── 6. Arm /dev/watchdog, spawn KEY_POWER / SW_LID monitor, run `moolux confirm`
+        └── 7. Launch desktop (`desk`) or console shell (`moolux-sh`) + reap loop
 ```
-
-### PID 1 Responsibilities
-- **Mount setup:** Create mountpoint directories if missing (`0755`) and call `mount(2)` directly.
-- **Zombie reaping:** Install a `SIGCHLD` handler or loop with `waitpid` so background services and shell subcommands never become zombies.
-- **Clean shutdown:** Catch `SIGTERM`/`SIGINT` or handle shell `poweroff`/`reboot` commands by sending `SIGTERM` to supervised children, syncing filesystems (`sync()`), and calling `reboot(2)`.
 
 ---
 
-## 3. Userspace Components (Cargo Workspace)
-
-To keep binaries small and modular, the userspace will be organized as a Cargo workspace under `crates/`:
+## 3. Cargo Workspace (`crates/`)
 
 | Crate | Binary / Role | Key Responsibilities |
 | :--- | :--- | :--- |
-| `moolux-init` | `/init` (PID 1) | Mounts, sysctl, signal handling, zombie reaping, service supervision, launching shell. |
-| `moolux-net` | Library + CLI (`netctl`) | Netlink (`rtnetlink`) link up/down, IP assignment, routing table, and nftables NAT. |
-| `moolux-sh` | `/bin/sh` (or built-in) | Minimal interactive REPL for diagnostics (`ls`, `cat`, `ps`, `ip`, `dmesg`, `poweroff`, `reboot`). |
-| `moolux-dhcp` | Service (Phase 4) | Pure-Rust DHCP client (WAN) and DHCPv4 server (LAN). |
-| `moolux-dns` | Service (Phase 4) | Lightweight UDP/TCP DNS forwarder and local cache. |
-
-> **Design Note:** Early phases (Phase 1–2) can either keep `moolux-sh` as a separate binary in `/bin/` or compile it as a multi-call / built-in module inside `/init` to keep the initial `initramfs` ultra-simple.
-
----
-
-## 4. Kernel Configuration (`bzImage`)
-
-The kernel should be kept minimal for fast compilation and small image size, while supporting both QEMU and common `x86_64` hardware:
-
-- **Core:** 64-bit (`CONFIG_64BIT`), `CONFIG_BLK_DEV_INITRD`, `CONFIG_RD_GZIP`, `CONFIG_DEVTMPFS`, `CONFIG_DEVTMPFS_MOUNT`, `CONFIG_TMPFS`, `CONFIG_PROC_FS`, `CONFIG_SYSFS`.
-- **Console / TTY:** `CONFIG_SERIAL_8250`, `CONFIG_SERIAL_8250_CONSOLE`, `CONFIG_TTY`, `CONFIG_VT` (for QEMU `-nographic` via `ttyS0` and VGA `tty0`).
-- **QEMU & Virtualization:** `CONFIG_VIRTIO_PCI`, `CONFIG_VIRTIO_NET`, `CONFIG_VIRTIO_BLK`, `CONFIG_E1000`, `CONFIG_E1000E`.
-- **Bare-Metal x86_64 NICs & Storage (later phases):** Intel (`igb`, `ixgbe`), Realtek (`r8169`), NVMe, AHCI, USB host/storage.
-- **Networking & Router Features:** `CONFIG_NET`, `CONFIG_INET`, `CONFIG_NETLINK_DIAG`, `CONFIG_IP_MULTICAST`, `CONFIG_IP_ADVANCED_ROUTER`, `CONFIG_NETFILTER`, `CONFIG_NF_TABLES`, `CONFIG_NF_TABLES_IPV4`, `CONFIG_NFT_NAT`, `CONFIG_NFT_MASQ`.
+| `moolux-init` | `/init` (PID 1) | Mounts, splash, `dm-crypt` unlock, watchdog, `KEY_POWER`/`SW_LID`, service supervision. |
+| `moolux-desk` | `desk` | Pure-Rust DRM/KMS Wayland compositor, Classic/Modern shell, Files, Terminal, Editor, Viewer, Settings, Software store, VNC remote. |
+| `moolux-os` | `moolux` | A/B slot manager, signed OTA updater (`check`/`apply`/`auto`), `--alongside` GPT installer, `pkg`/`dev`, `share`, `mtp`, `print`, `web`, `sensors`, `doctor`, `bench`, `metrics`, `battery`, `suspend`. |
+| `moolux-sh` | `/bin/sh` + applets | POSIX shell + 100+ pure-Rust coreutils (`ls`, `grep`, `awk`, `sed`, `base64`, `md5sum`, `sha256sum`, `hexdump`, `tree`, `dig`, `xdg-open`, `nano`, `vi`, `mc`, `top`). |
+| `moolux-net` | `netctl` | Netlink link/IP/route, DHCP client/server (static leases), DNS forwarder/cache, mDNS (`.local`), WireGuard (`wg` + QR export), nftables firewall/NAT, `wol`. |
+| `moolux-wifi` | `wifi` | Pure-Rust `nl80211` WPA2/WPA3-SAE/EAP supplicant, captive portal detection, daemon. |
+| `moolux-bt` | `bt` | Pure-Rust Bluetooth MGMT, L2CAP, SDP, A2DP/HFP audio, HOGP HID daemon. |
+| `moolux-sound` | `sound` | Pure-Rust ALSA mixer, PCM playback/capture, device switching, volume control. |
+| `moolux-picture` | Library | Pure-Rust PNG, JPEG, GIF, BMP, and Netpbm (`PPM`/`PGM`) decoders + PNG encoder. |
+| `moolux-sshd` | `sshd`, `ssh` | Pure-Rust SSH server & client with Ed25519 key auth and SFTP. |
+| `moolux-svc` | `svcd`, `service` | Service supervisor, timers, and log management. |
+| `moolux-box` | `box` | Lightweight Linux namespace/pivot_root containers. |
+| `moolux-su` | `su`, `sudo` | Privilege escalation with seccomp BPF `TIOCSTI`/`TIOCLINUX` hardening (`x86_64` & `aarch64`-ready). |
+| `moolux-ntp` | `ntp` | SNTP time synchronization. |
+| `moolux-fetch` | Library | Pure-Rust HTTPS/TLS (`rustls`) downloader. |
+| `moolux-health` | Library | zram swap & system health checks. |
+| `moolux-users` | Library | `/etc/passwd`, `/etc/group`, Argon2 password hashing. |
 
 ---
 
-## 5. Build & Boot Pipeline (Target Design)
+## 4. Build & Test Pipeline
 
-1. **Compile Rust userspace:**
-   ```bash
-   cargo build --release --target x86_64-unknown-linux-musl
-   ```
-2. **Assemble `initramfs` staging directory:**
-   - Copy `/init` (and any `/bin/*` binaries) into `build/rootfs/`.
-   - Create base directories: `proc`, `sys`, `dev`, `run`, `tmp`, `etc`.
-   - Ensure `/init` has executable permissions (`chmod 0755`).
-3. **Package `initramfs.cpio.gz`:**
-   ```bash
-   (cd build/rootfs && find . -print0 | cpio --null -ov --format=newc | gzip -9) > build/initramfs.cpio.gz
-   ```
-4. **Boot in QEMU:**
-   ```bash
-   qemu-system-x86_64 \
-     -kernel build/bzImage \
-     -initrd build/initramfs.cpio.gz \
-     -nographic \
-     -m 256M \
-     -append "console=ttyS0 quiet"
-   ```
-   *(Remove `quiet` during early debugging to see full kernel boot logs.)*
+```bash
+# Fetch kernel + modules (use KERNEL_FLAVOR=lts for real PCs)
+./scripts/fetch-kernel.sh
+
+# Build static musl binaries & pack initramfs (zstd)
+./scripts/build-initramfs.sh
+
+# Boot in QEMU
+./scripts/run-qemu.sh
+
+# Run workspace unit + host + QEMU tests
+./tests/run.sh
+```
