@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-45]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-50]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -18,7 +18,8 @@
 > | **R3** | `[Q-34]` | `[Q-27]`–`[Q-34]` touchpad, 2-in-1, universal drivers, dual-boot, multi-monitor/OOBE, MTP/LICENSE, multi-tab terminal, tidy GRUB menu | Laptop work; needs the Lenovo Gen 9 2-in-1 for a real test. |
 > | **R4** | `[Q-39]` | `[Q-35]`–`[Q-39]` ArtCraft TLS fix, persistent `mmap` + `memcpy` + occlusion culling, micro-animations, rounded corners + cached frosted blur, `Super+Space` launcher, OSD pill & `Super+V` clipboard | Final visual polish & compositor speedups before public release. |
 > | **R5** | `[Q-44]` | `[Q-40]`–`[Q-44]` idle inhibit/Caffeine, fractional scaling (`125%`/`150%`/`175%`), `xdg_activation_v1`, interactive drag-box region screenshot, Quick Settings grid & smart window memory/dock pin | Laptop HiDPI & daily-driver Wayland protocol polish. |
-> | **Final** | `[Q-45]` | clean ISOs + bundle + `SHA256SUMS-7.0.0` | Public release. |
+> | **R6** | `[Q-49]` | `[Q-45]`–`[Q-49]` intellihide dock + window Exposé, power profiles + `tasks` sparklines/thermal, `edit`/`view`/`files` Quick Look upgrades, hardware media keys, `Super+.` emoji/symbol picker | Power efficiency, built-in app polish & daily workflow speed. |
+> | **Final** | `[Q-50]` | clean ISOs + bundle + `SHA256SUMS-7.0.0` | Public release. |
 >
 > Small, safe exception: ship earlier if a security or boot-breaking fix lands.
 
@@ -252,8 +253,33 @@
   - Allow right-clicking Dock/Taskbar app icons to **Pin to Dock / Unpin** and drag-to-reorder pinned favorites in `modern` and `classic` layouts.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-45] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
-  - Once `[Q-01]`–`[Q-44]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
+- [ ] **[Q-45] Intellihide / Auto-Hide Floating Dock & Window Exposé Overview (`Super+Tab` / Hot Corner) (`moolux-desk`)**
+  - Add an **Intellihide / Auto-Hide Dock** option in Settings → Screen (`dock_hide=never|intellihide|always`) for `modern` layout in `crates/moolux-desk/src/server/shell.rs` and `server.rs` so the dock smoothly hides when overlapped by a maximized/active window and reveals when the pointer hits the bottom screen edge.
+  - Add a **Window Exposé / Overview** mode (`Super+Tab` or top-left hot corner) rendering live scaled thumbnails of all open windows on the current workspace in a clean grid (click to focus, `[×]` to close, `Esc` to dismiss).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-46] Power Profiles (`Power Saver` / `Balanced` / `Performance`) & Live Sparklines/Thermal Monitor in `desk tasks` (`moolux-desk`)**
+  - Read and switch Linux power profiles via `/sys/firmware/acpi/platform_profile` and `/sys/devices/system/cpu/cpufreq/policy*/energy_performance_preference` (fallback cleanly when unsupported), exposing **Power Saver / Balanced / Performance** in Quick Settings and Settings → Power.
+  - Enhance `crates/moolux-desk/src/tasks.rs` with lightweight real-time sparkline graphs for CPU%, RAM%, Network RX/TX throughput, and CPU package temperature (`/sys/class/thermal/thermal_zone*` / `hwmon`).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-47] Built-in Daily App Upgrades: `desk edit` Tabs & Syntax Highlighting, `desk view` WebP/GIF/Rotate & `desk files` Quick Look (`moolux-desk`)**
+  - In `crates/moolux-desk/src/editor.rs`: add multi-tab editing (`Ctrl+T` / `Ctrl+W`), toggleable line numbers gutter, and lightweight keyword/comment/string syntax highlighting for `.rs`, `.sh`, `.py`, `.json`, `.toml`, `.yaml`, `.md`, and `.conf`.
+  - In `crates/moolux-desk/src/viewer.rs` (and `moolux-picture`): add WebP and GIF decoding support alongside PNG/JPEG, 90° clockwise/counter-clockwise rotation, Fit-to-Window / 1:1 zoom toggle, and image resolution/size overlay.
+  - In `crates/moolux-desk/src/files.rs`: add macOS-style **Quick Look** (`Spacebar` on selected image, text file, or PDF opens an instant centered preview popup; press `Space` or `Esc` to close).
+  - *Verify:* `cargo test -p moolux-desk -p moolux-picture --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-48] Hardware Media Keys (`Play`/`Pause`/`Next`/`Prev`) & Optional Desktop Sound Effects (`moolux-desk` & `moolux-sound`)**
+  - Handle keyboard and Bluetooth headset media keys (`KEY_PLAYPAUSE`, `KEY_NEXTSONG`, `KEY_PREVIOUSSONG`, `KEY_STOPCD`) in `crates/moolux-desk/src/server.rs` to control active `desk play` playback (and forward to focused media windows).
+  - Add optional subtle synthesized UI sound feedback (notification ping, USB device plug-in/unplug chime, volume tick) toggleable in Settings → Sound (`sounds=on|off`).
+  - *Verify:* `cargo test -p moolux-desk -p moolux-sound --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-49] Emoji & Technical Symbol Picker (`Super+.`) (`moolux-desk`)**
+  - Add a lightweight floating searchable picker triggered by `Super+.` (`crates/moolux-desk/src/server/`) containing common symbols (`✓`, `×`, `→`, `←`, `•`, `°`, `±`, `≈`, `€`, `£`, `¥`) and popular emoji categories; selecting an item inserts/copies it immediately into the focused window.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-50] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - Once `[Q-01]`–`[Q-49]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 ---
 
