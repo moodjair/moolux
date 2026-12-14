@@ -14,7 +14,7 @@ MooLux pairs a mainline Alpine LTS/Virt Linux kernel (`bzImage`) with a single s
 
 - **Pure-Rust Userspace (`x86_64-unknown-linux-musl`):** PID 1 (`/init`), Wayland desktop & compositor (`moolux-desk`), POSIX shell + 100+ coreutils/TUI tools (`moolux-sh`, `nano`, `mc`, `top`, `vi`), networking & NAT router (`moolux-net`, `moolux-wifi`), Bluetooth/audio (`moolux-bt`, `moolux-sound`), SSH server/client (`moolux-ssh`), service supervisor (`svcd`), and rootless Linux containers (`box`).
 - **Desktop & Server Editions:**
-  - **MooLux Desktop (`EDITION=gui`):** Hardware-accelerated DRM/KMS Wayland compositor with Classic (Cinnamon-style) & Modern (GNOME/COSMIC-style) layouts, file manager, multi-tab terminal, Software store, Settings, and optional sandboxed browser/app add-ons (Chromium, Chrome, ArtCraft, VS Code).
+  - **MooLux Desktop (`EDITION=gui`):** Hardware-accelerated DRM/KMS Wayland compositor with Classic (Cinnamon-style) & Modern (GNOME/COSMIC-style) layouts, file manager, multi-tab terminal (`Ctrl+Shift+T`, `Ctrl+Shift+F` search, `Ctrl` `+`/`-` zoom), dark/light/automatic/high-contrast themes, Software store with search, Settings (including sound device choice: `sound output|input`), and optional sandboxed browser/app add-ons (Chromium, Chrome, ArtCraft, VS Code).
   - **MooLux CLI (`EDITION=cli`):** Lightweight ~40 MB server & router appliance with `svcd`, `box` containers, WireGuard VPN, mDNS (`.local`), NAT/firewall, DHCP/DNS, and key-only SSH.
 - **Safe Updates & Dual-Boot:** A/B boot slots with automatic rollback on failed boot, `moolux update` signed OTA bundles, optional `--alongside` GPT dual-boot, and `--encrypt` `dm-crypt` AES-XTS personal data encryption.
 

@@ -65,6 +65,10 @@ pub trait App {
     fn fd(&self) -> Option<RawFd> {
         None
     }
+    /// The same, for an application with several of them.
+    fn fds(&self) -> Vec<RawFd> {
+        self.fd().into_iter().collect()
+    }
     /// Returns whether the window has to be drawn again.
     fn ready(&mut self) -> bool {
         false
@@ -696,9 +700,9 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
             wait = if wait < 0 { 500 } else { wait.min(500) };
         }
         let drop_fd = reading.as_ref().map_or(-1, |r| r.file.as_raw_fd());
-        let mut fds = [read.connection_fd().as_raw_fd(), app.fd().unwrap_or(-1), drop_fd].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
-        // SAFETY: three valid pollfd; a negative one is ignored.
-        unsafe { libc::poll(fds.as_mut_ptr(), 3, wait) };
+        let mut fds: Vec<libc::pollfd> = [read.connection_fd().as_raw_fd(), drop_fd].into_iter().chain(app.fds()).map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
+        // SAFETY: the pollfds are valid; a negative one is ignored.
+        unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, wait) };
         let heard = fds[0].revents != 0;
         if heard {
             later(read.read().map(drop)).map_err(|x| format!("the desktop went away: {}", x))?;
@@ -712,7 +716,7 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
                 s.held = Some((code, Instant::now() + Duration::from_millis(33)));
             }
         }
-        if fds[1].revents != 0 || app.tick().is_some() {
+        if fds[2..].iter().any(|f| f.revents != 0) || app.tick().is_some() {
             dirty |= app.ready();
         }
         // A change of theme reaches open windows the next time something happens in them.

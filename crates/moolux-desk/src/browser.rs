@@ -119,7 +119,7 @@ pub fn run(url: Option<&str>, from: Option<&str>) -> Result<(), String> {
         // Under the desktop's launcher we are still root; the question is asked as the user.
         return match std::env::var("DESK_UID") {
             Ok(_) => ipc_setup(),
-            Err(_) => crate::term::run(Some("/bin/desk browser setup")),
+            Err(_) => crate::term::run(&["/bin/desk browser setup".to_string()]),
         };
     }
     // SAFETY: plain getter.

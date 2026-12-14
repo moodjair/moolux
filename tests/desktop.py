@@ -29,7 +29,8 @@ WORK = tempfile.mkdtemp(prefix='moolux-desktop-')
 SHOTS = os.environ.get('DESK_SHOTS', WORK)
 SOCKET = WORK + '/monitor.sock'
 KEYS = {' ': 'spc', '.': 'dot', '/': 'slash', '\n': 'ret', '-': 'minus', '>': 'shift-dot',
-        ':': 'shift-semicolon', '_': 'shift-minus', '&': 'shift-7', '=': 'equal', '"': 'shift-apostrophe'}
+        ':': 'shift-semicolon', '_': 'shift-minus', '&': 'shift-7', '=': 'equal', '"': 'shift-apostrophe',
+        '$': 'shift-4', '!': 'shift-1', '(': 'shift-9', ')': 'shift-0', '[': 'bracket_left', ']': 'bracket_right'}
 
 
 def png(width, height, rgb):
@@ -230,6 +231,13 @@ def desktop():
         key('ctrl-alt-left', wait=2)
         type_text('touch /tmp/back-on-1\n')
         expect(vm, 'workspaces: back on the first, the terminal has the keyboard', 'ls /tmp', 'back-on-1')
+        # A second tab with a shell of its own, then back to the first.
+        key('ctrl-shift-t', wait=3)
+        type_text('echo $$ > /tmp/tab-two\n', 3)
+        screen('term-tabs')
+        key('ctrl-shift-w', wait=2)
+        type_text('[ "$(cat /tmp/tab-two)" != $$ ] && touch /tmp/tabs-differ\n', 3)
+        expect(vm, 'terminal: a new tab runs a second shell and closes again', 'ls /tmp', 'tabs-differ')
         # Clipboard history: Super+V opens it over everything, Esc closes it.
         key('meta_l-v', wait=1.5)
         screen('clipboard-history')
