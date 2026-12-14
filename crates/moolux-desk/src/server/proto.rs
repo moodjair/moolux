@@ -63,6 +63,10 @@ pub struct Extra {
     pub bridged: Arc<Mutex<Option<SystemTime>>>,
     /// The clipboard file's time when the focused application was last given a selection.
     pub offered: Option<SystemTime>,
+    /// A screenshot the desktop holds on the clipboard, and since when; and where the
+    /// thread that packs one leaves it.
+    pub image: Option<(Arc<Vec<u8>>, SystemTime)>,
+    pub image_inbox: Arc<Mutex<Option<Vec<u8>>>>,
     pub primary: super::primary::Primary,
     /// Kept here, beside the clipboard, so that the compositor's state needs no new fields:
     /// the workspaces, the clipboard history and a drag in progress.
@@ -84,6 +88,7 @@ pub struct Positioner {
 pub enum OfferFrom {
     Source(wl_data_source::WlDataSource),
     File(String),
+    Image(Arc<Vec<u8>>),
 }
 
 impl State {
@@ -274,10 +279,15 @@ impl State {
             }
         }
         self.ext.selection = self.ext.selection.take().filter(|(s, _)| s.is_alive());
+        // A text copied after the screenshot takes its place.
+        if self.ext.image.as_ref().is_some_and(|(_, when)| changed.is_some_and(|t| t > *when && Some(t) != bridged)) {
+            self.ext.image = None;
+        }
         for device in self.ext.devices.iter().filter(|d| d.is_alive() && d.id().same_client_as(&focus.id())) {
             let (Some(client), Some(dh)) = (device.client(), device.handle().upgrade().map(DisplayHandle::from)) else { continue };
             let (from, mimes) = match (&self.ext.selection, &file) {
                 (Some((source, _)), _) => (OfferFrom::Source(source.clone()), source.data::<Mutex<Vec<String>>>().and_then(|m| m.lock().ok().map(|m| m.clone())).unwrap_or_default()),
+                _ if self.ext.image.is_some() => (OfferFrom::Image(self.ext.image.as_ref().map(|i| i.0.clone()).unwrap_or_default()), vec!["image/png".to_string()]),
                 (None, Some((path, ..))) if changed.is_some() => (OfferFrom::File(path.clone()), TEXT.iter().map(|s| s.to_string()).collect()),
                 _ => {
                     device.selection(None);
@@ -293,6 +303,17 @@ impl State {
         }
     }
 
+    /// Put a picture on the clipboard, held by the desktop itself.
+    pub(super) fn set_image(&mut self, png: Vec<u8>) {
+        if let Some((source, _)) = self.ext.selection.take() {
+            if source.is_alive() {
+                source.cancelled();
+            }
+        }
+        self.ext.image = Some((Arc::new(png), SystemTime::now()));
+        self.offer_selection();
+    }
+
     /// Before a key reaches an application: if one of ours copied meanwhile, tell it.
     pub(super) fn refresh_selection(&mut self) {
         let Some((path, ..)) = self.clip_path() else { return };
@@ -304,6 +325,7 @@ impl State {
 
     /// A client copied: keep it, and put the text where our own applications look.
     fn set_selection(&mut self, source: Option<wl_data_source::WlDataSource>) {
+        self.ext.image = None;
         if let Some((old, _)) = self.ext.selection.take() {
             if Some(&old) != source.as_ref() && old.is_alive() {
                 old.cancelled();
@@ -826,6 +848,13 @@ impl Dispatch<wl_data_offer::WlDataOffer, OfferFrom> for State {
             match from {
                 OfferFrom::Source(source) if source.is_alive() => source.send(mime_type, fd.as_fd()),
                 OfferFrom::Source(_) => {}
+                OfferFrom::Image(png) if mime_type == "image/png" => {
+                    let png = png.clone();
+                    std::thread::spawn(move || {
+                        let _ = std::fs::File::from(fd).write_all(&png);
+                    });
+                }
+                OfferFrom::Image(_) => {}
                 OfferFrom::File(path) => {
                     let path = path.clone();
                     std::thread::spawn(move || {

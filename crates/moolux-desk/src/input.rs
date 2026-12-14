@@ -27,7 +27,10 @@ pub enum Event {
     Move { dx: i32, dy: i32 },
     /// Absolute position, as fractions of the screen. `touch`: from a touch screen.
     Place { x: Option<f64>, y: Option<f64>, touch: bool },
+    /// Whole notches of a wheel, down positive (the remote screen, a finger's swipe).
     Wheel(i32),
+    /// A mouse's wheel or a touchpad, in 120ths of a notch: down and right positive.
+    Scroll { down: i32, right: i32 },
 }
 
 pub struct Device {
@@ -38,6 +41,10 @@ pub struct Device {
     /// before the place, so buttons wait for the place of the same report.
     place: (Option<f64>, Option<f64>),
     buttons: Vec<Event>,
+    /// The report's wheel movement: vertical and horizontal, in notches and in the finer
+    /// 120ths, which a device that has them sends beside the notches.
+    notches: [i32; 2],
+    fine: [i32; 2],
     /// A touch screen: its presses become taps, swipes and long presses.
     touch: bool,
 }
@@ -66,7 +73,7 @@ pub fn scan(found: &mut Vec<Device>) {
         // Keep the text console from receiving what is typed on the desktop.
         // SAFETY: a plain integer argument.
         unsafe { libc::ioctl(file.as_raw_fd(), EVIOCGRAB as _, 1) };
-        found.push(Device { number: n, file, abs, place: (None, None), buttons: Vec::new(), touch });
+        found.push(Device { number: n, file, abs, place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch });
     }
 }
 
@@ -111,7 +118,10 @@ impl Device {
             EV_KEY if code < 0x100 => out.push(Event::Key { code: code as u32, down: value != 0, repeat: value == 2 }),
             EV_REL if code == 0 => out.push(Event::Move { dx: value, dy: 0 }),
             EV_REL if code == 1 => out.push(Event::Move { dx: 0, dy: value }),
-            EV_REL if code == 8 => out.push(Event::Wheel(-value)),
+            EV_REL if code == 8 => self.notches[0] -= value,
+            EV_REL if code == 6 => self.notches[1] += value,
+            EV_REL if code == 11 => self.fine[0] -= value,
+            EV_REL if code == 12 => self.fine[1] += value,
             EV_ABS if code < 2 => {
                 let (min, max) = self.abs[code as usize];
                 if max > min {
@@ -130,6 +140,11 @@ impl Device {
                     out.push(Event::Place { x, y, touch: self.touch });
                 }
                 out.append(&mut self.buttons);
+                let (notches, fine) = (std::mem::take(&mut self.notches), std::mem::take(&mut self.fine));
+                let of = |k: usize| if fine[k] != 0 { fine[k] } else { notches[k] * 120 };
+                if (of(0), of(1)) != (0, 0) {
+                    out.push(Event::Scroll { down: of(0), right: of(1) });
+                }
             }
             _ => {}
         }
@@ -157,7 +172,7 @@ mod tests {
     #[test]
     fn a_touch_lands_where_it_is_reported() {
         let file = File::open("/dev/null").unwrap();
-        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), touch: false };
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false };
         let mut out = Vec::new();
         // A touch screen: "touched" first, then the place, then the end of the report.
         for (kind, code, value) in [(EV_KEY, 0x14a, 1), (EV_ABS, 0, 900), (EV_ABS, 1, 500), (EV_SYN, 0, 0)] {
@@ -171,12 +186,25 @@ mod tests {
     #[test]
     fn a_mouse_button_is_not_a_touch() {
         let file = File::open("/dev/null").unwrap();
-        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), touch: false };
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false };
         let mut out = Vec::new();
         for (kind, code, value) in [(EV_KEY, 0x110, 1), (EV_ABS, 0, 100), (EV_SYN, 0, 0)] {
             d.translate(kind, code, value, &mut out);
         }
         assert!(matches!(out[0], Event::Place { touch: false, .. }), "{:?}", out);
         assert!(matches!(out[1], Event::Button { code: 0x110, down: true, touch: false }), "{:?}", out);
+    }
+
+    #[test]
+    fn a_wheel_is_counted_once_in_its_finest_measure() {
+        let file = File::open("/dev/null").unwrap();
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false };
+        let mut out = Vec::new();
+        // A plain wheel down a notch and right a notch; then a fine one, a fifth of a notch
+        // up, and a whole one reported both ways.
+        for (kind, code, value) in [(EV_REL, 8, -1), (EV_REL, 6, 1), (EV_SYN, 0, 0), (EV_REL, 11, 24), (EV_SYN, 0, 0), (EV_REL, 8, -1), (EV_REL, 11, -120), (EV_SYN, 0, 0)] {
+            d.translate(kind, code, value, &mut out);
+        }
+        assert!(matches!(out[..], [Event::Scroll { down: 120, right: 120 }, Event::Scroll { down: -24, right: 0 }, Event::Scroll { down: 120, right: 0 }]), "{:?}", out);
     }
 }

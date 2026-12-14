@@ -259,6 +259,8 @@ struct State {
     tip: Option<tips::Tip>,
     /// The quiet spell for which the screen was already asked to lock.
     lock_asked: Option<Instant>,
+    /// What a fine wheel turned that does not yet make a notch.
+    wheel_rest: i32,
     /// When the caret of the open menu's search field last changed.
     blink: Instant,
     /// A finger or button is dragging the volume slider; when the level was last sent.
@@ -930,6 +932,19 @@ impl State {
                 data.extend_from_slice(&p.to_le_bytes());
             }
         }
+        if !self.greeting() {
+            let (pixels, inbox) = (data.clone(), self.ext.image_inbox.clone());
+            std::thread::spawn(move || {
+                // Stored as blue, green, red, unused.
+                let rgb: Vec<u8> = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+                let mut png = Vec::new();
+                if moolux_picture::encode_png(&mut png, w as u32, h as u32, &rgb).is_ok() {
+                    if let Ok(mut inbox) = inbox.lock() {
+                        *inbox = Some(png);
+                    }
+                }
+            });
+        }
         match session.command(&["save-png", &w.to_string(), &h.to_string()]).stdin(std::process::Stdio::piped()).spawn() {
             Ok(mut child) => {
                 if let Some(mut pipe) = child.stdin.take() {
@@ -1542,21 +1557,40 @@ impl State {
             }
             Event::Wheel(steps) => {
                 self.touch = false;
-                self.wheel(steps);
+                self.wheel(steps * 120, 0);
+            }
+            Event::Scroll { down, right } => {
+                self.touch = false;
+                self.wheel(down, right);
             }
         }
     }
 
-    fn wheel(&mut self, steps: i32) {
+    /// The wheel moved, in 120ths of a notch.
+    fn wheel(&mut self, down: i32, right: i32) {
+        // The desktop's own lists move by whole notches; fine wheels add up to them.
+        let steps = notches(&mut self.wheel_rest, down);
         // Over the speaker or an open popup, the wheel belongs to the panel.
-        if self.grid_wheel(steps) || self.panel_wheel(steps) {
+        if steps != 0 && (self.grid_wheel(steps) || self.panel_wheel(steps)) {
             self.dirty = true;
+            return;
+        }
+        let (x, y) = self.pointer;
+        if self.menu || self.popup.is_some() || self.on_shell(x, y) {
             return;
         }
         let time = self.time();
         if let Some(s) = self.inside.as_ref().filter(|s| s.is_alive()) {
             for p in self.pointers.iter().filter(|p| p.id().same_client_as(&s.id())) {
-                p.axis(time, wl_pointer::Axis::VerticalScroll, (steps * 15) as f64);
+                for (axis, v120) in [(wl_pointer::Axis::VerticalScroll, down), (wl_pointer::Axis::HorizontalScroll, right)] {
+                    if v120 == 0 {
+                        continue;
+                    }
+                    if p.version() >= 8 {
+                        p.axis_value120(axis, v120);
+                    }
+                    p.axis(time, axis, v120 as f64 * 15.0 / 120.0);
+                }
                 frame(p);
             }
         }
@@ -1635,7 +1669,7 @@ impl State {
                 // The pointer stays with the window being scrolled, as the finger does.
                 self.dirty = true;
                 if steps != 0 {
-                    self.wheel(steps);
+                    self.wheel(steps * 120, 0);
                 }
             }
             touch::Gesture::Drag => self.pointer_moved(),
@@ -2201,6 +2235,18 @@ fn blank_due(locked: bool, idle: u64, lock_after: Option<u64>) -> bool {
     }
 }
 
+/// The whole notches reached by `v120` more 120ths, keeping what is left over. Turning
+/// back drops the leftover, so that the first notch back is a full one.
+fn notches(rest: &mut i32, v120: i32) -> i32 {
+    if (*rest > 0) != (v120 > 0) {
+        *rest = 0;
+    }
+    *rest += v120;
+    let steps = *rest / 120;
+    *rest %= 120;
+    steps
+}
+
 /// Lay a colour over part of the picture, `alpha` of 256.
 fn tint(c: &mut Canvas, r: ui::Rect, colour: u32, alpha: u32) {
     let (w, h) = (c.w, c.h);
@@ -2616,7 +2662,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
     dh.create_global::<State, wl_compositor::WlCompositor, _>(4, ());
     dh.create_global::<State, wl_shm::WlShm, _>(1, ());
     dh.create_global::<State, wl_output::WlOutput, _>(2, ());
-    dh.create_global::<State, wl_seat::WlSeat, _>(5, ());
+    dh.create_global::<State, wl_seat::WlSeat, _>(8, ());
     dh.create_global::<State, xdg_wm_base::XdgWmBase, _>(3, ());
     proto::globals(&dh);
     osk::globals(&dh);
@@ -2668,6 +2714,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         hw_cursor: false,
         tip: None,
         lock_asked: None,
+        wheel_rest: 0,
         blink: Instant::now(),
         sliding: false,
         slid: Instant::now(),
@@ -2935,5 +2982,13 @@ mod tests {
         // Never to lock is never to darken either, until locked by hand.
         assert!(!blank_due(false, 100_000, Some(0)) && !blank_due(false, 100_000, None));
         assert!(blank_due(true, 300, Some(0)));
+    }
+
+    #[test]
+    fn fine_wheels_add_up_to_notches() {
+        let mut rest = 0;
+        assert_eq!([notches(&mut rest, 50), notches(&mut rest, 50), notches(&mut rest, 50)], [0, 0, 1]);
+        assert_eq!((rest, notches(&mut rest, -100), notches(&mut rest, -20)), (30, 0, -1));
+        assert_eq!(notches(&mut rest, 240), 2);
     }
 }

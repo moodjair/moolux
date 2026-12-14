@@ -2053,6 +2053,15 @@ impl App for Files {
         self.popup = Some(Popup { x, y, items });
     }
 
+    fn navigate(&mut self, forward: bool) {
+        (self.popup, self.typing) = (None, Typing::None);
+        if forward {
+            self.forward();
+        } else {
+            self.back();
+        }
+    }
+
     fn scroll(&mut self, steps: i32) {
         self.popup = None;
         if self.mods & 4 != 0 {

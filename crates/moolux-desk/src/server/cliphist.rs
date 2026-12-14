@@ -117,6 +117,10 @@ impl State {
             return;
         }
         self.ext.clips.take_inbox();
+        let shot = self.ext.image_inbox.lock().ok().and_then(|mut i| i.take());
+        if let Some(png) = shot {
+            self.set_image(png);
+        }
         if self.ext.clips.looked.is_some_and(|t| t.elapsed().as_millis() < 500) {
             return;
         }
@@ -165,6 +169,7 @@ impl State {
                 source.cancelled();
             }
         }
+        self.ext.image = None;
         if std::fs::write(&path, &text).is_ok() {
             let _ = std::os::unix::fs::chown(&path, Some(uid), Some(gid));
             self.ext.clips.seen = std::fs::metadata(&path).and_then(|m| m.modified()).ok();

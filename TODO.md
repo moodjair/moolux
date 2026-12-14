@@ -93,7 +93,7 @@
   - Render a non-blocking progress bar (percentage, throughput, `[Cancel]` button) in the bottom bar of `desk files` so copying large ISOs/videos to USB drives never freezes the window.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-14] Screenshot-to-Clipboard (`image/png`), Horizontal/Hi-Res Scroll & Mouse Back/Forward Buttons (`moolux-desk`)**
+- [x] **[Q-14] Screenshot-to-Clipboard (`image/png`), Horizontal/Hi-Res Scroll & Mouse Back/Forward Buttons (`moolux-desk`)**
   - In `crates/moolux-desk/src/screenshot.rs` and `server/proto.rs`, place captured PNG bytes onto the Wayland clipboard as `image/png` whenever `PrintScreen` / `Shift+PrintScreen` saves a screenshot so users can immediately `Ctrl+V` paste screenshots into Chromium/Chrome web apps.
   - In `crates/moolux-desk/src/input.rs` and `server.rs`, support horizontal wheel (`REL_HWHEEL` code `6`), smooth high-resolution wheel (`REL_WHEEL_HI_RES` code `11` / `REL_HWHEEL_HI_RES` code `12` via `wl_pointer::axis_value120` / pixel scroll), and forward mouse side buttons (`BTN_SIDE = 0x113`, `BTN_EXTRA = 0x114`) to Wayland clients and `desk files` (navigate Back/Forward in folder history).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.

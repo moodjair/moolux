@@ -55,6 +55,8 @@ pub trait App {
     fn release(&mut self, _x: i32, _y: i32) {}
     fn motion(&mut self, _x: i32, _y: i32) {}
     fn scroll(&mut self, _steps: i32) {}
+    /// A mouse's side button: back or `forward`.
+    fn navigate(&mut self, _forward: bool) {}
     /// The pointer's look at a point of the window: by default, as noted while drawing.
     fn cursor(&self, x: i32, y: i32) -> crate::ui::Cursor {
         crate::ui::spot_at(x, y).map_or(crate::ui::Cursor::Arrow, |s| s.1)
@@ -174,6 +176,9 @@ struct State {
     clicks: Vec<(i32, i32, bool)>,
     last_click: Option<(Instant, i32, i32)>,
     wheel: i32,
+    /// Scrolling that does not yet make a step, and side buttons pressed.
+    wheel_part: f64,
+    sides: Vec<bool>,
     moved: bool,
     released: bool,
     button_down: bool,
@@ -505,7 +510,14 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
             wl_pointer::Event::Button { button: 0x110, state: WEnum::Value(wl_pointer::ButtonState::Released), .. } => (s.released, s.button_down) = (true, false),
             wl_pointer::Event::Button { button: 0x111, state: WEnum::Value(wl_pointer::ButtonState::Pressed), .. } => s.menus.push(s.at),
             wl_pointer::Event::Button { button: 0x112, state: WEnum::Value(wl_pointer::ButtonState::Pressed), .. } => s.middles.push(s.at),
-            wl_pointer::Event::Axis { value, .. } => s.wheel += if value > 0.0 { 1 } else { -1 },
+            wl_pointer::Event::Button { button: button @ (0x113 | 0x114), state: WEnum::Value(wl_pointer::ButtonState::Pressed), .. } => s.sides.push(button == 0x114),
+            // A notch is 15; fine wheels and touchpads send parts of it. Sideways is not for us.
+            wl_pointer::Event::Axis { axis: WEnum::Value(wl_pointer::Axis::VerticalScroll), value, .. } => {
+                s.wheel_part += value / 15.0;
+                let whole = s.wheel_part.trunc();
+                s.wheel += whole as i32;
+                s.wheel_part -= whole;
+            }
             // A drag took the pointer away, or it left with the button held.
             wl_pointer::Event::Leave { .. } => (s.button_down, s.inside, s.moved) = (false, false, true),
             _ => {}
@@ -766,6 +778,10 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
         }
         if std::mem::take(&mut s.released) {
             app.release(s.at.0, s.at.1);
+            dirty = true;
+        }
+        for forward in std::mem::take(&mut s.sides) {
+            app.navigate(forward);
             dirty = true;
         }
         let wheel = std::mem::take(&mut s.wheel);
