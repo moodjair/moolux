@@ -8,6 +8,7 @@ mod eap;
 mod ie;
 mod netlink;
 mod nl80211;
+mod portal;
 mod sae;
 mod station;
 mod tui;

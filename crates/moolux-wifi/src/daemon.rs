@@ -137,6 +137,7 @@ fn session(config: &Config, wifi: &mut Wireless, avoid: &mut Option<String>) -> 
             addressed = result.is_ok_and(|s| s.success());
             if addressed {
                 status(&connected);
+                thread::spawn(crate::portal::update_portal_state);
             } else if !reported {
                 status(&format!("{}, no IP address yet", connected));
                 reported = true;
@@ -152,6 +153,7 @@ fn session(config: &Config, wifi: &mut Wireless, avoid: &mut Option<String>) -> 
         let _ = c.wait();
     }
     wifi.disconnect();
+    crate::portal::clear();
     Ok(next)
 }
 

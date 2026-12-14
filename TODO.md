@@ -206,9 +206,8 @@
   - *Verify:* `cargo test -p moolux-desk -p moolux-os --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-33] Networking Suite: System-Wide mDNS (`.local`), Captive Portal Detection & Built-in WireGuard VPN (`moolux-net`, `moolux-wifi` & `moolux-desk`)**
-  - Add pure-Rust multicast DNS (`224.0.0.251:5353`) in `moolux-net` announcing `<hostname>.local` and resolving `*.local` names across LAN/WiFi (and allow hot-plugged USB Ethernet/tethering `usb*`/`eth*` interfaces to enable DHCP easily in `netctl` / Settings).
-  - Detect public Wi-Fi **captive portals** via a lightweight non-blocking HTTP probe after DHCP lease, posting a clickable **"Sign in to Wi-Fi network"** notification that opens the portal URL in the browser.
-  - Add pure-Rust **WireGuard** Netlink management (`wg up|down|status` reading `/etc/wireguard/*.conf`) in `moolux-net` + **Import `.conf`** & **VPN On/Off** toggle in Settings → Network and Quick Settings, plus GUI **DHCP / Static IP / Gateway / Custom DNS** (`1.1.1.1`, `8.8.8.8`) fields in Settings → Network (`network.rs` / `settings.rs`).
+  - *(Already done in `moolux-net` & `moolux-wifi`: `mdns.rs` `.local` responder/resolver + `diag.rs` integration, `wg.rs` WireGuard `.conf` parser + Generic Netlink `netctl wg up|down|status`, and `portal.rs` captive portal HTTP probe writing `/run/wifi.portal` in `wifi daemon`.)*
+  - Add `moolux-desk` GUI integration: clickable **"Sign in to Wi-Fi network"** notification when `/run/wifi.portal` exists (opens portal URL in default browser), **Import `.conf`** & **VPN On/Off** toggle in Settings → Network and Quick Settings, GUI **DHCP / Static IP / Gateway / Custom DNS** (`1.1.1.1`, `8.8.8.8`) fields in Settings → Network (`network.rs` / `settings.rs`), auto-start `netctl mdns` on boot, and allow hot-plugged USB Ethernet/tethering `usb*`/`eth*` interfaces to enable DHCP easily.
   - *Verify:* `cargo test -p moolux-net -p moolux-wifi -p moolux-desk --target x86_64-unknown-linux-musl`.
 
 - [x] **[Q-34] Tidy GRUB Boot Menu, Ventoy Compatibility, Quiet Pure-Rust Boot Splash & Rescue Mode (`moolux-os`, `moolux-init` & `make-iso.sh`)**

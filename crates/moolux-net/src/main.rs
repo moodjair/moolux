@@ -5,6 +5,7 @@ mod diag;
 mod firewall;
 mod ifconfig;
 mod ip;
+mod mdns;
 mod netconf;
 mod nft;
 mod nl;
@@ -14,6 +15,7 @@ mod router;
 mod sockets;
 mod telnet;
 mod tools;
+mod wg;
 
 use std::env;
 use std::path::Path;
@@ -109,6 +111,7 @@ fn run_plain(cmd: &str, args: &[String]) -> Option<Result<(), String>> {
         "nc" => telnet::run_nc_cli(args),
         "ntp" | "ntpdate" => ntp::run_ntp(args),
         "firewall" => firewall::run(args),
+        "mdns" => mdns::run_responder(),
         "wget" => tools::run_wget(args),
         "traceroute" => tools::run_traceroute(args),
         "hostname" => tools::run_hostname(args),
@@ -132,6 +135,7 @@ async fn run_netlink(h: &Handle, cmd: &str, args: &[String]) -> Result<(), Strin
         "ip" => ip::run(h, args).await,
         "router" => router::run(h, args).await,
         "route" => route::run(h, args).await,
+        "wg" => wg::run(h, args).await,
         "addr" => ip::run(h, &["addr".to_string()]).await,
         "init" | "apply" => netconf::apply_all(h).await,
         "save" => netconf::save(h).await,

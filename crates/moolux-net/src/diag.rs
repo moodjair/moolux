@@ -155,6 +155,15 @@ pub fn resolve_host_v4(host: &str) -> Result<Ipv4Addr, String> {
 }
 
 pub fn cmd_dns(host: &str) -> Result<(), String> {
+    if host.trim_end_matches('.').to_ascii_lowercase().ends_with(".local") {
+        println!("Server:   224.0.0.251:5353 (mDNS)");
+        let (records, elapsed) = crate::mdns::resolve_local(host)?;
+        for (ip, ttl) in records {
+            println!("Address:  {}  (TTL {}s)", ip, ttl);
+        }
+        println!("Latency:  {:.2} ms", elapsed.as_secs_f64() * 1000.0);
+        return Ok(());
+    }
     let ns = read_nameserver();
     println!("Server:   {}:53", ns);
     let (records, elapsed) = query_dns_a(host, ns)?;
