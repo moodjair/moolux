@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-33]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-34]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -174,8 +174,18 @@
   - Add root `LICENSE` + `THIRD_PARTY_LICENSES.md` (documenting MooLux userspace license alongside GPLv2 Linux kernel, GPLv3 GRUB, and redistributable firmware notices) and reorganize `README.md` into a clean public landing page (splitting deep technical manuals into `docs/`).
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-33] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
-  - Once `[Q-01]`–`[Q-32]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
+- [ ] **[Q-33] Linux Mint-Style Multi-Tab Terminal (`Ctrl+Shift+T`, `[+]` Tab Bar, Context Menu, Find & Zoom) (`moolux-desk`)**
+  - Refactor `crates/moolux-desk/src/term.rs` from a single PTY into `tabs: Vec<Tab>` + `active: usize`, and extend `trait App` in `crates/moolux-desk/src/app.rs` with `fn fds(&self) -> Vec<RawFd> { self.fd().into_iter().collect() }` (polling all returned FDs in `app::run` with `O_NONBLOCK` on PTY masters) so background tabs continuously drain output, answer terminal queries, track unread activity/bell dots, and close individually when their shell exits (closing the window only when the last tab exits).
+  - Render a slim Linux Mint / MATE-style top tab bar (`TAB_H = 28`, matching `files.rs` `ui::ACCENT` active tab styling) with dynamic OSC/cwd tab titles, per-tab `[×]` close button (plus middle-click on tab to close), and an always-accessible **`[+]` New Tab** button so mouse users can add a tab even when only 1 tab is open; propagate `TIOCSWINSZ` across all tabs on window resize (`h - TAB_H`).
+  - Add full Linux Mint Terminal shortcuts & mouse ergonomics:
+    - **`Ctrl+Shift+T`**: Open new tab inheriting the active tab's current working directory (`/proc/<child_pid>/cwd`, fallback `$HOME`).
+    - **`Ctrl+Shift+W`**: Close active tab; **`Ctrl+Shift+N`**: Open new `desk term` window in active tab's `cwd`.
+    - **`Ctrl+PageDown` / `Ctrl+Tab`** (next tab), **`Ctrl+PageUp` / `Ctrl+Shift+Tab`** (previous tab), and **`Alt+1`..`Alt+9`** (jump directly to tab 1..9).
+    - **Right-click context menu** (`Copy`, `Paste`, `New Tab`, `New Window`, `Find...`, `Clear Scrollback`) + **Middle-click paste** (`App::middle`), **`Ctrl+Shift+F`** inline scrollback search bar, and **`Ctrl++`/`Ctrl+-`/`Ctrl+0`** (plus `Ctrl+Scroll`) font zoom.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (including unit tests for tab lifecycle, cwd inheritance helper, and scrollback search).
+
+- [ ] **[Q-34] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - Once `[Q-01]`–`[Q-33]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 ---
 
