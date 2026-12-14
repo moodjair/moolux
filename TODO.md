@@ -88,7 +88,7 @@
   - In `server.rs`, automatically blank/power off the physical monitor 2 minutes after the lock screen engages (or after the configured idle timeout), and wake the display immediately on any keyboard, mouse, or touch input event.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-13] Async File Operations (`Copy`/`Move`/`Extract`/`Compress`) with Progress Bar & Cancel in `desk files` (`moolux-desk`)**
+- [x] **[Q-13] Async File Operations (`Copy`/`Move`/`Extract`/`Compress`) with Progress Bar & Cancel in `desk files` (`moolux-desk`)**
   - Move long-running file operations (`paste`, `drop_files`, `extract`, `compress`) out of the UI thread in `crates/moolux-desk/src/files.rs` and `files/drag.rs` onto a background worker thread reporting `(bytes_done, bytes_total, current_file)` and supporting an `AtomicBool` cancel flag.
   - Render a non-blocking progress bar (percentage, throughput, `[Cancel]` button) in the bottom bar of `desk files` so copying large ISOs/videos to USB drives never freezes the window.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.

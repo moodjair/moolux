@@ -1,0 +1,296 @@
+//! Copying, moving, unpacking and packing on a thread of their own, so that the window keeps
+//! answering: how far they are is shown in its bottom bar, with a button to stop them.
+
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use super::{free_name, human};
+
+/// Copied a piece at a time: between pieces a cancel is seen and the count moves on.
+const PIECE: usize = 1 << 20;
+/// Written to the disk this often, so that the count is what reached it, not what waits in
+/// memory to be written to a slow stick.
+const FLUSH: u64 = 32 << 20;
+
+/// What a job and the window share.
+#[derive(Default)]
+pub struct Progress {
+    pub done: AtomicU64,
+    /// 0 when it cannot be known beforehand (packing and unpacking).
+    pub total: AtomicU64,
+    pub cancel: AtomicBool,
+    /// The file being worked on.
+    pub current: Mutex<String>,
+}
+
+pub struct Job {
+    pub what: &'static str,
+    pub progress: Arc<Progress>,
+    started: Instant,
+    thread: Option<JoinHandle<String>>,
+}
+
+impl Job {
+    fn start(what: &'static str, work: impl FnOnce(&Progress) -> String + Send + 'static) -> Job {
+        let progress = Arc::new(Progress::default());
+        let shared = progress.clone();
+        Job { what, progress, started: Instant::now(), thread: Some(std::thread::spawn(move || work(&shared))) }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    /// What it has to say at its end; waits for it.
+    pub fn end(&mut self) -> String {
+        self.thread.take().and_then(|t| t.join().ok()).unwrap_or_else(|| "the file operation failed".into())
+    }
+
+    pub fn cancel(&self) {
+        self.progress.cancel.store(true, Relaxed);
+    }
+
+    /// The part done, when the whole is known.
+    pub fn part(&self) -> Option<f64> {
+        let total = self.progress.total.load(Relaxed);
+        (total > 0).then(|| (self.progress.done.load(Relaxed) as f64 / total as f64).min(1.0))
+    }
+
+    /// "Copying film.mkv  45%  12.0 MB/s".
+    pub fn line(&self) -> String {
+        let done = self.progress.done.load(Relaxed);
+        let name = self.progress.current.lock().map(|n| n.clone()).unwrap_or_default();
+        let speed = (done as f64 / self.started.elapsed().as_secs_f64().max(0.5)) as u64;
+        match self.part() {
+            Some(p) => format!("{} {:.0}%  {}/s  {}", self.what, p * 100.0, human(speed), name),
+            None => format!("{} {}  {}", self.what, human(done), name),
+        }
+    }
+
+    /// Copy (or with `cut` move) `items` into a folder. `after` is told how many went when
+    /// all did.
+    pub fn paste(items: Vec<PathBuf>, into: PathBuf, cut: bool, after: impl FnOnce() + Send + 'static) -> Job {
+        Job::start(if cut { "Moving" } else { "Copying" }, move |p| {
+            // What moves within one file system costs nothing: only the rest is counted.
+            let here = fs::metadata(&into).map(|m| m.dev()).ok();
+            let total = items.iter().filter(|i| !(cut && fs::symlink_metadata(i).map(|m| m.dev()).ok() == here)).map(|i| size(i)).sum();
+            p.total.store(total, Relaxed);
+            let (mut done, mut failed) = (0, None);
+            for item in &items {
+                if p.cancel.load(Relaxed) {
+                    break;
+                }
+                match paste_one(item, &into, cut, p) {
+                    Ok(()) => done += 1,
+                    Err(e) => failed = Some(format!("{}: {}", item.file_name().unwrap_or_default().to_string_lossy(), e)),
+                }
+            }
+            if p.cancel.load(Relaxed) {
+                return format!("cancelled after {} item(s)", done);
+            }
+            match failed {
+                Some(e) => e,
+                None => {
+                    after();
+                    format!("{} item(s) {}", done, if cut { "moved" } else { "copied" })
+                }
+            }
+        })
+    }
+
+    /// Run a packing or unpacking program that writes `made`, which is taken away again
+    /// when it is cancelled (or fails, with `remove_on_failure`).
+    pub fn run(what: &'static str, mut command: Command, made: PathBuf, remove_on_failure: bool, good: String, bad: &'static str) -> Job {
+        Job::start(what, move |p| {
+            if let Ok(mut n) = p.current.lock() {
+                *n = made.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            }
+            let remove = || {
+                let _ = if made.is_dir() { fs::remove_dir_all(&made) } else { fs::remove_file(&made) };
+            };
+            let Ok(mut child) = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
+                remove();
+                return bad.into();
+            };
+            let mut measured = Instant::now();
+            loop {
+                if p.cancel.load(Relaxed) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    remove();
+                    return "cancelled".into();
+                }
+                match child.try_wait() {
+                    Ok(None) => {}
+                    Ok(Some(status)) if status.success() => return good,
+                    _ => {
+                        if remove_on_failure {
+                            remove();
+                        }
+                        return bad.into();
+                    }
+                }
+                if measured.elapsed() >= Duration::from_millis(500) {
+                    measured = Instant::now();
+                    p.done.store(size(&made), Relaxed);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        })
+    }
+}
+
+/// The bytes of the ordinary files at and under a path (links are not followed).
+fn size(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else { return 0 };
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+    fs::read_dir(path).map(|d| d.flatten().map(|e| size(&e.path())).sum()).unwrap_or(0)
+}
+
+fn stopped(p: &Progress) -> io::Result<()> {
+    if p.cancel.load(Relaxed) {
+        return Err(io::Error::other("cancelled"));
+    }
+    Ok(())
+}
+
+/// Copy a file, folder or link to a name that is free.
+pub fn copy(from: &Path, to: &Path, p: &Progress) -> io::Result<()> {
+    if fs::symlink_metadata(to).is_ok() {
+        return Err(io::Error::other("a file of that name is already there"));
+    }
+    stopped(p)?;
+    let meta = fs::symlink_metadata(from)?;
+    if meta.is_symlink() {
+        std::os::unix::fs::symlink(fs::read_link(from)?, to)
+    } else if meta.is_dir() {
+        fs::create_dir(to)?;
+        for e in fs::read_dir(from)? {
+            let e = e?;
+            copy(&e.path(), &to.join(e.file_name()), p)?;
+        }
+        Ok(())
+    } else if meta.is_file() {
+        if let Ok(mut n) = p.current.lock() {
+            *n = from.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        }
+        let mut source = File::open(from)?;
+        let mut out = fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+        let mut piece = vec![0; PIECE];
+        let mut waiting = 0;
+        loop {
+            stopped(p)?;
+            let n = source.read(&mut piece)?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&piece[..n])?;
+            waiting += n as u64;
+            if waiting >= FLUSH {
+                out.sync_data()?;
+                waiting = 0;
+            }
+            p.done.fetch_add(n as u64, Relaxed);
+        }
+        out.sync_data()?;
+        // A stick's file system may not keep permissions; the copy is good without.
+        let _ = out.set_permissions(meta.permissions());
+        Ok(())
+    } else {
+        Err(io::Error::other("devices and pipes are not copied"))
+    }
+}
+
+/// Take `from` into the folder `into`: under a free name when copying, under its own when
+/// moving. A copy that did not finish is removed; the source then stays.
+pub fn paste_one(from: &Path, into: &Path, cut: bool, p: &Progress) -> io::Result<()> {
+    let name = from.file_name().ok_or_else(|| io::Error::other("nothing to paste"))?.to_string_lossy().into_owned();
+    // Into itself would never end.
+    if into.starts_with(from) {
+        return Err(io::Error::other("a folder cannot go into itself"));
+    }
+    let to = if cut {
+        if from.parent() == Some(into) {
+            return Ok(());
+        }
+        into.join(name)
+    } else {
+        free_name(into, &name)
+    };
+    if fs::symlink_metadata(&to).is_ok() {
+        return Err(io::Error::other("a file of that name is already there"));
+    }
+    if cut && fs::rename(from, &to).is_ok() {
+        return Ok(());
+    }
+    if let Err(e) = copy(from, &to, p) {
+        let _ = if fs::symlink_metadata(&to).is_ok_and(|m| m.is_dir()) { fs::remove_dir_all(&to) } else { fs::remove_file(&to) };
+        return Err(e);
+    }
+    if cut {
+        super::remove(from)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("desk-job-{}-{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("from/sub")).unwrap();
+        fs::create_dir_all(d.join("to")).unwrap();
+        fs::write(d.join("from/a.bin"), vec![7u8; 3 * PIECE]).unwrap();
+        fs::write(d.join("from/sub/b.txt"), "b").unwrap();
+        d
+    }
+
+    #[test]
+    fn a_job_counts_what_it_copied_and_says_so() {
+        let d = scratch("count");
+        let mut job = Job::paste(vec![d.join("from")], d.join("to"), false, || {});
+        assert_eq!(job.end(), "1 item(s) copied");
+        assert_eq!((job.progress.done.load(Relaxed), job.progress.total.load(Relaxed)), (3 * PIECE as u64 + 1, 3 * PIECE as u64 + 1));
+        assert_eq!(job.part(), Some(1.0));
+        assert_eq!(fs::read(d.join("to/from/a.bin")).unwrap().len(), 3 * PIECE);
+        // Moving within one disk counts nothing and leaves nothing behind.
+        let mut job = Job::paste(vec![d.join("from/sub")], d.join("to"), true, || {});
+        assert_eq!((job.end().as_str(), job.progress.total.load(Relaxed)), ("1 item(s) moved", 0));
+        assert!(!d.join("from/sub").exists() && d.join("to/sub/b.txt").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_cancelled_copy_leaves_no_half() {
+        let d = scratch("cancel");
+        let p = Progress::default();
+        p.cancel.store(true, Relaxed);
+        assert!(paste_one(&d.join("from"), &d.join("to"), false, &p).is_err());
+        assert!(paste_one(&d.join("from"), &d.join("to"), true, &Progress::default()).is_ok());
+        assert_eq!(fs::read_dir(d.join("to")).unwrap().count(), 1);
+        // A packing program stopped takes its half-made file with it.
+        let made = d.join("x.tar");
+        fs::write(&made, "half").unwrap();
+        let mut sleep = Command::new("sleep");
+        sleep.arg("30");
+        let mut job = Job::run("Compressing", sleep, made.clone(), true, "done".into(), "bad");
+        job.cancel();
+        assert_eq!(job.end(), "cancelled");
+        assert!(!made.exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+}

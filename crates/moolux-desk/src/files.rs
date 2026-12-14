@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use crate::app::{App, Press};
 use crate::canvas::{glyph_w, Canvas, GLYPH_H};
@@ -17,6 +17,7 @@ use crate::ui::{self, Rect};
 use crate::{clip, find, ipc};
 
 mod drag;
+mod job;
 pub use drag::drop_helper;
 
 const TOOL_H: i32 = 44;
@@ -184,6 +185,9 @@ pub struct Files {
     /// The scrollbar as last drawn, and where its thumb is held.
     bar: ui::Scrollbar,
     grab: Option<i32>,
+    /// Copying, moving or packing going on behind the window.
+    job: Option<job::Job>,
+    close_warned: bool,
     tabs: Vec<Tab>,
     active: usize,
     /// Everything in the folder, and what is shown of it (hidden files and the search
@@ -352,24 +356,7 @@ fn free_space(path: &Path) -> Option<u64> {
 
 /// Copy a file, link or directory tree. Nothing that exists is replaced.
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(to).is_ok() {
-        return Err(io::Error::other("a file of that name is already there"));
-    }
-    let meta = fs::symlink_metadata(from)?;
-    if meta.is_symlink() {
-        std::os::unix::fs::symlink(fs::read_link(from)?, to)
-    } else if meta.is_dir() {
-        fs::create_dir(to)?;
-        for e in fs::read_dir(from)? {
-            let e = e?;
-            copy(&e.path(), &to.join(e.file_name()))?;
-        }
-        Ok(())
-    } else if meta.is_file() {
-        fs::copy(from, to).map(drop)
-    } else {
-        Err(io::Error::other("devices and pipes are not copied"))
-    }
+    job::copy(from, to, &Default::default())
 }
 
 fn remove(path: &Path) -> io::Result<()> {
@@ -454,19 +441,7 @@ fn free_name(folder: &Path, name: &str) -> PathBuf {
 }
 
 fn paste(from: &Path, into: &Path, cut: bool) -> io::Result<()> {
-    let name = from.file_name().ok_or_else(|| io::Error::other("nothing to paste"))?.to_string_lossy().into_owned();
-    // Into itself would never end.
-    if into.starts_with(from) {
-        return Err(io::Error::other("a folder cannot go into itself"));
-    }
-    if cut {
-        if from.parent() == Some(into) {
-            return Ok(());
-        }
-        move_to(from, &into.join(name))
-    } else {
-        copy(from, &free_name(into, &name))
-    }
+    job::paste_one(from, into, cut, &Default::default())
 }
 
 /// The trash remembers where each thing came from, one `name<TAB>path` line each.
@@ -549,6 +524,8 @@ impl Files {
             entries: Vec::new(),
             bar: Default::default(),
             grab: None,
+            job: None,
+            close_warned: false,
             chosen: BTreeSet::new(),
             view: View::Icons,
             zoom: 2,
@@ -880,12 +857,27 @@ impl Files {
         }
     }
 
+    /// Start a long piece of work; one at a time.
+    fn work(&mut self, job: impl FnOnce() -> job::Job) {
+        if self.job.is_some() {
+            self.message = "wait for the current operation, or cancel it".into();
+            return;
+        }
+        self.message.clear();
+        self.job = Some(job());
+    }
+
+    /// The button that stops the work, in the bottom bar.
+    fn cancel_rect(&self) -> Rect {
+        Rect { x: self.size.0 - 80, y: self.size.1 - STATUS_H + 3, w: 72, h: STATUS_H - 6 }
+    }
+
     /// Unpack into a new folder, so that nothing existing is overwritten.
     fn extract(&mut self, path: &Path) {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let to = free_name(&self.dir(), archive_stem(&name));
         // Chosen by the first bytes: tar itself tells gzip, xz, bzip2 and zstd apart.
-        let mut cmd = if is_zip(path) {
+        let cmd = if is_zip(path) {
             let mut c = Command::new("/bin/unzip");
             c.arg("-q").arg("-n").arg(path).arg("-d").arg(&to);
             c
@@ -894,9 +886,12 @@ impl Files {
             c.arg("-xf").arg(path).arg("-C").arg(&to);
             c
         };
-        let done = fs::create_dir(&to).is_ok() && cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
-        self.reload();
-        self.message = if done { format!("extracted into {}", to.display()) } else { "could not extract".into() };
+        if self.job.is_none() && fs::create_dir(&to).is_err() {
+            self.message = "could not extract".into();
+            return;
+        }
+        let good = format!("extracted into {}", to.display());
+        self.work(|| job::Job::run("Extracting", cmd, to, false, good, "could not extract"));
     }
 
     /// Pack the chosen items into a .tar.gz (or a .zip) beside them, named after the first one.
@@ -907,7 +902,7 @@ impl Files {
         let to = free_name(&dir, &name);
         let names: Vec<String> = paths.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
         let operands = archive_operands(&names);
-        let mut cmd = if zip {
+        let cmd = if zip {
             let mut c = Command::new("/bin/zip");
             c.current_dir(&dir).arg("-r").arg("-q").arg("-y").arg(&to).args(&operands);
             c
@@ -916,14 +911,8 @@ impl Files {
             c.arg("-czf").arg(&to).arg("-C").arg(&dir).args(&operands);
             c
         };
-        let done = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
-        self.reload();
-        self.message = if done {
-            format!("{} item(s) packed into {}", names.len(), to.file_name().unwrap_or_default().to_string_lossy())
-        } else {
-            let _ = fs::remove_file(&to);
-            "could not compress".into()
-        };
+        let good = format!("{} item(s) packed into {}", names.len(), to.file_name().unwrap_or_default().to_string_lossy());
+        self.work(|| job::Job::run("Compressing", cmd, to, true, good, "could not compress"));
     }
 
     fn eject(&mut self, path: &Path) {
@@ -1000,19 +989,17 @@ impl Files {
                 let text = fs::read_to_string(files_clipboard()).unwrap_or_default();
                 let mut lines = text.lines();
                 let cut = lines.next() == Some("cut");
-                let (mut failed, mut n) = (None, 0);
+                let items: Vec<PathBuf> = lines.map(PathBuf::from).collect();
+                if items.is_empty() {
+                    return;
+                }
                 let dir = self.dir();
-                for line in lines {
-                    match paste(Path::new(line), &dir, cut) {
-                        Ok(()) => n += 1,
-                        Err(e) => failed = Some(e.to_string()),
+                self.work(|| job::Job::paste(items, dir, cut, move || {
+                    // What was cut is gone from where it was.
+                    if cut {
+                        let _ = fs::remove_file(files_clipboard());
                     }
-                }
-                if cut && failed.is_none() {
-                    let _ = fs::remove_file(files_clipboard());
-                }
-                self.reload();
-                self.message = failed.map_or_else(|| format!("{} item(s) pasted", n), |e| format!("paste: {}", e));
+                }));
             }
             Do::SetBackground(path) => self.message = crate::settings::set_background(&path),
             Do::Rename => {
@@ -1414,11 +1401,20 @@ impl App for Files {
 
     fn tick(&self) -> Option<std::time::Duration> {
         // Often while a search brings in hits, so that they show as they are found.
-        Some(std::time::Duration::from_millis(if self.drag.scroll != 0 { 80 } else if self.looking { 100 } else { 2000 }))
+        Some(std::time::Duration::from_millis(if self.drag.scroll != 0 { 80 } else if self.looking { 100 } else if self.job.is_some() { 200 } else { 2000 }))
     }
 
     fn ready(&mut self) -> bool {
         let mut changed = self.edge_scroll();
+        if let Some(job) = self.job.as_mut() {
+            changed = true;
+            if job.finished() {
+                let said = job.end();
+                (self.job, self.close_warned) = (None, false);
+                self.reload();
+                self.message = said;
+            }
+        }
         if let Some(f) = self.finder.as_mut() {
             let hits = f.take();
             let running = f.running();
@@ -1700,14 +1696,24 @@ impl App for Files {
             Typing::Location(_) => "Type a folder, then Enter (Esc cancels)".to_string(),
             _ => self.status(),
         };
-        c.text(10, sy + 5, &ui::clip(&status, ((w - 160) / gw).max(4) as usize), ui::TEXT);
-        let [minus, plus] = self.zoom_rects();
-        c.text(minus.x + 7, sy + 5, "-", ui::TEXT);
-        c.text(plus.x + 7, sy + 5, "+", ui::TEXT);
-        let (tx, tw) = (minus.x + minus.w + 6, plus.x - minus.x - minus.w - 12);
-        c.fill(tx, sy + 12, tw, 2, ui::BUTTON);
-        let knob = tx + (self.zoom - 1) * (tw - 8) / 3;
-        c.fill(knob, sy + 7, 8, 12, ui::TEXT);
+        // Work going on takes the bar: how far it is, and a way to stop it.
+        if let Some(job) = &self.job {
+            if let Some(part) = job.part() {
+                c.fill(0, sy, (w as f64 * part) as i32, 3, ui::ACCENT);
+            }
+            c.text(10, sy + 6, &ui::clip(&job.line(), ((w - 100) / gw).max(4) as usize), ui::TEXT);
+            ui::button(c, self.cancel_rect(), "Cancel", ui::BUTTON);
+        }
+        if self.job.is_none() {
+            c.text(10, sy + 5, &ui::clip(&status, ((w - 160) / gw).max(4) as usize), ui::TEXT);
+            let [minus, plus] = self.zoom_rects();
+            c.text(minus.x + 7, sy + 5, "-", ui::TEXT);
+            c.text(plus.x + 7, sy + 5, "+", ui::TEXT);
+            let (tx, tw) = (minus.x + minus.w + 6, plus.x - minus.x - minus.w - 12);
+            c.fill(tx, sy + 12, tw, 2, ui::BUTTON);
+            let knob = tx + (self.zoom - 1) * (tw - 8) / 3;
+            c.fill(knob, sy + 7, 8, 12, ui::TEXT);
+        }
         let rows = self.entries.len().div_ceil(self.columns());
         let track = Rect { x: w - ui::SCROLL_W, y: self.content_top(), w: ui::SCROLL_W, h: h - STATUS_H - self.content_top() };
         self.bar = ui::Scrollbar { track, total: rows, shown: self.rows_shown(), top: self.tab().top };
@@ -1760,6 +1766,22 @@ impl App for Files {
     fn release(&mut self, _x: i32, _y: i32) {
         self.grab = None;
         self.drag_release();
+    }
+
+    /// Closing while work goes on stops it, and asks first.
+    fn may_close(&mut self) -> bool {
+        let Some(job) = self.job.as_mut().filter(|j| !j.finished()) else { return true };
+        if !self.close_warned {
+            (self.close_warned, self.message) = (true, String::new());
+            if let Ok(mut n) = job.progress.current.lock() {
+                *n = "close again to cancel".into();
+            }
+            return false;
+        }
+        // Waited for, so that no half of a file is left.
+        job.cancel();
+        job.end();
+        true
     }
 
     fn take_drag(&mut self) -> Option<Vec<(String, Vec<u8>)>> {
@@ -1968,6 +1990,12 @@ impl App for Files {
             return;
         }
         if y >= self.size.1 - STATUS_H {
+            if let Some(job) = &self.job {
+                if self.cancel_rect().has(x, y) {
+                    job.cancel();
+                }
+                return;
+            }
             let [minus, plus] = self.zoom_rects();
             if minus.has(x, y) {
                 self.set_zoom(-1);

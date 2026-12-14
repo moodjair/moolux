@@ -236,11 +236,15 @@ impl Files {
             }
             (list.len(), failed)
         } else {
-            drop_files(&paths, &into, moving)
+            // In the background: a film onto a stick takes a while.
+            let items: Vec<PathBuf> = paths.into_iter().filter(|p| p.parent() != Some(&into) && *p != into).collect();
+            if !items.is_empty() {
+                self.work(|| super::job::Job::paste(items, into, moving, || {}));
+            }
+            return;
         };
         self.reload();
-        let verb = if into == bin { "moved to the trash" } else if moving { "moved" } else { "copied" };
-        self.message = failed.unwrap_or_else(|| format!("{} item(s) {}", done, verb));
+        self.message = failed.unwrap_or_else(|| format!("{} item(s) moved to the trash", done));
     }
 
     /// The drag this window started is over: files may have moved away.
