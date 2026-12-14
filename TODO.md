@@ -279,6 +279,12 @@
 - [ ] **[Q-48] WireGuard Mobile QR Export & Portable Persistent Live-USB (`moolux-net` & `moolux-os`)**
   - Add `netctl wg export-qr` (and Settings → Network button) generating a client WireGuard `.conf` + scannable QR code for phones.
   - Add `moolux live-usb /dev/sdX` creating a portable bootable USB drive with an automatic persistent `/data` partition on the same stick.
+
+- [ ] **[Q-49] Nemo-Class File Manager Upgrades (`desk files` in `moolux-desk`)**
+  - Multi-tab (`Ctrl+T`) and side-by-side **Split View (`F3`)** dual-pane mode.
+  - Clickable breadcrumb path bar (`Ctrl+L` editable path) and instant recursive search/filter (`Ctrl+F`).
+  - **Grid vs List/Details View** toggle with sortable columns (Name, Size, Modified, Type).
+  - Context menu **"Open Terminal Here"**, **Properties (`Alt+Enter`)** dialog (total size, item count, Copy Path, executable bit toggle), sidebar **Bookmarks (`Ctrl+D`)**, and per-drive free-space bars.
 ---
 
 ## Release Milestones (Execution Cut-Line)
