@@ -221,9 +221,10 @@
   - Add root `LICENSE` + `THIRD_PARTY_LICENSES.md` (MooLux userspace license + GPLv2 Linux kernel, GPLv3 GRUB, and redistributable firmware notices) and reorganize `README.md` into a concise public landing page (moving deep manuals to `docs/`).
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-37] OS Packaging & Self-Updating: `/etc/os-release`, `zstd` Initramfs Compression, Official Update Channel & Daily Update Notifier (`build-initramfs.sh`, `moolux-os` & `moolux-desk`)**
+- [ ] **[Q-37] OS Packaging & Self-Updating: `/etc/os-release`, `zstd` Initramfs Compression, Official Update Channel, CLI Progress/`--reboot` & Daily Update Notifier (`build-initramfs.sh`, `moolux-os` & `moolux-desk`)**
   - In `scripts/build-initramfs.sh` (single pass): generate standard `/etc/os-release` (`NAME="MooLux"`, `ID=moolux`, `VERSION_ID` from `VERSION`, `PRETTY_NAME="MooLux <VERSION>"`; update `neofetch`/About), pre-configure `/etc/update.conf` to `source=https://github.com/moodjair/moolux/releases/download/latest`, and switch initramfs compression from `gzip -9` to `zstd` if Alpine's kernel supports `CONFIG_RD_ZSTD=y` (clean fallback to `gzip -9`).
-  - Add a lightweight daily background update check (zero traffic when offline or `source=off`) posting a non-intrusive **"MooLux Update Available"** notification linking to Settings → Update.
+  - In `crates/moolux-os/src/updater.rs`: print live terminal progress (`downloading 45% (25/55 MiB)` → `verifying` → `writing slot`) during `moolux update apply` when stdout/stderr is a TTY, and support the `--reboot` flag on `moolux update apply [--reboot] [SOURCE]` (consistent with `moolux update BUNDLE --reboot`).
+  - Add a lightweight daily background update check (zero traffic when offline or `source=off`) posting a non-intrusive **"MooLux Update Available"** notification + panel badge linking directly to **Settings → Update** (`Check` / `Install` / `Restart`).
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` and QEMU boot test (`python3 tests/qemu.py`).
 
 - [ ] **[Q-38] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
