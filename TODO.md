@@ -243,6 +243,15 @@
 - [ ] **[Q-40] Wireless Printing (Pure-Rust IPP Everywhere / AirPrint) & 1-Click Firewall Profiles (`Home` vs `Public Wi-Fi`) (`moolux-net`, `moolux-os` & `moolux-desk`)**
   - Add a pure-Rust **IPP Everywhere / AirPrint** client (`moolux print`) discovering LAN printers via mDNS (`_ipp._tcp.local`) and sending PDFs over HTTP POST without CUPS, with a Settings → Printers UI.
   - Add 1-click **Firewall Profiles** (`Home/Office` allowing LAN SSH/mDNS/share vs `Public Wi-Fi` blocking all incoming connections) in `netctl firewall profile <home|public>` and Quick Settings / Settings → Network.
+
+- [ ] **[Q-41] Desktop Ergonomics: Trash / Recycle Bin, UI Font Size Slider & Startup Apps / Multi-User Login (`moolux-desk`)**
+  - Add `~/.local/share/Trash` support in `desk files` (`Delete` moves to Trash with *Restore* & *Empty Trash*; `Shift+Delete` deletes permanently).
+  - Add a **UI Font Size** selector (`Small / Normal / Large / XL`) in Settings → Display alongside the proportional TTF font rasterizer.
+  - Add a **Startup Apps** manager in Settings and support standard non-root user login + ephemeral **Guest Session** at the lock/login screen.
+
+- [ ] **[Q-42] Laptop `Fn` Polish (`KEY_MICMUTE` + LED, Keyboard Backlight, `CapsLock` OSD) & Two-Way Wi-Fi Drop (`moolux-desk` & `moolux-os`)**
+  - Support `/sys/class/leds/*::kbd_backlight`, hardware `KEY_MICMUTE` toggle + mic-mute LED, and brief `CapsLock`/`NumLock` OSD pills.
+  - Extend `moolux share --receive [DIR]` (and `desk files` *"Receive over Wi-Fi"*) with an HTTP upload page + QR code so phones can send files or text snippets straight to `~/Downloads`.
 ---
 
 ## Release Milestones (Execution Cut-Line)

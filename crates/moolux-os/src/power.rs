@@ -94,6 +94,107 @@ pub fn power_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+pub fn battery_cli(args: &[String]) -> Result<(), String> {
+    if args.first().map(String::as_str) == Some("limit") {
+        let pct_s = args.get(1).ok_or("usage: moolux battery limit <20..100>")?;
+        let pct: u8 = pct_s
+            .parse()
+            .ok()
+            .filter(|&v| (20..=100).contains(&v))
+            .ok_or_else(|| format!("invalid battery limit '{}' (expected 20..100)", pct_s))?;
+        let mut applied = false;
+        if let Ok(rd) = fs::read_dir("/sys/class/power_supply") {
+            for entry in rd.flatten() {
+                if !entry.file_name().to_string_lossy().starts_with("BAT") {
+                    continue;
+                }
+                let thresh = entry.path().join("charge_control_end_threshold");
+                if thresh.exists() && fs::write(&thresh, format!("{}\n", pct)).is_ok() {
+                    applied = true;
+                }
+            }
+        }
+        // IdeaPad conservation_mode fallback (1 = ~60-80%, 0 = 100%)
+        if !applied {
+            if let Ok(rd) = fs::read_dir("/sys/bus/platform/drivers/ideapad_acpi") {
+                for entry in rd.flatten() {
+                    let cm = entry.path().join("conservation_mode");
+                    if cm.exists() {
+                        let val = if pct <= 85 { "1\n" } else { "0\n" };
+                        if fs::write(&cm, val).is_ok() {
+                            applied = true;
+                        }
+                    }
+                }
+            }
+        }
+        if !applied {
+            return Err("battery charge threshold is not supported on this hardware".into());
+        }
+        println!("battery charge limit set to {}%", pct);
+        return Ok(());
+    }
+
+    let mut found = false;
+    if let Ok(rd) = fs::read_dir("/sys/class/power_supply") {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("BAT") {
+                continue;
+            }
+            found = true;
+            let cap = fs::read_to_string(entry.path().join("capacity")).unwrap_or_else(|_| "?".into());
+            let st = fs::read_to_string(entry.path().join("status")).unwrap_or_else(|_| "?".into());
+            let lim = fs::read_to_string(entry.path().join("charge_control_end_threshold"))
+                .unwrap_or_else(|_| "100".into());
+            println!("{}: {}% ({}, limit {}%)", name, cap.trim(), st.trim(), lim.trim());
+        }
+    }
+    if !found {
+        println!("no battery detected");
+    }
+    Ok(())
+}
+
+pub fn kbd_backlight_cli(args: &[String]) -> Result<(), String> {
+    let mut led_dir = None;
+    if let Ok(rd) = fs::read_dir("/sys/class/leds") {
+        for entry in rd.flatten() {
+            if entry.file_name().to_string_lossy().contains("kbd_backlight") {
+                led_dir = Some(entry.path());
+                break;
+            }
+        }
+    }
+    let dir = led_dir.ok_or("no keyboard backlight found in /sys/class/leds")?;
+    let max_b: u32 = fs::read_to_string(dir.join("max_brightness"))
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(2)
+        .max(1);
+    let Some(arg) = args.first().map(String::as_str) else {
+        let cur: u32 = fs::read_to_string(dir.join("brightness"))
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0);
+        println!("keyboard backlight: {}% ({}/{})", cur * 100 / max_b, cur, max_b);
+        return Ok(());
+    };
+    let pct: u32 = if arg == "off" {
+        0
+    } else {
+        arg.parse::<u32>()
+            .ok()
+            .filter(|&v| v <= 100)
+            .ok_or_else(|| format!("invalid level '{}' (expected 0..100 or off)", arg))?
+    };
+    let target = (pct * max_b + 50) / 100;
+    fs::write(dir.join("brightness"), format!("{}\n", target))
+        .map_err(|e| format!("kbd_backlight: {}", e))?;
+    println!("keyboard backlight set to {}% ({}/{})", pct, target, max_b);
+    Ok(())
+}
+
 pub fn map_power_profile(mode: &str) -> Result<(&'static str, &'static str, &'static str), String> {
     match mode {
         "performance" | "perf" => Ok(("performance", "performance", "performance")),

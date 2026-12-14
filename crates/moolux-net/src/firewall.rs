@@ -11,7 +11,8 @@ const USAGE: &str = "usage:
   firewall on [--no-ssh]          refuse everything except allowed ports (SSH is allowed)
   firewall off | status
   firewall allow PORT[/tcp|udp]
-  firewall deny PORT[/tcp|udp] [--force]";
+  firewall deny PORT[/tcp|udp] [--force]
+  firewall profile home|public     1-click preset (home=SSH+mDNS, public=block all)";
 
 type Port = (Proto, u16);
 
@@ -88,6 +89,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
             Some(ports) => apply(&ports?),
             None => Ok(()),
         },
+        "profile" => {
+            let mode = args.get(1).map(String::as_str).unwrap_or("");
+            let ports = match mode {
+                "home" => vec![(Proto::Tcp, 22), (Proto::Udp, 5353)],
+                "public" => Vec::new(),
+                _ => return Err("usage: firewall profile <home|public>".into()),
+            };
+            apply(&ports)?;
+            save(CONF, &ports)?;
+            let _ = fs::remove_file(DISABLED);
+            println!("firewall profile: {}", mode);
+            status()
+        }
         "off" => {
             nft::remove_host().map_err(|e| format!("firewall: {}", e))?;
             if fs::metadata(CONF).is_ok() {

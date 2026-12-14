@@ -1,16 +1,18 @@
 //! Ephemeral LAN HTTP file-share server with pure-Rust QR code output (`moolux share`).
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Component, Path, PathBuf};
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let mut port: u16 = 0;
+    let mut receive = false;
     let mut target: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--receive" | "-r" => receive = true,
             "--port" | "-p" => {
                 i += 1;
                 port = args
@@ -24,7 +26,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         i += 1;
     }
-    let target = target.ok_or("usage: moolux share [--port PORT] FILE_OR_DIR")?;
+    if receive {
+        let dest_dir = target.unwrap_or_else(|| ".".to_string());
+        return run_receive(port, &dest_dir);
+    }
+    let target = target.ok_or("usage: moolux share [--port PORT] [--receive] FILE_OR_DIR")?;
     let path = fs::canonicalize(&target).map_err(|e| format!("{}: {}", target, e))?;
 
     let listener = TcpListener::bind(("0.0.0.0", port)).map_err(|e| e.to_string())?;
@@ -125,6 +131,111 @@ fn send_file(stream: &mut TcpStream, file: &Path) -> std::io::Result<()> {
     );
     stream.write_all(hdr.as_bytes())?;
     stream.write_all(&data)
+}
+
+fn run_receive(port: u16, dest_dir: &str) -> Result<(), String> {
+    fs::create_dir_all(dest_dir).map_err(|e| format!("{}: {}", dest_dir, e))?;
+    let dest = fs::canonicalize(dest_dir).map_err(|e| format!("{}: {}", dest_dir, e))?;
+    let listener = TcpListener::bind(("0.0.0.0", port)).map_err(|e| e.to_string())?;
+    let bound_port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let ip = detect_lan_ip().unwrap_or_else(|| "127.0.0.1".to_string());
+    let url = format!("http://{}:{}/", ip, bound_port);
+
+    println!("Receiving files into: {}", dest.display());
+    println!("URL: {}", url);
+    if let Some(qr) = encode_qr_l(&url) {
+        println!("{}", render_terminal_qr(&qr));
+    }
+    println!("Press Ctrl+C to stop.");
+
+    for stream in listener.incoming().flatten() {
+        let d = dest.clone();
+        std::thread::spawn(move || {
+            let _ = handle_receive(stream, &d);
+        });
+    }
+    Ok(())
+}
+
+fn handle_receive(mut stream: TcpStream, dest: &Path) -> std::io::Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut req_line = String::new();
+    if reader.read_line(&mut req_line)? == 0 {
+        return Ok(());
+    }
+    let mut content_len = 0usize;
+    let mut boundary = String::new();
+    loop {
+        let mut h = String::new();
+        if reader.read_line(&mut h)? == 0 || h == "\r\n" || h == "\n" {
+            break;
+        }
+        let lower = h.to_ascii_lowercase();
+        if let Some(v) = lower.strip_prefix("content-length:") {
+            content_len = v.trim().parse().unwrap_or(0);
+        } else if let Some(idx) = lower.find("boundary=") {
+            boundary = h[idx + 9..].trim().trim_matches('"').to_string();
+        }
+    }
+
+    if req_line.starts_with("POST ") && !boundary.is_empty() && content_len > 0 && content_len <= 512 * 1024 * 1024 {
+        let mut body = vec![0u8; content_len];
+        reader.read_exact(&mut body)?;
+        let msg = match save_multipart(&body, &boundary, dest) {
+            Ok(name) => format!("Uploaded: {}", name),
+            Err(e) => format!("Upload failed: {}", e),
+        };
+        let html = format!("<html><body><h3>{}</h3><a href=\"/\">Send another</a></body></html>", msg);
+        let hdr = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            html.len()
+        );
+        stream.write_all(hdr.as_bytes())?;
+        return stream.write_all(html.as_bytes());
+    }
+
+    let page = "<html><body style=\"font-family:sans-serif;max-width:480px;margin:2rem auto\">\
+        <h3>MooLux Wi-Fi Drop</h3>\
+        <form method=\"POST\" action=\"/upload\" enctype=\"multipart/form-data\">\
+        <input type=\"file\" name=\"file\" required><br><br>\
+        <button type=\"submit\">Send to PC</button></form></body></html>";
+    let hdr = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        page.len()
+    );
+    stream.write_all(hdr.as_bytes())?;
+    stream.write_all(page.as_bytes())
+}
+
+pub fn save_multipart(body: &[u8], boundary: &str, dest: &Path) -> Result<String, String> {
+    let marker = format!("--{}", boundary).into_bytes();
+    let start = find_bytes(body, &marker).ok_or("missing multipart boundary")? + marker.len();
+    let rest = &body[start..];
+    let hdr_end = find_bytes(rest, b"\r\n\r\n").ok_or("missing part headers")?;
+    let hdr_str = String::from_utf8_lossy(&rest[..hdr_end]);
+    let raw_name = hdr_str
+        .split("filename=\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .unwrap_or("upload.bin");
+    let safe_name = Path::new(raw_name)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "upload.bin".to_string());
+
+    let data_start = hdr_end + 4;
+    let end_marker = format!("\r\n--{}", boundary).into_bytes();
+    let data_end = find_bytes(&rest[data_start..], &end_marker)
+        .map(|off| data_start + off)
+        .unwrap_or(rest.len());
+    fs::write(dest.join(&safe_name), &rest[data_start..data_end]).map_err(|e| e.to_string())?;
+    println!("Received: {}", safe_name);
+    Ok(safe_name)
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 // --- Pure-Rust QR Code Encoder (Versions 1..4, Byte mode, ECC Level L) ------------------
@@ -368,5 +479,16 @@ mod tests {
         let base = Path::new("/tmp/share");
         assert_eq!(safe_child(base, "/hello.txt"), Some(PathBuf::from("/tmp/share/hello.txt")));
         assert_eq!(safe_child(base, "/../../etc/passwd"), None);
+    }
+
+    #[test]
+    fn multipart_upload_extracts_file() {
+        let dir = std::env::temp_dir().join("moolux-test-upload");
+        let _ = fs::create_dir_all(&dir);
+        let body = b"--B123\r\nContent-Disposition: form-data; name=\"file\"; filename=\"../hi.txt\"\r\n\r\nhello!\r\n--B123--\r\n";
+        let name = save_multipart(body, "B123", &dir).unwrap();
+        assert_eq!(name, "hi.txt");
+        assert_eq!(fs::read(dir.join("hi.txt")).unwrap(), b"hello!");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
