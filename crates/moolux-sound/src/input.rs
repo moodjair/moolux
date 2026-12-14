@@ -29,7 +29,8 @@ fn card() -> Result<Way, String> {
     if let Some(l) = crate::loopback() {
         devices.retain(|d| !d.starts_with(&format!("pcmC{}D", l)));
     }
-    devices.sort();
+    let chosen = crate::choice::input();
+    devices.sort_by_key(|d| (chosen.is_none() || crate::choice::numbers(d) != chosen, d.clone()));
     let mut last = "no microphone".to_string();
     for d in devices {
         for channels in [2, 1] {

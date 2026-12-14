@@ -74,13 +74,13 @@ const TO_BRIDGE: &str = r#"pcm.moolux_play {
     type dmix
     ipc_key 1297626704
     ipc_key_add_uid true
-    slave { pcm "hw:Loopback,0,0" rate 48000 channels 2 format S16_LE period_size 1024 buffer_size 8192 }
+    slave { pcm "hw:Loopback,0,0" rate 48000 channels 2 format S16_LE period_size 2048 buffer_size 16384 }
 }
 pcm.moolux_record {
     type dsnoop
     ipc_key 1297626705
     ipc_key_add_uid true
-    slave { pcm "hw:Loopback,0,0" rate 48000 channels 2 format S16_LE period_size 1024 buffer_size 8192 }
+    slave { pcm "hw:Loopback,0,0" rate 48000 channels 2 format S16_LE period_size 2048 buffer_size 16384 }
 }
 pcm.moolux_play_any { type plug slave.pcm "moolux_play" }
 pcm.moolux_record_any { type plug slave.pcm "moolux_record" }
@@ -248,6 +248,15 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         }
         std::fs::write(at("/run/asound.conf"), TO_BRIDGE).map_err(|e| e.to_string())?;
         // The bundle has no such file; an empty one changes nothing.
+        let target = at("/etc/asound.conf");
+        if !Path::new(&target).exists() {
+            std::fs::File::create(&target).map_err(|e| format!("{}: {}", target, e))?;
+        }
+        mount(&at("/run/asound.conf"), &target, "none", libc::MS_BIND)?;
+    } else if let Some((card, device)) = moolux_sound::choice::output() {
+        // The device the user chose, instead of the first card.
+        let config = format!("pcm.!default {{ type plug slave.pcm \"dmix:{},{}\" }}\n", card, device);
+        std::fs::write(at("/run/asound.conf"), config).map_err(|e| e.to_string())?;
         let target = at("/etc/asound.conf");
         if !Path::new(&target).exists() {
             std::fs::File::create(&target).map_err(|e| format!("{}: {}", target, e))?;

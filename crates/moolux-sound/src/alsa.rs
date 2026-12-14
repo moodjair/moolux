@@ -155,7 +155,29 @@ struct Transfer {
     frames: u64,
 }
 
+/// struct snd_pcm_sw_params.
+#[repr(C)]
+struct SwParams {
+    tstamp_mode: i32,
+    period_step: u32,
+    sleep_min: u32,
+    avail_min: u64,
+    xfer_align: u64,
+    start_threshold: u64,
+    stop_threshold: u64,
+    silence_threshold: u64,
+    silence_size: u64,
+    boundary: u64,
+    proto: u32,
+    tstamp_type: u32,
+    reserved: [u8; 56],
+}
+
 pub const RATE: u32 = 48000;
+/// Frames in a period, and periods in the buffer: about a third of a second in all, so
+/// that a busy machine does not make the sound crackle.
+const PERIOD: u32 = 2048;
+const PERIODS: u32 = 8;
 
 /// A device set to 48 kHz, 16 bit: for playing, always stereo.
 pub struct Pcm(File);
@@ -177,16 +199,31 @@ fn parameters(file: &File, channels: u32, periods: Option<u32>) -> io::Result<()
     exact(2, channels);
     exact(3, RATE);
     if let Some(count) = periods {
-        exact(5, 1024);
+        exact(5, PERIOD);
         exact(7, count);
     }
-    ioctl(file, ioc(READ_WRITE, b'A', 0x11, size_of::<HwParams>()), &mut p)
+    ioctl(file, ioc(READ_WRITE, b'A', 0x11, size_of::<HwParams>()), &mut p)?;
+    Ok(())
+}
+
+/// Do not start playing until two periods are there (or `drain` asks for what there is):
+/// started at the first write, the card runs empty before the second one comes.
+fn wait_to_start(file: &File) {
+    // SAFETY: plain numbers.
+    let mut s: SwParams = unsafe { std::mem::zeroed() };
+    let (period, buffer) = (PERIOD as u64, (PERIOD * PERIODS) as u64);
+    (s.period_step, s.avail_min, s.start_threshold, s.stop_threshold) = (1, period, period * 2, buffer);
+    let _ = ioctl(file, ioc(READ_WRITE, b'A', 0x13, size_of::<SwParams>()), &mut s);
 }
 
 impl Pcm {
     pub fn open(path: &str) -> io::Result<Pcm> {
         let file = OpenOptions::new().write(true).open(path)?;
-        parameters(&file, 2, Some(4)).or_else(|_| parameters(&file, 2, None))?;
+        match parameters(&file, 2, Some(PERIODS)) {
+            Ok(()) => wait_to_start(&file),
+            // A card with other sizes keeps its own.
+            Err(_) => parameters(&file, 2, None)?,
+        }
         Ok(Pcm(file))
     }
 
@@ -196,8 +233,11 @@ impl Pcm {
         let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
         // SAFETY: fcntl on a valid descriptor; from now on reads wait for samples.
         unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, libc::fcntl(file.as_raw_fd(), libc::F_GETFL) & !libc::O_NONBLOCK) };
-        parameters(&file, channels, Some(8)).or_else(|_| parameters(&file, channels, None))?;
-        Ok(Pcm(file))
+        parameters(&file, channels, Some(PERIODS)).or_else(|_| parameters(&file, channels, None))?;
+        let pcm = Pcm(file);
+        // Without this the first read fails ("File descriptor in bad state").
+        pcm.start()?;
+        Ok(pcm)
     }
 
     /// Read interleaved frames of `channels` samples, waiting for them; the number of
@@ -206,7 +246,7 @@ impl Pcm {
         let mut t = Transfer { result: 0, buffer: samples.as_mut_ptr(), frames: (samples.len() / channels) as u64 };
         match ioctl(&self.0, ioc(2, b'A', 0x51, size_of::<Transfer>()), &mut t) {
             Ok(()) => Ok(t.result.max(0) as usize),
-            Err(e) if e.raw_os_error() == Some(libc::EPIPE) => self.start().map(|()| 0),
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EPIPE | libc::EBADFD)) => self.start().map(|()| 0),
             Err(e) => Err(e),
         }
     }
@@ -280,6 +320,7 @@ mod tests {
         assert_eq!(size_of::<Info>(), 272);
         assert_eq!(size_of::<Value>(), 1224);
         assert_eq!(size_of::<HwParams>(), 608);
+        assert_eq!(size_of::<SwParams>(), 136);
         assert_eq!(size_of::<Transfer>(), 24);
     }
 }

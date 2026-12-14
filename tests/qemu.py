@@ -1244,6 +1244,12 @@ def sound():
         # QEMU's virtio card reports an I/O error when `sound test` waits for the end, though
         # the tone is played; what reached the speakers is checked below.
         vm.run('modprobe virtio_snd; sleep 2; sound test', 60)
+        # QEMU's wav backend records nothing, so this ends in an I/O error; what must not
+        # happen is the read on a device that was never made ready.
+        out = vm.run('sound record /tmp/card.wav 2; echo done=$?', 60)
+        check('the card is made ready for recording', 'done=' in out and 'bad state' not in out, out)
+        out = vm.run('sound output 1; sound output; sound volume 100; sound output auto', 60)
+        check('a device can be chosen', re.search(r'\* 1 ', out), out)
         vm.run('bt audio-test /tmp/buds.sbc 7 > /tmp/at.log 2>&1 &')
         out = vm.run('sleep 1; cat /run/bluetooth.route; sound volume 50; sound volume', 60)
         check('the stand-in earbuds take over, with their own volume', 'audio-test' in out and '50%' in out, out)

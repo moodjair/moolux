@@ -4,6 +4,7 @@
 
 pub mod alsa;
 pub mod bluetooth;
+pub mod choice;
 mod input;
 mod output;
 pub mod wav;
@@ -32,15 +33,30 @@ pub fn cards() -> Vec<u32> {
     all_cards().into_iter().filter(|&c| Some(c) != skip).collect()
 }
 
-fn all_cards() -> Vec<u32> {
+pub(crate) fn all_cards() -> Vec<u32> {
     let mut found: Vec<u32> = fs::read_dir("/dev/snd").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_string_lossy().strip_prefix("controlC")?.parse().ok()).collect();
     found.sort_unstable();
     found
 }
 
-/// The mixers that have a volume of their own.
+/// The mixers that have a volume of their own: those of the chosen card, when one is.
 pub fn mixers() -> Vec<Mixer> {
-    cards().into_iter().filter_map(|c| Mixer::open(c).ok()).filter(|m| m.controls.iter().any(|c| is_output(&c.name))).collect()
+    let chosen = choice::output().map(|c| c.0);
+    cards().into_iter().filter(|&c| chosen.is_none_or(|k| k == c)).filter_map(|c| Mixer::open(c).ok()).filter(|m| m.controls.iter().any(|c| is_output(&c.name))).collect()
+}
+
+/// Whether the volume is done here: there is a device to play on, and none of its card's
+/// controls sets how loud it is.
+pub(crate) fn soft_volume() -> bool {
+    !devices().is_empty() && !mixers().iter().any(|m| percent(m).is_some())
+}
+
+/// The samples as they are to be written to the card.
+pub(crate) fn loudness(samples: &[i16], soft: bool) -> std::borrow::Cow<'_, [i16]> {
+    match soft.then(choice::soft) {
+        Some((level, muted)) if level < 100 || muted => choice::scale(samples, level, muted).into(),
+        _ => samples.into(),
+    }
 }
 
 fn is_output(name: &str) -> bool {
@@ -71,7 +87,7 @@ pub fn volume() -> Result<(i64, bool), String> {
 
 /// The volume of the sound card.
 pub fn speaker_volume() -> Option<(i64, bool)> {
-    mixers().iter().find_map(percent)
+    mixers().iter().find_map(percent).or_else(|| soft_volume().then(choice::soft))
 }
 
 /// Set the volume of what sound goes to now: to a level, and on or off.
@@ -90,6 +106,9 @@ pub fn set(level: Option<i64>, on: Option<bool>) -> Result<(), String> {
 
 /// Set every output control of the sound cards.
 fn set_speakers(level: Option<i64>, on: Option<bool>) -> Result<(), String> {
+    if soft_volume() {
+        return choice::set_soft(level, on);
+    }
     let all = mixers();
     if all.is_empty() {
         return Err("this sound card has no volume control".into());
@@ -127,6 +146,9 @@ pub fn enable_mic() -> Result<(), String> {
         for c in &mixer.controls {
             let value = if c.name.ends_with("Capture Switch") {
                 1
+            } else if c.name.contains("Mic Boost") && c.name.ends_with("Volume") && mixer.read(c).is_ok_and(|v| v <= c.low) {
+                // One step of boost; more mostly adds noise.
+                (c.low + 1).min(c.high)
             } else if c.name.ends_with("Capture Volume") && mixer.read(c).is_ok_and(|v| v <= c.low) {
                 c.low + (c.high - c.low) * 3 / 4
             } else {
@@ -139,6 +161,11 @@ pub fn enable_mic() -> Result<(), String> {
     if found { Ok(()) } else { Err("this sound card has no capture control".into()) }
 }
 
+/// Keep the HDA sound chip awake: asleep, it swallows the start of each sound and pops.
+pub fn keep_awake() {
+    let _ = fs::write("/sys/module/snd_hda_intel/parameters/power_save", "0");
+}
+
 /// The playback devices to try, speakers before a monitor's HDMI.
 fn devices() -> Vec<String> {
     let mut devices: Vec<String> = fs::read_dir("/dev/snd").into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("pcm") && n.ends_with('p')).collect();
@@ -147,7 +174,8 @@ fn devices() -> Vec<String> {
     }
     // Cards with a mixer (speakers) before those without (often a monitor's HDMI).
     let preferred: Vec<u32> = cards().into_iter().filter(|&c| Mixer::open(c).is_ok_and(|m| m.controls.iter().any(|x| is_output(&x.name)))).collect();
-    devices.sort_by_key(|d| (!preferred.iter().any(|c| d.starts_with(&format!("pcmC{}D", c))), d.clone()));
+    let chosen = choice::output();
+    devices.sort_by_key(|d| (chosen.is_none() || choice::numbers(d) != chosen, !preferred.iter().any(|c| d.starts_with(&format!("pcmC{}D", c))), d.clone()));
     devices
 }
 
@@ -174,8 +202,9 @@ pub fn play(samples: &[i16]) -> Result<(), String> {
         return Ok(());
     }
     let mut last = "no sound card".to_string();
+    let samples = loudness(samples, soft_volume());
     for d in devices() {
-        match Pcm::open(&format!("/dev/snd/{}", d)).and_then(|p| p.play(samples)) {
+        match Pcm::open(&format!("/dev/snd/{}", d)).and_then(|p| p.play(&samples)) {
             Ok(()) => return Ok(()),
             Err(e) => last = format!("{}: {}", d, e),
         }

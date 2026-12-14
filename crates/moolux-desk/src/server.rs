@@ -262,6 +262,8 @@ struct State {
     lock_asked: Option<Instant>,
     /// What a fine wheel turned that does not yet make a notch.
     wheel_rest: i32,
+    /// The volume or brightness shown for a moment.
+    osd: Option<(Osd, Instant)>,
     leaving: leave::Leaving,
     /// When the caret of the open menu's search field last changed.
     blink: Instant,
@@ -750,6 +752,35 @@ impl State {
 
     /// Change the volume from the panel and keep it as the user's choice.
     fn set_volume(&mut self, level: u32, muted: bool) {
+        self.apply_volume(level, muted);
+        self.popup = Some(Popup::Volume(level, muted));
+    }
+
+    /// A volume key: the new level shows in one pill at the bottom of the screen.
+    fn volume_key(&mut self, code: u32) {
+        // While the pill shows, it knows the level better than the card does: the last
+        // change may still be on its way there.
+        let now = match self.osd {
+            Some((Osd::Volume(level, muted), _)) => Some((level, muted)),
+            _ => panel::volume(),
+        };
+        let Some(now) = now else {
+            return self.flash("This sound card has no volume control".into());
+        };
+        let (level, muted) = volume_step(now, code);
+        self.apply_volume(level, muted);
+        if matches!(self.popup, Some(Popup::Volume(..))) {
+            self.popup = Some(Popup::Volume(level, muted));
+        }
+        self.show_osd(Osd::Volume(level, muted));
+    }
+
+    fn show_osd(&mut self, osd: Osd) {
+        self.osd = Some((osd, Instant::now()));
+        self.dirty = true;
+    }
+
+    fn apply_volume(&mut self, level: u32, muted: bool) {
         let level_text = level.to_string();
         for args in [vec!["volume", level_text.as_str()], vec![if muted { "mute" } else { "unmute" }]] {
             if let Ok(child) = Command::new("/bin/sound").args(&args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
@@ -757,7 +788,6 @@ impl State {
             }
         }
         self.launch(&["set-setting", "volume", &level_text]);
-        self.popup = Some(Popup::Volume(level, muted));
     }
 
     fn tasks_left(&self) -> i32 {
@@ -837,7 +867,7 @@ impl State {
             return;
         };
         match b.set_percent(percent) {
-            Ok(set) if notice => self.flash(format!("Brightness {}%", set)),
+            Ok(set) if notice => self.show_osd(Osd::Brightness(set)),
             Ok(_) => {}
             Err(e) => self.flash(format!("brightness: {}", e)),
         }
@@ -884,6 +914,10 @@ impl State {
         let name = user.name.clone();
         match Session::open(user) {
             Ok(s) => {
+                // Many microphones start shut, and the sound chip asleep.
+                if let Ok(child) = Command::new("/bin/sound").arg("mic").stderr(std::process::Stdio::null()).spawn() {
+                    self.children.push(child);
+                }
                 // Cards start silent: set the user's volume.
                 let volume = setting(Some(&s.user.home), "volume=").unwrap_or_else(|| "70".into());
                 if let Ok(child) = Command::new("/bin/sound").args(["volume", &volume]).stderr(std::process::Stdio::null()).spawn() {
@@ -1035,6 +1069,11 @@ impl State {
             Some((&"brightness", [value])) => {
                 if let Ok(percent) = value.trim().parse() {
                     self.set_brightness(percent, false);
+                }
+            }
+            Some((&"sound-device", [kind @ ("output" | "input"), which])) if *which == "auto" || which.parse::<u8>().is_ok() => {
+                if let Ok(child) = Command::new("/bin/sound").args([kind, which]).stderr(std::process::Stdio::null()).spawn() {
+                    self.children.push(child);
                 }
             }
             Some((&"light", [])) => self.read_night_light(),
@@ -1449,15 +1488,7 @@ impl State {
             }
             // The volume keys: mute, quieter, louder.
             if let 113..=115 = code {
-                let args: &[&str] = match code {
-                    113 => &["mute"],
-                    114 => &["volume", "-5"],
-                    _ => &["volume", "+5"],
-                };
-                if let Ok(child) = Command::new("/bin/sound").args(args).spawn() {
-                    self.children.push(child);
-                    self.flash(args.join(" "));
-                }
+                self.volume_key(code);
                 return;
             }
             // Play, pause, next and so on (a keyboard's or earbuds') go to the media player
@@ -1726,6 +1757,10 @@ impl State {
         let wait = if self.menu { wait.min(ui::BLINK.as_millis() as i32) } else { wait };
         let wait = self.tip_wait().map_or(wait, |t| t.min(wait));
         let wait = if self.leave_waits() { wait.min(100) } else { wait };
+        let wait = match self.osd {
+            Some((_, since)) => wait.min(OSD_TIME.saturating_sub(since.elapsed()).as_millis() as i32 + 10),
+            None => wait,
+        };
         self.osk_wait().map_or(wait, |k| k.min(wait)).min(self.desk_wait_ms())
     }
 
@@ -1741,7 +1776,8 @@ impl State {
             let free = self.osk_free().1;
             self.greeter.draw(&mut Canvas { px: &mut c.px[..(w * free) as usize], w, h: free }, &self.clock, self.locked & 2 != 0);
             self.draw_osk(c);
-            self.draw_notes(c);
+            self.draw_osd(c);
+        self.draw_notes(c);
             self.draw_remote(c);
             self.draw_software_pointer(c);
             return;
@@ -1942,6 +1978,7 @@ impl State {
         }
         self.draw_desk_label(c);
         self.draw_alt_tab(c);
+        self.draw_osd(c);
         self.draw_notes(c);
         self.draw_tip(c);
         self.draw_drag(c);
@@ -2132,6 +2169,24 @@ impl State {
         }
     }
 
+    /// The volume or brightness just changed: an icon's name, a bar and the number.
+    fn draw_osd(&self, c: &mut Canvas) {
+        let Some((osd, _)) = self.osd else { return };
+        let (name, level, value) = osd_text(osd);
+        let (w, h) = (320, 40);
+        let r = ui::Rect { x: (self.screen.0 - w) / 2, y: self.screen.1 - 120, w, h };
+        c.shadow(r.x, r.y, r.w, r.h, 10);
+        c.round(r.x - 1, r.y - 1, r.w + 2, r.h + 2, h / 2 + 1, ui::BORDER);
+        c.round(r.x, r.y, r.w, r.h, h / 2, 0x2f2f2f);
+        c.text(r.x + 20, r.y + 12, name, 0xdadada);
+        let bar = ui::Rect { x: r.x + 112, y: r.y + h / 2 - 3, w: 144, h: 6 };
+        c.round(bar.x, bar.y, bar.w, bar.h, 3, ui::BUTTON);
+        if level > 0 {
+            c.round(bar.x, bar.y, (bar.w * level as i32 / 100).max(6), bar.h, 3, ui::ACCENT);
+        }
+        c.text(r.x + r.w - 20 - value.chars().count() as i32 * glyph_w(), r.y + 12, &value, 0xdadada);
+    }
+
     fn draw_notes(&self, c: &mut Canvas) {
         for (i, (text, _)) in self.notes.iter().enumerate() {
             let width = text.chars().count() as i32 * glyph_w() + 40;
@@ -2248,6 +2303,34 @@ fn blank_due(locked: bool, idle: u64, lock_after: Option<u64>) -> bool {
         _ if locked => idle >= BLANK_AFTER,
         Some(minutes) if minutes > 0 => idle >= minutes * 60 + BLANK_AFTER,
         _ => false,
+    }
+}
+
+/// How long the volume or brightness pill stays.
+const OSD_TIME: std::time::Duration = std::time::Duration::from_millis(1200);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Osd {
+    Volume(u32, bool),
+    Brightness(u32),
+}
+
+/// What the volume keys (mute 113, quieter 114, louder 115) make of a level. Turning it
+/// up or down ends a mute.
+fn volume_step((level, muted): (u32, bool), code: u32) -> (u32, bool) {
+    match code {
+        113 => (level, !muted),
+        114 => (level.saturating_sub(5), false),
+        _ => ((level + 5).min(100), false),
+    }
+}
+
+/// The pill's name, how full its bar is, and what it says at the end.
+fn osd_text(osd: Osd) -> (&'static str, u32, String) {
+    match osd {
+        Osd::Volume(_, true) => ("Volume", 0, "Muted".into()),
+        Osd::Volume(level, false) => ("Volume", level, format!("{}%", level)),
+        Osd::Brightness(level) => ("Brightness", level, format!("{}%", level)),
     }
 }
 
@@ -2731,6 +2814,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         tip: None,
         lock_asked: None,
         wheel_rest: 0,
+        osd: None,
         leaving: Default::default(),
         blink: Instant::now(),
         sliding: false,
@@ -2875,6 +2959,9 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         }
         if state.notes.iter().any(|(_, t)| t.elapsed().as_secs() >= 5) {
             state.notes.retain(|(_, t)| t.elapsed().as_secs() < 5);
+            if state.osd.is_some_and(|(_, t)| t.elapsed() >= OSD_TIME) {
+                (state.osd, state.dirty) = (None, true);
+            }
             state.dirty = true;
         }
         display.dispatch_clients(&mut state).map_err(|e| e.to_string())?;
@@ -3008,5 +3095,15 @@ mod tests {
         assert_eq!([notches(&mut rest, 50), notches(&mut rest, 50), notches(&mut rest, 50)], [0, 0, 1]);
         assert_eq!((rest, notches(&mut rest, -100), notches(&mut rest, -20)), (30, 0, -1));
         assert_eq!(notches(&mut rest, 240), 2);
+    }
+
+    #[test]
+    fn volume_keys_and_their_pill() {
+        assert_eq!(volume_step((70, true), 114), (65, false));
+        assert_eq!(volume_step((98, false), 115), (100, false));
+        assert_eq!(volume_step((0, false), 114), (0, false));
+        assert_eq!(volume_step((40, false), 113), (40, true));
+        assert_eq!(osd_text(Osd::Volume(40, true)), ("Volume", 0, "Muted".to_string()));
+        assert_eq!(osd_text(Osd::Brightness(55)).2, "55%");
     }
 }

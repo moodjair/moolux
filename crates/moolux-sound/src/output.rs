@@ -20,6 +20,8 @@ enum Way {
 pub struct Output {
     way: Way,
     since_look: usize,
+    /// The card has no volume control: the samples are scaled here.
+    soft: bool,
 }
 
 /// The earbuds if they are there, else the card, ready to take samples.
@@ -35,7 +37,7 @@ fn open_way() -> Result<Way, String> {
 impl Output {
     /// 48 kHz, 16 bit, stereo.
     pub fn open() -> Result<Output, String> {
-        Ok(Output { way: open_way()?, since_look: 0 })
+        Ok(Output { way: open_way()?, since_look: 0, soft: crate::soft_volume() })
     }
 
     fn begin(&mut self) -> io::Result<()> {
@@ -69,7 +71,7 @@ impl Output {
             }
         }
         match &mut self.way {
-            Way::Card(p) => p.write(samples),
+            Way::Card(p) => p.write(&crate::loudness(samples, self.soft)),
             Way::Bluetooth(s) => {
                 if bluetooth::write(s, samples).is_ok() {
                     return Ok(());

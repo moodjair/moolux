@@ -1,6 +1,6 @@
 //! `sound`: the volume, and playing WAV files.
 
-use moolux_sound::{controls, enable_mic, play, record, set, volume, wav, RATE};
+use moolux_sound::{choice, controls, enable_mic, keep_awake, play, record, set, volume, wav, RATE};
 
 const USAGE: &str = "usage:
   sound volume            show it
@@ -8,10 +8,27 @@ const USAGE: &str = "usage:
   sound mute | unmute
   sound controls          every switch and level of the sound card
   sound mic               turn the microphone input on
+  sound output [N|auto]   list where sound can go, or choose
+  sound input [N|auto]    the same for the microphone
   sound play FILE.wav
   sound record FILE.wav [SECONDS]
                           from the headset's microphone, else the card's (5 s)
   sound test              a short tone";
+
+/// The devices, numbered, the chosen one marked.
+fn list(ports: &[choice::Port], chosen: Option<(u32, u32)>) {
+    println!("{} auto", if chosen.is_none() { "*" } else { " " });
+    for (i, p) in ports.iter().enumerate() {
+        println!("{} {} {}", if chosen == Some((p.card, p.device)) { "*" } else { " " }, i + 1, p.name);
+    }
+}
+
+fn number(which: &str) -> Result<Option<usize>, String> {
+    if which == "auto" {
+        return Ok(None);
+    }
+    which.parse().map(Some).map_err(|_| USAGE.into())
+}
 
 /// A soft half second at 440 Hz.
 fn tone() -> Vec<i16> {
@@ -41,7 +58,14 @@ fn run(args: &[&str]) -> Result<(), String> {
             controls().iter().for_each(|line| println!("{}", line));
             Ok(())
         }
-        ["mic"] => enable_mic(),
+        ["mic"] => {
+            keep_awake();
+            enable_mic()
+        }
+        ["output"] => Ok(list(&choice::outputs(), choice::output())),
+        ["input"] => Ok(list(&choice::inputs(), choice::input())),
+        ["output", which] => choice::set_output(number(which)?),
+        ["input", which] => choice::set_input(number(which)?),
         ["play", file] => play(&wav::load(file)?),
         ["record", file, rest @ ..] if rest.len() <= 1 => {
             let seconds: u32 = rest.first().map_or(Ok(5), |s| s.parse()).map_err(|_| USAGE)?;

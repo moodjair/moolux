@@ -70,8 +70,14 @@ fn playback(card: u32, from: Pcm) {
     let (mut reading, mut quiet) = (false, QUIET);
     let mut out: Option<Output> = None;
     let mut retry = Instant::now();
+    // Reading the cable's file for every piece of sound costs time the sound needs: while
+    // it flows, look twice a second.
+    let (mut open, mut looked) = (false, Instant::now());
     loop {
-        if !in_use(card, FROM_BROWSER) {
+        if !reading || !open || looked.elapsed() >= Duration::from_millis(500) {
+            (open, looked) = (in_use(card, FROM_BROWSER), Instant::now());
+        }
+        if !open {
             if std::mem::take(&mut reading) {
                 let _ = from.stop();
             }
@@ -83,6 +89,7 @@ fn playback(card: u32, from: Pcm) {
         let frames = match read {
             Ok(n) => n,
             Err(e) => {
+                open = false;
                 log(&format!("browser sound: {}", e));
                 thread::sleep(Duration::from_secs(1));
                 reading = false;

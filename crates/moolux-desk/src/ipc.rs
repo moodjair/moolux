@@ -78,6 +78,12 @@ pub fn brightness(percent: u32) -> Result<(), String> {
     send(&["brightness", &percent.to_string()])
 }
 
+/// Ask the desktop to choose a sound device for the machine: "output" or "input", and a
+/// number of `sound output`, or "auto".
+pub fn sound_device(kind: &str, which: &str) -> Result<(), String> {
+    send(&["sound-device", kind, which])
+}
+
 /// Tell the desktop the night light settings changed, so that it reads them at once.
 pub fn night_light_changed() -> Result<(), String> {
     send(&["light"])

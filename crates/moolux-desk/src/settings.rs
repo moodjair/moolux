@@ -81,6 +81,8 @@ enum Do {
     Night(light::Schedule),
     Strength(u32),
     Sound(&'static str),
+    /// Choose a device: "output" or "input", and its number in the list (none: auto).
+    SoundDevice(&'static str, Option<usize>),
     Interface(String),
     Dhcp,
     Static,
@@ -255,6 +257,9 @@ pub struct Settings {
     found: Vec<print::mdns::Found>,
     printer: String,
     printer_lines: Vec<String>,
+    /// The Sound page's devices, as `sound` lists them.
+    outputs: Vec<String>,
+    inputs: Vec<String>,
     searching: bool,
     news: Option<(Sender<PrinterNews>, Receiver<PrinterNews>)>,
     waiting: usize,
@@ -298,6 +303,26 @@ fn output(program: &str, args: &[&str]) -> String {
         .output()
         .map(|o| String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned())
         .unwrap_or_else(|e| e.to_string())
+}
+
+/// A line of `sound output`: whether it is the chosen one, its number (none for "auto")
+/// and its name.
+fn device_line(line: &str) -> Option<(bool, Option<usize>, String)> {
+    let chosen = line.starts_with('*');
+    let rest = line.get(2..)?.trim();
+    if rest == "auto" {
+        return Some((chosen, None, "Automatic".into()));
+    }
+    let (number, name) = rest.split_once(' ')?;
+    Some((chosen, Some(number.parse().ok()?), name.to_string()))
+}
+
+/// Move the mark to the line of number `which`.
+fn mark(lines: &mut [String], which: Option<usize>) {
+    for line in lines {
+        let Some((_, number, _)) = device_line(line) else { continue };
+        line.replace_range(..1, if number == which { "*" } else { " " });
+    }
 }
 
 impl Settings {
@@ -385,6 +410,8 @@ impl Settings {
             }
             "Sound" => {
                 let to = moolux_sound::bluetooth::device().map_or_else(|| "the speakers".into(), |name| format!("{} (Bluetooth)", name));
+                let list = |kind: &str| output("/bin/sound", &[kind]).lines().map(String::from).collect();
+                (self.outputs, self.inputs) = (list("output"), list("input"));
                 vec![format!("Volume: {}", output("/bin/sound", &["volume"]).trim()), format!("Sound goes to {}", to)]
             }
             "Screen" => {
@@ -613,8 +640,19 @@ impl Settings {
                     button(&mut out, LEFT, 44 + i as i32 * 30, 200, label, Do::Sound(what), ui::BUTTON);
                 }
                 text(&mut out, 200, self.lines.get(1).cloned().unwrap_or_default());
-                text(&mut out, 222, "Web pages have no sound yet.".into());
-                text(&mut out, 240, "WAV files: sound play FILE".into());
+                // The devices as `sound output` and `sound input` list them; the chosen
+                // one is marked.
+                let mut y = 224;
+                for (title, kind, lines) in [("Plays on", "output", &self.outputs), ("Records from", "input", &self.inputs)] {
+                    text(&mut out, y, title.into());
+                    y += 20;
+                    for line in lines.iter().take(4) {
+                        let Some((chosen, which, name)) = device_line(line) else { continue };
+                        button(&mut out, LEFT, y, 360, &name, Do::SoundDevice(kind, which), if chosen { ui::ACCENT } else { ui::BUTTON });
+                        y += 30;
+                    }
+                    y += 8;
+                }
             }
             "Update" => {
                 for (i, l) in self.lines.iter().take(2).enumerate() {
@@ -800,6 +838,18 @@ impl Settings {
                     let _ = save_setting("volume", &level.to_string());
                 }
                 self.report(r, "done");
+            }
+            Do::SoundDevice(kind, which) => {
+                let number = which.map_or_else(|| "auto".to_string(), |n| n.to_string());
+                // The choice is for the whole machine: the desktop writes it.
+                match ipc::sound_device(kind, &number) {
+                    Ok(()) => {
+                        let lines = if kind == "output" { &mut self.outputs } else { &mut self.inputs };
+                        mark(lines, which);
+                        self.message = "chosen: programs started from now use it".into();
+                    }
+                    Err(e) => self.message = e,
+                }
             }
             Do::Interface(name) => self.interface = name,
             Do::Dhcp => {
@@ -1394,7 +1444,7 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::progress_lines;
+    use super::{device_line, mark, progress_lines};
 
     #[test]
     fn progress_is_shown_as_a_bar_and_a_result() {
@@ -1404,5 +1454,13 @@ mod tests {
         assert_eq!(progress_lines("downloading 999 x").len(), 2);
         assert_eq!(progress_lines("done 100 1.0 is ready"), ["Ready: 1.0 is ready"]);
         assert_eq!(progress_lines("failed 0 not signed"), ["Failed: not signed"]);
+    }
+
+    #[test]
+    fn sound_device_lines() {
+        let mut lines = vec!["* auto".to_string(), "  1 PCH: ALC Analog".to_string()];
+        assert_eq!(device_line(&lines[1]), Some((false, Some(1), "PCH: ALC Analog".to_string())));
+        mark(&mut lines, Some(1));
+        assert_eq!(lines, ["  auto", "* 1 PCH: ALC Analog"]);
     }
 }
