@@ -534,6 +534,14 @@ def dragging():
         time.sleep(10)
         title = at('alt-tab-done', 150, 46)
         check('letting go brings up the window used before', title == (43, 43, 43), '%s' % (title,))
+        # Two minutes after the lock the monitor is powered down; a key wakes it.
+        key('meta_l-l', wait=3)
+        out = until(vm, 'cat /tmp/desk.log', 'desk: screen off', 170)
+        check('the screen goes dark after the lock', 'desk: screen off' in out, out)
+        key('shift', wait=4)
+        out = vm.run('cat /tmp/desk.log')
+        check('and a key wakes it', 'desk: screen on' in out and 'rror' not in out, out)
+        screen('woken')
     finally:
         vm.kill()
 

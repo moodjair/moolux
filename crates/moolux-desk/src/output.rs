@@ -53,6 +53,8 @@ pub struct Output {
     last: Vec<u32>,
     warm: Option<u32>,
     pointer: Option<Pointer>,
+    /// False while the monitor is powered down: nothing is drawn to it.
+    on: bool,
     /// The size the desktop is drawn at: the mode divided by the scale.
     pub width: i32,
     pub height: i32,
@@ -149,7 +151,7 @@ impl Output {
         card.set_crtc(crtc, Some(screens[0].fb), (0, 0), &[con.handle()], Some(mode)).map_err(err)?;
         // Without a cursor plane the desktop draws the pointer itself.
         let pointer = card.create_dumb_buffer((CURSOR as u32, CURSOR as u32), DrmFourcc::Argb8888, 32).ok().map(|buffer| Pointer { buffer, image: Vec::new(), at: (i32::MIN, 0), shown: false });
-        Ok(Output { card, screens, front: 0, flipping: false, flips: true, last: Vec::new(), warm: None, pointer, width: w as i32, height: h as i32, scale: 1, crtc, connector: con.handle(), modes: con.modes().to_vec() })
+        Ok(Output { card, screens, front: 0, flipping: false, flips: true, last: Vec::new(), warm: None, pointer, on: true, width: w as i32, height: h as i32, scale: 1, crtc, connector: con.handle(), modes: con.modes().to_vec() })
     }
 
     fn screen(card: &Card, size: (u32, u32)) -> std::io::Result<Screen> {
@@ -192,13 +194,52 @@ impl Output {
             let _ = self.card.destroy_framebuffer(old.fb);
             let _ = self.card.destroy_dumb_buffer(old.buffer);
         }
-        (self.front, self.last) = (0, Vec::new());
+        (self.front, self.last, self.on) = (0, Vec::new(), true);
         // The cursor is set again for the new mode.
         if let Some(p) = &mut self.pointer {
             (p.image, p.at, p.shown) = (Vec::new(), (i32::MIN, 0), false);
         }
         (self.width, self.height, self.scale) = (logical.0, logical.1, scale);
         true
+    }
+
+    /// Power the monitor down, or up again. The desktop keeps running either way; after
+    /// waking, the next frame is written whole.
+    pub fn set_power(&mut self, on: bool) {
+        if on == self.on {
+            return;
+        }
+        self.wait_flip();
+        // The connector's DPMS values: 0 on, 3 off.
+        let dpms = self.card.get_properties(self.connector).ok().and_then(|p| {
+            let (ids, _) = p.as_props_and_values();
+            ids.iter().copied().find(|&id| self.card.get_property(id).is_ok_and(|i| i.name().to_bytes() == b"DPMS"))
+        });
+        let mut done = dpms.is_some_and(|id| self.card.set_property(self.connector, id, if on { 0 } else { 3 }).is_ok());
+        if !done && !on {
+            // No such property: turn the display controller off instead.
+            done = self.card.set_crtc(self.crtc, None, (0, 0), &[], None).is_ok();
+        }
+        if on {
+            // Set the mode again: right for both ways of having turned it off.
+            let size = (self.width * self.scale, self.height * self.scale);
+            let mode = self.modes.iter().find(|m| (m.size().0 as i32, m.size().1 as i32) == size).copied();
+            done |= self.card.set_crtc(self.crtc, Some(self.screens[self.front].fb), (0, 0), &[self.connector], mode).is_ok();
+        }
+        if !done {
+            eprintln!("desk: the screen cannot be powered {}", if on { "up" } else { "down" });
+            return;
+        }
+        self.on = on;
+        self.last = Vec::new();
+        if let Some(p) = &mut self.pointer {
+            (p.image, p.at, p.shown) = (Vec::new(), (i32::MIN, 0), false);
+        }
+        eprintln!("desk: screen {}", if on { "on" } else { "off" });
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.on
     }
 
     /// Wait for the flip asked for last, so that the buffer to write is off the screen.
@@ -214,6 +255,9 @@ impl Output {
 
     /// Put a finished frame (width x height pixels) on the screen.
     pub fn present(&mut self, frame: &[u32], warm: Option<Warm>) {
+        if !self.on {
+            return;
+        }
         let (w, h, scale) = (self.width as usize, self.height as usize, self.scale as usize);
         let tint = warm.map(|warm| warm.apply(0x00ff_ffff));
         let whole = Rect { x: 0, y: 0, w: self.width, h: self.height };
@@ -279,7 +323,12 @@ impl Output {
         let scale = self.scale;
         let side = CURSOR / scale as usize;
         let at = (at.0 * scale, at.1 * scale);
+        let on = self.on;
         let Some(p) = &mut self.pointer else { return false };
+        if !on {
+            // Set again when the screen wakes.
+            return true;
+        }
         let image: Vec<u32> = match warm {
             Some(warm) => image.into_iter().map(|px| warm.apply(px)).collect(),
             None => image,
@@ -311,7 +360,7 @@ impl Output {
     // still answer them.
     #[allow(deprecated)]
     pub fn hide_pointer(&mut self) {
-        if let Some(p) = &mut self.pointer {
+        if let Some(p) = self.pointer.as_mut().filter(|_| self.on) {
             if std::mem::take(&mut p.shown) {
                 let _ = self.card.set_cursor(self.crtc, None::<&DumbBuffer>);
             }

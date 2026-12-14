@@ -82,7 +82,7 @@
   - Add keyboard window management shortcuts in `server.rs`: `Super+Left` / `Super+Right` (half-screen snap), `Super+Up` (maximize), `Super+Down` (restore or minimize), and `Super+D` (toggle show desktop / minimize all on current workspace).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-12] DRM DPMS Monitor Power-Saving (Auto Screen Blank When Idle/Locked, Wake on Input) (`moolux-desk`)**
+- [x] **[Q-12] DRM DPMS Monitor Power-Saving (Auto Screen Blank When Idle/Locked, Wake on Input) (`moolux-desk`)**
   - Add `Output::set_power(&mut self, on: bool)` in `crates/moolux-desk/src/output.rs` (setting connector `DPMS` property to `Off`/`On` or disabling/re-enabling the CRTC cleanly).
   - In `server.rs`, automatically blank/power off the physical monitor 2 minutes after the lock screen engages (or after the configured idle timeout), and wake the display immediately on any keyboard, mouse, or touch input event.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.

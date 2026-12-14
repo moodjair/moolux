@@ -257,6 +257,8 @@ struct State {
     hw_cursor: bool,
     /// What the pointer rests on in the panel or the dock.
     tip: Option<tips::Tip>,
+    /// The quiet spell for which the screen was already asked to lock.
+    lock_asked: Option<Instant>,
     /// When the caret of the open menu's search field last changed.
     blink: Instant,
     /// A finger or button is dragging the volume slider; when the level was last sent.
@@ -2185,6 +2187,20 @@ impl State {
     }
 }
 
+/// How long after the lock, or after the time to lock when nothing locks, the screen goes
+/// dark.
+const BLANK_AFTER: u64 = 120;
+
+/// Whether the monitor should be dark: `idle` seconds without input, `lock_after` minutes
+/// the configured time to lock (0: never).
+fn blank_due(locked: bool, idle: u64, lock_after: Option<u64>) -> bool {
+    match lock_after {
+        _ if locked => idle >= BLANK_AFTER,
+        Some(minutes) if minutes > 0 => idle >= minutes * 60 + BLANK_AFTER,
+        _ => false,
+    }
+}
+
 /// Lay a colour over part of the picture, `alpha` of 256.
 fn tint(c: &mut Canvas, r: ui::Rect, colour: u32, alpha: u32) {
     let (w, h) = (c.w, c.h);
@@ -2651,6 +2667,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         left_down: false,
         hw_cursor: false,
         tip: None,
+        lock_asked: None,
         blink: Instant::now(),
         sliding: false,
         slid: Instant::now(),
@@ -2725,9 +2742,21 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             input::scan(&mut devices);
             state.scan_desktop();
         }
+        // Input wakes a dark screen. On the open desktop what woke it does nothing else, as
+        // one cannot see what it would hit; at the lock it may be the password's start.
+        let woke = !events.is_empty() && !output.is_on();
+        if woke {
+            state.last_input = Instant::now();
+            output.set_power(true);
+            state.dirty = true;
+        }
         for e in events.drain(..) {
             state.last_input = Instant::now();
-            state.input(e);
+            // Releases still go through, so that no key is left looking held.
+            let release = matches!(e, Event::Key { down: false, .. } | Event::Button { down: false, .. });
+            if !woke || state.greeting() || release {
+                state.input(e);
+            }
         }
         // The remote screen: what a viewer did, as if done here. No clipboard is shared
         // while the login screen or the lock is up.
@@ -2753,11 +2782,14 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             }
         }
         if let (Some(minutes), false) = (lock_after, state.screen_locked) {
-            if minutes > 0 && state.session.is_some() && state.last_input.elapsed().as_secs() >= minutes * 60 {
+            // Once per quiet spell: without a password there is nothing to lock.
+            if minutes > 0 && state.session.is_some() && state.lock_asked != Some(state.last_input) && state.last_input.elapsed().as_secs() >= minutes * 60 {
+                state.lock_asked = Some(state.last_input);
                 state.lock_screen();
-                // Without a password there is nothing to lock; do not ask again at once.
-                state.last_input = Instant::now();
             }
+        }
+        if output.is_on() && blank_due(state.screen_locked, state.last_input.elapsed().as_secs(), lock_after) {
+            output.set_power(false);
         }
         let mut message = [0u8; 4096];
         let mut requests = Vec::new();
@@ -2885,5 +2917,23 @@ mod tests {
         assert_eq!(size, (1024, 700));
         let (x, y) = touch::placed((60, 60), size, (1024, 768), TITLE_H, PANEL_H);
         assert!(x + size.0 <= 1024 && y + size.1 <= 768 - PANEL_H);
+    }
+
+    #[test]
+    fn a_cursor_keeps_what_shows_through() {
+        // Solid black, solid white, nothing, and half black.
+        let on_black = [0x000000, 0xffffff, 0x000000, 0x000000];
+        let on_white = [0x000000, 0xffffff, 0xffffff, 0x7f7f7f];
+        assert_eq!(see_through(&on_black, &on_white), [0xff000000, 0xffffffff, 0x00000000, 0x80000000]);
+    }
+
+    #[test]
+    fn the_screen_darkens_after_the_lock_or_the_idle_time() {
+        assert!(!blank_due(true, 119, Some(10)) && blank_due(true, 120, Some(10)));
+        // Nothing to lock with: two minutes after the time it would have.
+        assert!(!blank_due(false, 719, Some(10)) && blank_due(false, 720, Some(10)));
+        // Never to lock is never to darken either, until locked by hand.
+        assert!(!blank_due(false, 100_000, Some(0)) && !blank_due(false, 100_000, None));
+        assert!(blank_due(true, 300, Some(0)));
     }
 }
