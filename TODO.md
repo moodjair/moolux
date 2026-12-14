@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-34]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-35]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -15,8 +15,8 @@
 > |---|---|---|---|
 > | **R1** | `[Q-15]` | `[Q-07]`–`[Q-15]` GUI smoothness (cursor, DnD, 60 FPS, DPMS, Alt+Tab, lock screen) | Biggest felt change; DRM/DPMS tickets (`Q-09`, `Q-12`) need real-hardware proof on the NUC before more is stacked on them. |
 > | **R2** | `[Q-26]` | `[Q-16]`–`[Q-26]` NUC drivers/firmware, audio, theme, power button/suspend, file associations, Ventoy, USB net, mDNS | Needs `fetch-kernel.sh` and a bigger initramfs; keep kernel/firmware changes together; suspend (`Q-22`) is the riskiest. |
-> | **R3** | `[Q-33]` | `[Q-27]`–`[Q-33]` touchpad, 2-in-1, universal drivers, dual-boot, multi-monitor/OOBE, MTP/LICENSE, multi-tab terminal | Laptop work; needs the Lenovo Gen 9 2-in-1 for a real test. |
-> | **Final** | `[Q-34]` | clean ISOs + bundle + `SHA256SUMS-7.0.0` | Public release. |
+> | **R3** | `[Q-34]` | `[Q-27]`–`[Q-34]` touchpad, 2-in-1, universal drivers, dual-boot, multi-monitor/OOBE, MTP/LICENSE, multi-tab terminal, tidy GRUB menu | Laptop work; needs the Lenovo Gen 9 2-in-1 for a real test. |
+> | **Final** | `[Q-35]` | clean ISOs + bundle + `SHA256SUMS-7.0.0` | Public release. |
 >
 > Small, safe exception: ship earlier if a security or boot-breaking fix lands.
 
@@ -195,8 +195,14 @@
     - **Right-click context menu** (`Copy`, `Paste`, `New Tab`, `New Window`, `Find...`, `Clear Scrollback`) + **Middle-click paste** (`App::middle`), **`Ctrl+Shift+F`** inline scrollback search bar, and **`Ctrl++`/`Ctrl+-`/`Ctrl+0`** (plus `Ctrl+Scroll`) font zoom.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (including unit tests for tab lifecycle, cwd inheritance helper, and scrollback search).
 
-- [ ] **[Q-34] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
-  - Once `[Q-01]`–`[Q-33]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
+- [ ] **[Q-34] Tidy GRUB Boot Menu: No More "slot a / slot b" (`moolux-os` `slots::menu`, `scripts/make-iso.sh`)**
+  - In `crates/moolux-os/src/slots.rs` (`menu()`): the top-level menu shows only **`MooLux OS`** (default: the confirmed slot, or the slot on trial), **`MooLux OS (previous version)`** (the other slot, only if its `vmlinuz` exists on the boot partition; keep `fallback=` numbering working), and **`Advanced options`** as a `submenu` holding: safe graphics (`nomodeset`), ignore persistent disk (`moolux.nopersist`), text console, rescue (`moolux.rescue`, from `[Q-24]`), and the explicit `slot a` / `slot b` entries. Use the same wording and entry set in `scripts/make-iso.sh`'s live menu (no `slot` there).
+  - Keep `moolux.slot=` and `moolux.wait=` on every kernel line (`booted_slot()` and `confirm` depend on them); `set timeout=2`, `set default=0`, serial/graphics setup and the trial logic (`try_slot`, `save_env`, `fallback`) must not change. Update the unit test `menu_has_a_picture_on_bios_and_a_safe_graphics_entry` and add one for the submenu and the missing-other-slot case.
+  - Installed systems get the new menu on their next `moolux install`; for already installed ones add `moolux update` support to rewrite `grub/grub.cfg` after a successful `confirm` when its content differs (write to a temp file on the boot partition, `sync`, then rename).
+  - *Verify:* `cargo test -p moolux-os --target x86_64-unknown-linux-musl` and a QEMU boot/trial/rollback run (`python3 tests/qemu.py`).
+
+- [ ] **[Q-35] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - Once `[Q-01]`–`[Q-34]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 ---
 
