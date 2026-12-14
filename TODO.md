@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-55]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-60]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -20,7 +20,8 @@
 > | **R5** | `[Q-44]` | `[Q-40]`–`[Q-44]` idle inhibit/Caffeine, fractional scaling (`125%`/`150%`/`175%`), `xdg_activation_v1`, interactive drag-box region screenshot, Quick Settings grid & smart window memory/dock pin | Laptop HiDPI & daily-driver Wayland protocol polish. |
 > | **R6** | `[Q-49]` | `[Q-45]`–`[Q-49]` intellihide dock + window Exposé, power profiles + `tasks` sparklines/thermal, `edit`/`view`/`files` Quick Look upgrades, hardware media keys, `Super+.` emoji/symbol picker | Power efficiency, built-in app polish & daily workflow speed. |
 > | **R7** | `[Q-54]` | `[Q-50]`–`[Q-54]` webcam/USB audio (`uvcvideo`/`snd_usb_audio`), captive portal detection, WireGuard VPN, SFTP drives + Wi-Fi QR share, screen recorder & day/night auto-theme | Video calls, public Wi-Fi, VPN, wireless sharing & recording. |
-> | **Final** | `[Q-55]` | clean ISOs + bundle + `SHA256SUMS-7.0.0` | Public release. |
+> | **R8** | `[Q-59]` | `[Q-55]`–`[Q-59]` exFAT/NTFS USB drives, quiet pure-Rust boot splash, `zstd` initramfs compression, daily auto-update notifier & default release channel, laptop disk encryption (`--encrypt`) | Flagship boot feel, universal USB media, self-updating & laptop data security. |
+> | **Final** | `[Q-60]` | clean ISOs + bundle + `SHA256SUMS-7.0.0` | Public release. |
 >
 > Small, safe exception: ship earlier if a security or boot-breaking fix lands.
 
@@ -303,8 +304,31 @@
   - Add configurable **Auto-Schedule** in Settings → Screen for both Night Light (custom start/end hours) and automatic **Light (day) ↔ Dark (night)** theme switching.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-55] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
-  - Once `[Q-01]`–`[Q-54]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
+- [ ] **[Q-55] Universal USB & External Drive Support: `exFAT` and `NTFS` (`exfat` & `ntfs3`) (`fetch-kernel.sh` & `moolux-desk`)**
+  - Add `exfat` and `ntfs3` kernel modules to `WANTED` in `scripts/fetch-kernel.sh`.
+  - Extend USB auto-mount in `crates/moolux-desk/src/media.rs` (and `moolux-os/src/disk.rs`) to recognize and safely mount `exfat` and `ntfs3` volumes alongside `vfat`/`ext4` with proper UTF-8 filename handling and user ownership options so Windows/Mac flash drives, SD cards, and external HDDs work out of the box in `desk files`.
+  - *Verify:* `KERNEL_FLAVOR=lts ./scripts/fetch-kernel.sh` and `cargo test -p moolux-desk -p moolux-os --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-56] Quiet Boot & Pure-Rust Framebuffer Boot Splash (`moolux-init`, `slots.rs` & `make-iso.sh`)**
+  - Add `quiet loglevel=3` to default normal boot entries in `crates/moolux-os/src/slots.rs` and `scripts/make-iso.sh` (keeping full verbose kernel logs on `Advanced options` / `Rescue` / `text console` entries).
+  - Draw a clean, minimalist pure-Rust **MooLux** boot splash (centered logo + subtle progress indicator directly on `/dev/fb0`) early in `crates/moolux-init/src/main.rs` during GUI boot until `desk` takes over DRM, gracefully no-oping on serial/headless boots.
+  - *Verify:* `cargo test -p moolux-init -p moolux-os --target x86_64-unknown-linux-musl` and QEMU boot check.
+
+- [ ] **[Q-57] Faster Boot & Smaller Images via `zstd` Initramfs Compression (`scripts/build-initramfs.sh`)**
+  - Verify whether the Alpine `linux-lts` / `linux-virt` kernels support `CONFIG_RD_ZSTD=y`; if supported, switch `scripts/build-initramfs.sh` from `gzip -9` to `zstd` (falling back to `gzip -9` if `zstd` is unavailable or unsupported by the kernel) to shrink initramfs size by ~15–25% and speed up boot decompression by 3–4×.
+  - *Verify:* QEMU boot test (`python3 tests/qemu.py`) confirming the compressed initramfs boots cleanly.
+
+- [ ] **[Q-58] Default Official Update Channel & Background Auto-Update Notifier (`build-initramfs.sh`, `moolux-os` & `moolux-desk`)**
+  - Pre-configure `/etc/update.conf` in release images to `source=https://github.com/moodjair/moolux/releases/download/latest` (editable anytime via `moolux update source ...` or Settings → Update).
+  - Add a lightweight daily background update check (in `desk` or `svcd`, respecting offline state and zero-traffic when `source=off`) that posts a non-intrusive desktop notification **"MooLux Update Available"** with one-click navigation to Settings → Update.
+  - *Verify:* `cargo test -p moolux-os -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-59] Optional Personal Data Disk Encryption for Laptops (`moolux install --encrypt` / `dm-crypt`) (`moolux-os`, `moolux-init` & `fetch-kernel.sh`)**
+  - Add `dm_crypt`, `aes_generic`, `aesni_intel`, `xts`, and `sha256_generic` modules to `WANTED` in `scripts/fetch-kernel.sh` and support an opt-in **"Encrypt personal data"** mode in `moolux install --encrypt` (and Guided Installer) that encrypts `MOOPERSIST` (`dm-crypt` / LUKS2-compatible or pure-Rust Argon2id + AES-XTS keyslot) and prompts cleanly for the unlock passphrase during early boot in `moolux-init`.
+  - *Verify:* `cargo test -p moolux-os -p moolux-init --target x86_64-unknown-linux-musl` and QEMU encrypted boot test.
+
+- [ ] **[Q-60] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - Once `[Q-01]`–`[Q-59]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 ---
 
