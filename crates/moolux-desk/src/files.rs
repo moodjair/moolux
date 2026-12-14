@@ -222,6 +222,7 @@ pub struct Files {
     drag: drag::DragState,
     /// Small pictures of the pictures in the icon view.
     thumbs: crate::thumbs::Thumbs,
+    glide: ui::Glide,
 }
 
 /// The name alone of an entry, which during a search is a path from the folder.
@@ -547,6 +548,7 @@ impl Files {
             view_before: None,
             drag: drag::DragState::default(),
             thumbs: Default::default(),
+            glide: Default::default(),
         };
         f.reload();
         f
@@ -758,6 +760,18 @@ impl Files {
         }
         let (w, h) = self.cell_size();
         Some(Rect { x: SIDE + (i % self.columns()) as i32 * w, y: self.content_top() + row as i32 * h, w, h })
+    }
+
+    /// Where an entry is drawn while the list glides `offset` short of its place: also
+    /// those just beyond the ends, which the headings and the status line then cover.
+    fn drawn_cell(&self, i: usize, offset: i32) -> Option<Rect> {
+        let row = (i / self.columns()) as i32 - self.tab().top as i32;
+        let spare = if offset == 0 { 0 } else { 3 };
+        if row < -spare || row >= self.rows_shown() as i32 + spare {
+            return None;
+        }
+        let (w, h) = self.cell_size();
+        Some(Rect { x: SIDE + (i % self.columns()) as i32 * w, y: self.content_top() + row * h + offset, w, h })
     }
 
     fn at(&self, x: i32, y: i32) -> Option<usize> {
@@ -1419,11 +1433,11 @@ impl App for Files {
 
     fn tick(&self) -> Option<std::time::Duration> {
         // Often while a search brings in hits, so that they show as they are found.
-        Some(std::time::Duration::from_millis(if self.drag.scroll != 0 { 80 } else if self.looking || self.thumbs.waiting() { 100 } else if self.job.is_some() { 200 } else { 2000 }))
+        Some(std::time::Duration::from_millis(if self.glide.active() { 16 } else if self.drag.scroll != 0 { 80 } else if self.looking || self.thumbs.waiting() { 100 } else if self.job.is_some() { 200 } else { 2000 }))
     }
 
     fn ready(&mut self) -> bool {
-        let mut changed = self.edge_scroll() | self.thumbs.take();
+        let mut changed = self.edge_scroll() | self.thumbs.take() | self.glide.step();
         if let Some(job) = self.job.as_mut() {
             changed = true;
             if job.finished() {
@@ -1477,8 +1491,9 @@ impl App for Files {
         // The files.
         let list = self.view == View::List;
         let right = w - 8;
+        let offset = self.glide.offset();
         for (i, e) in self.entries.iter().enumerate() {
-            let Some(r) = self.cell(i) else { continue };
+            let Some(r) = self.drawn_cell(i, offset) else { continue };
             let chosen = self.chosen.contains(&i);
             let name = match &rename {
                 Some((j, t)) if *j == i => format!("{}_", t),
@@ -2085,8 +2100,11 @@ impl App for Files {
         let rows = self.entries.len().div_ceil(self.columns());
         let step = if self.view == View::Icons { 1 } else { 3 };
         let most = rows.saturating_sub(self.rows_shown()) as i64;
-        let tab = self.tab_mut();
-        tab.top = (tab.top as i64 + (steps * step) as i64).clamp(0, most) as usize;
+        let before = self.tab().top as i64;
+        let top = (before + (steps * step) as i64).clamp(0, most);
+        let row = self.cell_size().1;
+        self.glide.moved((top - before) as i32 * row);
+        self.tab_mut().top = top as usize;
     }
 }
 

@@ -20,6 +20,8 @@ pub struct Editor {
     /// Cursor: line and character.
     at: (usize, usize),
     top: usize,
+    /// The lines gliding into place after the wheel.
+    glide: ui::Glide,
     left: usize,
     changed: bool,
     /// The Open or Save dialog, while it is shown; true when saving.
@@ -56,7 +58,7 @@ fn buttons() -> Vec<Rect> {
 
 impl Editor {
     pub fn new(path: Option<&str>) -> Editor {
-        let mut e = Editor { path: path.unwrap_or("").into(), lines: vec![Vec::new()], at: (0, 0), top: 0, left: 0, changed: false, dialog: None, message: "Ctrl+O opens, Ctrl+S saves, Ctrl+P prints".into(), close_warned: false, locked: false, cols: COLS, rows: ROWS, mark: None, dragging: false, undo: Vec::new(), redo: Vec::new(), doubled: None, typing: false, finding: None, sought: String::new(), bar: Default::default(), grab: None };
+        let mut e = Editor { path: path.unwrap_or("").into(), lines: vec![Vec::new()], at: (0, 0), top: 0, glide: Default::default(), left: 0, changed: false, dialog: None, message: "Ctrl+O opens, Ctrl+S saves, Ctrl+P prints".into(), close_warned: false, locked: false, cols: COLS, rows: ROWS, mark: None, dragging: false, undo: Vec::new(), redo: Vec::new(), doubled: None, typing: false, finding: None, sought: String::new(), bar: Default::default(), grab: None };
         if let Some(p) = path {
             match fs::metadata(p) {
                 Ok(m) if !m.is_file() || m.len() > LIMIT => (e.locked, e.message) = (true, "not a text file, or over 2 MiB".into()),
@@ -388,9 +390,55 @@ impl Editor {
         }
         self.follow();
     }
+
+    /// The lines shown with the selection and the caret, `offset` pixels low.
+    fn draw_text(&self, c: &mut Canvas, offset: i32) {
+        // A few lines beyond both ends while gliding.
+        let spare = if offset == 0 { 0 } else { 9 };
+        let first = self.top.saturating_sub(spare);
+        let last = (self.top + self.rows + spare).min(self.lines.len());
+        let line_y = |l: usize| 4 + (l as i32 - self.top as i32) * GLYPH_H + offset;
+        if let Some((from, to)) = self.selection() {
+            for l in (first..last).filter(|&l| l >= from.0 && l <= to.0) {
+                let a = if l == from.0 { from.1 } else { 0 };
+                let b = if l == to.0 { to.1 } else { self.lines[l].len() + 1 };
+                let line = &self.lines[l][self.left.min(self.lines[l].len())..];
+                let at = |n: usize| span(&line[..n.saturating_sub(self.left).min(line.len())]) + if n > self.left + line.len() { glyph_w() } else { 0 };
+                let (a, b) = (at(a), at(b));
+                c.fill(8 + a, line_y(l), (b - a).min(self.cols as i32 * glyph_w() - a), GLYPH_H, ui::SELECT);
+            }
+        }
+        for l in first..last {
+            let mut room = self.cols as i32 * glyph_w();
+            let shown: String = self.lines[l]
+                .iter()
+                .skip(self.left)
+                .map(|&ch| if ch.is_control() { ' ' } else { ch })
+                .take_while(|&ch| {
+                    room -= mono_width(ch.encode_utf8(&mut [0; 4]));
+                    room >= 0
+                })
+                .collect();
+            c.mono(8, line_y(l), &shown, ui::TEXT);
+        }
+        if self.dialog.is_none() && self.at.0 >= self.top && self.at.0 < self.top + self.rows && (!ui::focused() || ui::caret_lit()) {
+            let line = &self.lines[self.at.0];
+            let x = span(&line[self.left.min(line.len())..self.at.1.max(self.left).min(line.len())]);
+            let colour = if ui::focused() { ui::ACCENT } else { 0x6a6a6a };
+            c.fill(8 + x, line_y(self.at.0), 2, GLYPH_H, colour);
+        }
+    }
 }
 
 impl App for Editor {
+    fn tick(&self) -> Option<std::time::Duration> {
+        self.glide.active().then(|| std::time::Duration::from_millis(16))
+    }
+
+    fn ready(&mut self) -> bool {
+        self.glide.step()
+    }
+
     fn drag_over(&mut self, _x: i32, _y: i32, mimes: &[String]) -> Option<String> {
         moolux_desk::uri::accept(mimes)
     }
@@ -441,39 +489,13 @@ impl App for Editor {
         for (r, label) in buttons().into_iter().zip(BUTTONS) {
             ui::button(c, r, label, ui::BUTTON);
         }
-        if let Some((from, to)) = self.selection() {
-            for row in 0..self.rows {
-                let l = self.top + row;
-                if l < from.0 || l > to.0 || l >= self.lines.len() {
-                    continue;
-                }
-                let a = if l == from.0 { from.1 } else { 0 };
-                let b = if l == to.0 { to.1 } else { self.lines[l].len() + 1 };
-                let line = &self.lines[l][self.left.min(self.lines[l].len())..];
-                let at = |n: usize| span(&line[..n.saturating_sub(self.left).min(line.len())]) + if n > self.left + line.len() { glyph_w() } else { 0 };
-                let (a, b) = (at(a), at(b));
-                c.fill(8 + a, BAR_H + 4 + row as i32 * GLYPH_H, (b - a).min(self.cols as i32 * glyph_w() - a), GLYPH_H, ui::SELECT);
-            }
-        }
-        for (i, line) in self.lines.iter().skip(self.top).take(self.rows).enumerate() {
-            let mut room = self.cols as i32 * glyph_w();
-            let shown: String = line
-                .iter()
-                .skip(self.left)
-                .map(|&ch| if ch.is_control() { ' ' } else { ch })
-                .take_while(|&ch| {
-                    room -= mono_width(ch.encode_utf8(&mut [0; 4]));
-                    room >= 0
-                })
-                .collect();
-            c.mono(8, BAR_H + 4 + i as i32 * GLYPH_H, &shown, ui::TEXT);
-        }
-        if self.dialog.is_none() && self.at.0 >= self.top && self.at.0 < self.top + self.rows && (!ui::focused() || ui::caret_lit()) {
-            let line = &self.lines[self.at.0];
-            let x = span(&line[self.left.min(line.len())..self.at.1.max(self.left).min(line.len())]);
-            let y = (self.at.0 - self.top) as i32;
-            let colour = if ui::focused() { ui::ACCENT } else { 0x6a6a6a };
-            c.fill(8 + x, BAR_H + 4 + y * GLYPH_H, 2, GLYPH_H, colour);
+        // The text is drawn into the part of the window that is its own, so that what
+        // glides past its edges is cut off.
+        let (width, end) = (c.w, c.h - 24);
+        if end > BAR_H {
+            let offset = self.glide.offset();
+            let area = &mut c.px[(BAR_H * width) as usize..(end * width) as usize];
+            self.draw_text(&mut Canvas { px: area, w: width, h: end - BAR_H }, offset);
         }
         let bottom = c.h - 24;
         let track = Rect { x: c.w - ui::SCROLL_W, y: BAR_H, w: ui::SCROLL_W, h: bottom - BAR_H };
@@ -578,7 +600,9 @@ impl App for Editor {
         if let Some((d, _)) = &mut self.dialog {
             return d.scroll(steps);
         }
-        self.top = (self.top as i64 + steps as i64 * 3).clamp(0, self.lines.len() as i64 - 1) as usize;
+        let top = (self.top as i64 + steps as i64 * 3).clamp(0, self.lines.len() as i64 - 1) as usize;
+        self.glide.moved((top as i32 - self.top as i32) * GLYPH_H);
+        self.top = top;
         // The cursor stays on screen.
         // (The cursor itself stays where it is, so that a selection is not changed.)
     }

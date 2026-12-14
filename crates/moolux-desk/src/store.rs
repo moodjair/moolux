@@ -15,8 +15,9 @@ use crate::ui::{self, Rect};
 const W: i32 = 660;
 const H: i32 = 460;
 const ROW: i32 = 44;
-const LIST: i32 = 12;
-const SHOWN: usize = 8;
+const LIST: i32 = 44;
+const SHOWN: usize = 7;
+const FILTERS: [&str; 4] = ["All", "Apps", "CLI packages", "Installed"];
 
 #[derive(Debug, PartialEq)]
 struct Package {
@@ -52,17 +53,27 @@ pub struct Store {
     message: String,
     /// The add-on whose terms were shown; the next click on its Install accepts them.
     asked: Option<&'static str>,
+    search: String,
+    search_input: ui::TextInput,
+    /// Which of `FILTERS`.
+    filter: usize,
+    /// The keyboard types into the search box, not the password.
+    searching: bool,
+    bar: ui::Scrollbar,
+    grab: Option<i32>,
+    glide: ui::Glide,
+    since: Option<std::time::Instant>,
     /// Waiting for the command that runs in the background.
     working: Option<mpsc::Receiver<Result<String, String>>>,
 }
 
 fn button(row: usize) -> Rect {
-    Rect { x: W - 112, y: LIST + row as i32 * ROW + 8, w: 96, h: 26 }
+    Rect { x: W - 124, y: LIST + row as i32 * ROW + 8, w: 96, h: 26 }
 }
 
 /// Beside "Remove", to install an add-on anew over the old one.
 fn renew(row: usize) -> Rect {
-    Rect { x: W - 216, ..button(row) }
+    Rect { x: W - 228, ..button(row) }
 }
 
 /// The add-ons, listed above the packages.
@@ -78,6 +89,32 @@ fn offers() -> impl Iterator<Item = Package> {
     })
 }
 
+fn search_box() -> Rect {
+    Rect { x: 8, y: 10, w: 220, h: 24 }
+}
+
+fn filters() -> Vec<Rect> {
+    ui::row(236, 10, &FILTERS)
+}
+
+/// The places in the list of what the filter and the words searched for leave.
+fn shown(packages: &[Package], filter: usize, search: &str) -> Vec<usize> {
+    let words = search.to_lowercase();
+    (0..packages.len())
+        .filter(|&i| {
+            let p = &packages[i];
+            let kind = match filter {
+                1 => p.addon.is_some(),
+                2 => p.addon.is_none(),
+                3 => !p.have.is_empty(),
+                _ => true,
+            };
+            let text = format!("{} {}", p.name, p.about).to_lowercase();
+            kind && words.split_whitespace().all(|w| text.contains(w))
+        })
+        .collect()
+}
+
 fn check_button() -> Rect {
     Rect { x: W - 192, y: H - 67, w: 176, h: 26 }
 }
@@ -88,7 +125,7 @@ fn field() -> Rect {
 
 impl Store {
     pub fn new() -> Store {
-        let mut s = Store::default();
+        let mut s = Store { searching: admin::am_root(), ..Store::default() };
         s.reload();
         s
     }
@@ -168,6 +205,18 @@ impl Store {
             send.send(as_root(&password, &args, ""))
         });
         self.working = Some(receive);
+        self.since = Some(std::time::Instant::now());
+    }
+
+    fn shown(&self) -> Vec<usize> {
+        shown(&self.packages, self.filter, &self.search)
+    }
+
+    fn scroll_to(&mut self, top: i64) {
+        let most = self.shown().len().saturating_sub(SHOWN) as i64;
+        let top = top.clamp(0, most) as usize;
+        self.glide.moved((top as i32 - self.top as i32) * ROW);
+        self.top = top;
     }
 }
 
@@ -182,54 +231,108 @@ impl App for Store {
 
     fn draw(&mut self, c: &mut Canvas) {
         c.fill(0, 0, W, H, ui::BACK);
-        for (row, p) in self.packages.iter().skip(self.top).take(SHOWN).enumerate() {
-            let y = LIST + row as i32 * ROW;
-            c.fill(8, y + 2, W - 16, ROW - 4, ui::FIELD);
+        let list = self.shown();
+        self.top = self.top.min(list.len().saturating_sub(SHOWN));
+        let offset = self.glide.offset();
+        // A few rows beyond both ends, for the glide to bring into view; what strays out
+        // of the list is painted over afterwards.
+        for at in self.top.saturating_sub(3)..(self.top + SHOWN + 3).min(list.len()) {
+            let p = &self.packages[list[at]];
+            let row = at as i32 - self.top as i32;
+            let y = LIST + row * ROW + offset;
+            c.fill(8, y + 2, W - 28, ROW - 4, ui::FIELD);
             c.text(18, y + 6, &format!("{}  {}", p.name, p.version), ui::TEXT);
             let both = p.addon.is_some() && !p.have.is_empty();
-            let room = if both { W - 250 } else { W - 150 };
+            let room = if both { W - 262 } else { W - 162 };
             c.text(18, y + 23, &ui::clip(&p.about, (room / glyph_w()) as usize), ui::DIM);
+            let slot = |r: Rect| Rect { y: y + 8, ..r };
             if both {
-                ui::button(c, renew(row), if p.have == "old" { "Remove" } else { "Reinstall" }, ui::BUTTON);
+                ui::button(c, slot(renew(0)), if p.have == "old" { "Remove" } else { "Reinstall" }, ui::BUTTON);
             }
             let (label, colour) = match p.have.as_str() {
                 "yes" => ("Remove", ui::BUTTON),
                 "old" => ("Update", ui::ACCENT),
                 _ => ("Install", ui::ACCENT),
             };
-            ui::button(c, button(row), label, colour);
+            ui::button(c, slot(button(0)), label, colour);
         }
-        if self.packages.is_empty() {
-            c.text(20, 24, "No packages listed", ui::DIM);
+        let end = LIST + SHOWN as i32 * ROW;
+        c.fill(0, 0, W, LIST, ui::BACK);
+        c.fill(0, end, W, H - end, ui::BACK);
+        if list.is_empty() {
+            c.text(20, LIST + 12, if self.packages.is_empty() { "No packages listed" } else { "Nothing matches" }, ui::DIM);
+        }
+        let s = search_box();
+        c.fill(s.x, s.y, s.w, s.h, ui::FIELD);
+        if self.search.is_empty() && !self.searching {
+            c.text(s.x + 6, s.y + 4, "Search", ui::DIM);
+        }
+        self.search_input.draw(c, (s.x + 6, s.y + 4), ((s.w - 12) / glyph_w()) as usize, &self.search, false, self.searching);
+        for (i, r) in filters().into_iter().enumerate() {
+            ui::button(c, r, FILTERS[i], if i == self.filter { ui::ACCENT } else { ui::BUTTON });
+        }
+        self.bar = ui::Scrollbar { track: Rect { x: W - 16, y: LIST, w: ui::SCROLL_W, h: end - LIST }, total: list.len(), shown: SHOWN, top: self.top };
+        self.bar.draw(c);
+        if let (true, Some(since)) = (self.working.is_some(), self.since) {
+            // How long it takes is not known: a light that goes to and fro says it is alive.
+            let (track, lamp) = (W - 32, 140);
+            let at = (since.elapsed().as_millis() as i32 / 4) % (2 * (track - lamp));
+            c.fill(16, H - 38, track, 4, ui::FIELD);
+            c.round(16 + at.min(2 * (track - lamp) - at), H - 38, lamp, 4, 2, ui::ACCENT);
         }
         if !admin::am_root() {
             let f = field();
             c.text(16, f.y + 4, "Your password", ui::TEXT);
             c.fill(f.x, f.y, f.w, f.h, ui::FIELD);
             let room = ((f.w - 12) / glyph_w()).max(1) as usize;
-            self.input.draw(c, (f.x + 6, f.y + 4), room, &self.password, true, true);
+            self.input.draw(c, (f.x + 6, f.y + 4), room, &self.password, true, !self.searching);
         }
         ui::button(c, check_button(), "Check for updates", ui::BUTTON);
         c.text(16, H - 28, &ui::clip(&self.message, ((W - 24) / glyph_w()) as usize), ui::NOTE);
     }
 
     fn key(&mut self, p: Press) {
-        self.input.key(&mut self.password, &bytes_for(p.code, p.mods, p.locked, false), p.mods & 4 != 0, 128);
+        let bytes = bytes_for(p.code, p.mods, p.locked, false);
+        if self.searching {
+            let before = self.search.clone();
+            self.search_input.key(&mut self.search, &bytes, p.mods & 4 != 0, 64);
+            if before != self.search {
+                (self.top, self.glide) = (0, Default::default());
+            }
+        } else {
+            self.input.key(&mut self.password, &bytes, p.mods & 4 != 0, 128);
+        }
     }
 
     fn click(&mut self, x: i32, y: i32, _: bool) {
+        if let Some(grab) = self.bar.press(x, y) {
+            self.grab = Some(grab);
+            return self.scroll_to(self.bar.top_at(y, grab) as i64);
+        }
+        let s = search_box();
+        if s.has(x, y) {
+            self.searching = true;
+            self.search_input.click(x - s.x - 6, ((s.w - 12) / glyph_w()) as usize, &self.search, false);
+            return;
+        }
+        if let Some(i) = filters().iter().position(|r| r.has(x, y)) {
+            (self.filter, self.top, self.glide) = (i, 0, Default::default());
+            return;
+        }
         let f = field();
         if !admin::am_root() && f.has(x, y) {
+            self.searching = false;
             let room = ((f.w - 12) / glyph_w()).max(1) as usize;
             self.input.click(x - f.x - 6, room, &self.password, true);
             return;
         }
+        let list = self.shown();
+        let at = |row: usize| list.get(self.top + row).copied();
         if check_button().has(x, y) {
             self.check();
-        } else if let Some(row) = (0..SHOWN).find(|&r| button(r).has(x, y)) {
-            self.change(self.top + row, false);
-        } else if let Some(row) = (0..SHOWN).find(|&r| renew(r).has(x, y)) {
-            let i = self.top + row;
+        } else if let Some(i) = (0..SHOWN).find(|&r| button(r).has(x, y)).and_then(at) {
+            self.change(i, false);
+        } else if let Some(i) = (0..SHOWN).find(|&r| renew(r).has(x, y)).and_then(at) {
             if self.packages.get(i).is_some_and(|p| p.addon.is_some() && !p.have.is_empty()) {
                 self.change(i, true);
             }
@@ -237,15 +340,30 @@ impl App for Store {
     }
 
     fn scroll(&mut self, steps: i32) {
-        self.top = (self.top as i64 + steps as i64).clamp(0, self.packages.len().saturating_sub(SHOWN) as i64) as usize;
+        self.scroll_to(self.top as i64 + steps as i64);
+    }
+
+    fn motion(&mut self, _: i32, y: i32) {
+        if let Some(grab) = self.grab {
+            self.scroll_to(self.bar.top_at(y, grab) as i64);
+        }
+    }
+
+    fn release(&mut self, _: i32, _: i32) {
+        self.grab = None;
     }
 
     fn tick(&self) -> Option<Duration> {
-        self.working.is_some().then(|| Duration::from_millis(200))
+        if self.glide.active() {
+            Some(Duration::from_millis(16))
+        } else {
+            self.working.is_some().then(|| Duration::from_millis(50))
+        }
     }
 
     fn ready(&mut self) -> bool {
-        let Some(result) = self.working.as_ref().and_then(|r| r.try_recv().ok()) else { return false };
+        let moving = self.glide.step() || self.working.is_some();
+        let Some(result) = self.working.as_ref().and_then(|r| r.try_recv().ok()) else { return moving };
         self.working = None;
         self.reload();
         self.message = result.unwrap_or_else(|e| e);
@@ -256,6 +374,16 @@ impl App for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filters_and_words_narrow_the_list() {
+        let mut all = parse("H\nrg 1.0 yes search text\nfd 2.1 find files\n");
+        all.push(Package { name: "VLC".into(), version: String::new(), have: String::new(), about: "plays videos".into(), addon: Some("vlc") });
+        assert_eq!(shown(&all, 0, ""), [0, 1, 2]);
+        assert_eq!((shown(&all, 1, ""), shown(&all, 2, ""), shown(&all, 3, "")), (vec![2], vec![0, 1], vec![0]));
+        assert_eq!(shown(&all, 0, "vid PLAY"), [2]);
+        assert!(shown(&all, 2, "vlc").is_empty());
+    }
 
     #[test]
     fn table() {

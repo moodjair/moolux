@@ -282,6 +282,49 @@ fn shaded(r: Rect, colour: u32) -> u32 {
     }
 }
 
+/// How long what was scrolled takes to glide into place.
+const GLIDE: std::time::Duration = std::time::Duration::from_millis(130);
+/// Never further than this behind, in pixels, however fast the wheel turns.
+const BEHIND: i32 = 130;
+
+/// Eases a scrolled list into place: the list has already moved, and is drawn this much
+/// short of where it will come to rest.
+#[derive(Default)]
+pub struct Glide {
+    from: i32,
+    since: Option<std::time::Instant>,
+}
+
+impl Glide {
+    /// The contents moved up by `px` (down, when negative).
+    pub fn moved(&mut self, px: i32) {
+        if px != 0 {
+            self.from = (self.offset() + px).clamp(-BEHIND, BEHIND);
+            self.since = Some(std::time::Instant::now());
+        }
+    }
+
+    /// How far below its place to draw the contents now.
+    pub fn offset(&self) -> i32 {
+        let Some(since) = self.since else { return 0 };
+        let left = 1.0 - (since.elapsed().as_secs_f32() / GLIDE.as_secs_f32()).min(1.0);
+        (self.from as f32 * left * left).round() as i32
+    }
+
+    pub fn active(&self) -> bool {
+        self.since.is_some()
+    }
+
+    /// True while a frame is wanted, including the one that ends the movement.
+    pub fn step(&mut self) -> bool {
+        let moving = self.since.is_some();
+        if self.since.is_some_and(|s| s.elapsed() >= GLIDE) {
+            self.since = None;
+        }
+        moving
+    }
+}
+
 /// How wide a scrollbar is.
 pub const SCROLL_W: i32 = 10;
 
@@ -818,5 +861,16 @@ mod input_tests {
         // A shorter text put in its place keeps the caret inside it.
         t = "a".into();
         assert_eq!(f.pos(&t), 1);
+    }
+
+    #[test]
+    fn a_scrolled_list_glides_and_comes_to_rest() {
+        let mut g = Glide::default();
+        assert_eq!((g.offset(), g.step()), (0, false));
+        g.moved(1000);
+        assert!(g.offset() > 0 && g.offset() <= BEHIND);
+        std::thread::sleep(GLIDE);
+        assert_eq!(g.offset(), 0);
+        assert!(g.step() && !g.step() && !g.active());
     }
 }

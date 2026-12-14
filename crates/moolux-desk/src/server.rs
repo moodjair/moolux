@@ -265,6 +265,12 @@ struct State {
     /// What a fine wheel turned that does not yet make a notch.
     wheel_rest: i32,
     /// Applications wait to hear that a frame was shown; when they were last told.
+    /// What the screen shows as a whole, and the picture fading away after it changed.
+    scene: u64,
+    fade: Option<(Vec<u32>, Instant)>,
+    /// A program asked for and not on screen yet: its name, since when, and how many
+    /// windows there were.
+    starting: Option<(String, Instant, usize)>,
     frames_due: bool,
     framed: Instant,
     /// The volume or brightness shown for a moment.
@@ -817,6 +823,31 @@ impl State {
         self.raise(i);
     }
 
+    /// What changes of make the whole look different at once: a menu or popup coming or
+    /// going, windows appearing or put away, another workspace.
+    fn scene_key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.menu, self.popup.map(|p| std::mem::discriminant(&p)), self.ext.desks.current).hash(&mut h);
+        (self.greeting(), self.screen_locked).hash(&mut h);
+        self.windows.iter().filter(|w| !w.minimized).count().hash(&mut h);
+        h.finish()
+    }
+
+    /// The note that a program is on its way, at the foot of the screen.
+    fn draw_starting(&self, c: &mut Canvas) {
+        let Some((name, since, _)) = &self.starting else { return };
+        let dots = ".".repeat(1 + (since.elapsed().as_millis() / 350 % 3) as usize);
+        let text = format!("Starting {}", name);
+        let w = crate::canvas::text_width(&text) + 40;
+        let y = if self.is_modern() { self.dock().0.y - 40 } else { self.bar_top() - 40 };
+        let x = (self.screen.0 - w) / 2;
+        c.shadow(x, y, w, 30, 8);
+        c.round(x, y, w, 30, 15, 0x2f2f2f);
+        c.text(x + 16, y + 7, &text, 0xdadada);
+        c.text(x + w - 22, y + 7, &dots, ui::ACCENT);
+    }
+
     fn launch(&mut self, args: &[&str]) {
         if args == ["logout"] {
             self.leave(leave::Leave::LogOut);
@@ -838,7 +869,20 @@ impl State {
             self.osk_toggle();
             return;
         }
+        // Add-ons take a while to show a window.
+        let slow = match args {
+            ["app", id, ..] => crate::apps::APPS.iter().find(|a| a.id == *id).map(|a| a.name.to_string()),
+            ["chromium", ..] => Some("Chromium".into()),
+            ["chrome", ..] => Some("Chrome".into()),
+            ["browser", ..] => Some("the web browser".into()),
+            _ => None,
+        };
+        let windows = self.windows.len();
         let Some(session) = &self.session else { return };
+        if let Some(name) = slow {
+            self.starting = Some((name, Instant::now(), windows));
+            self.dirty = true;
+        }
         match session.launch(args) {
             Ok(child) => self.children.push(child),
             Err(e) => self.notify(format!("cannot start {}: {}", args[0], e)),
@@ -1778,6 +1822,7 @@ impl State {
         let wait = if self.menu { wait.min(ui::BLINK.as_millis() as i32) } else { wait };
         let wait = self.tip_wait().map_or(wait, |t| t.min(wait));
         let wait = if self.leave_waits() { wait.min(100) } else { wait };
+        let wait = if self.fade.is_some() { wait.min(16) } else if self.starting.is_some() { wait.min(120) } else { wait };
         let wait = if self.frames_due { wait.min(FRAME.saturating_sub(self.framed.elapsed()).as_millis() as i32 + 1) } else { wait };
         let wait = match self.osd {
             Some((_, since)) => wait.min(OSD_TIME.saturating_sub(since.elapsed()).as_millis() as i32 + 10),
@@ -2021,6 +2066,7 @@ impl State {
         }
         self.draw_desk_label(c);
         self.draw_alt_tab(c);
+        self.draw_starting(c);
         self.draw_osd(c);
         self.draw_notes(c);
         self.draw_tip(c);
@@ -2377,6 +2423,9 @@ fn blank_due(locked: bool, idle: u64, lock_after: Option<u64>) -> bool {
         _ => false,
     }
 }
+
+/// How long one picture takes to fade into the next.
+const FADE: std::time::Duration = std::time::Duration::from_millis(130);
 
 /// The least time between two rounds of frame callbacks: 60 a second.
 const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
@@ -2895,6 +2944,9 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         tip: None,
         lock_asked: None,
         wheel_rest: 0,
+        scene: 0,
+        fade: None,
+        starting: None,
         frames_due: false,
         framed: Instant::now(),
         osd: None,
@@ -3106,6 +3158,17 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             (state.hw_cursor, state.dirty) = (hw, true);
             eprintln!("desk: the pointer is drawn {}", if hw { "by the display controller" } else { "into the picture" });
         }
+        if state.starting.as_ref().is_some_and(|(_, since, windows)| state.windows.len() > *windows || since.elapsed().as_secs() >= 20) {
+            (state.starting, state.dirty) = (None, true);
+        }
+        // `back` still holds the last picture: it fades into the new one.
+        let scene = state.scene_key();
+        if scene != state.scene {
+            state.scene = scene;
+            state.fade = output.is_on().then(|| (back.clone(), Instant::now()));
+            state.dirty = true;
+        }
+        state.dirty |= state.fade.is_some() || state.starting.is_some();
         let drew = state.dirty;
         if state.dirty {
             state.dirty = false;
@@ -3116,6 +3179,18 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             }
             // The night light is laid over only on the way to the screen: the picture kept
             // in `back`, which screenshots are taken from, stays true to its colours.
+            if let Some((old, since)) = &state.fade {
+                let done = since.elapsed().as_secs_f32() / FADE.as_secs_f32();
+                if done >= 1.0 || old.len() != back.len() {
+                    state.fade = None;
+                } else {
+                    // Quick at first, settling at the end.
+                    let a = (255.0 * (1.0 - (1.0 - done) * (1.0 - done))) as u32;
+                    for (now, before) in back.iter_mut().zip(old).filter(|(now, before)| **now != **before) {
+                        *now = crate::canvas::mix(*before, *now, a);
+                    }
+                }
+            }
             output.present(&back, state.warm);
             state.send_frames();
         }
