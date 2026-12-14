@@ -292,12 +292,14 @@ def monitor(path, *commands):
 
 
 def serial_entry(vm, entry=1):
-    """Pick a GRUB entry with the shell on the serial port: the second, or with 3 the one
-    that also ignores the persistent disk."""
-    seen = vm.term.read(90, until=r'serial console', idle=0.2)
-    if 'serial console' not in ANSI.sub('', seen):
+    """Pick a GRUB entry with the shell on the serial port, under "Advanced options": the
+    plain one, or with 3 the one that also ignores the persistent disk."""
+    seen = vm.term.read(90, until=r'Advanced options', idle=0.2)
+    if 'Advanced options' not in ANSI.sub('', seen):
         return False
-    for _ in range(entry):
+    vm.keys('\x1b[B', 0.5)
+    vm.keys('\r', 1.0)
+    for _ in range(4 if entry == 3 else 3):
         vm.keys('\x1b[B', 0.5)
     vm.keys('\r', 0.5)
     return vm.wait_boot()
