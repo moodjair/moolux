@@ -5,7 +5,7 @@ This file provides shared context and rules for **any AI coding agent** (Claude 
 ## Project Identity
 - **Name:** MooLux OS
 - **Goal:** Build a minimalist `x86_64` Linux OS / router appliance where **100% of userspace is written in pure Rust** from scratch.
-- **Current Phase:** v0.8.0 Complete (MooLux CLI) (server features: service manager, `box` containers, Phase 4 router, persistent storage, bootable ISO, tests + CI). Next ideas: port forwarding, static leases, DNS cache, metrics endpoint, benchmarks, A/B updates.
+- **Current Phase:** **MooLux OS 7.0** (`VERSION` = `7.0.0`): pure-Rust Wayland desktop (`moolux-desk`), Wi-Fi/BT/audio stack, A/B OTA updates, `--alongside` dual-boot & `--encrypt` `dm-crypt`, `zstd` initramfs, router/server stack, and 100+ pure-Rust coreutils.
 
 ## Non-Negotiable Invariants
 1. **Pure Rust Userspace Only:** Never add BusyBox, GNU Coreutils, glibc, `iproute2`, `iptables`, or shell scripts inside `initramfs`. All target-side binaries must be Rust crates compiled for `x86_64-unknown-linux-musl`.
@@ -27,11 +27,8 @@ Read these before making changes:
   - `scripts/build-initramfs.sh` — Builds static `moolux-init` and packs `build/initramfs.cpio.gz`.
   - `scripts/run-qemu.sh` — Boots `build/bzImage` + `build/initramfs.cpio.gz` in `qemu-system-x86_64`.
 
-## Next Step (Phase 4)
-When asked to continue:
-1. Optional size optimization: merge `init`, `sh`, `netctl`, and `sshd` into a single multi-call binary (~1 MB `initramfs.cpio.gz`).
-2. Add Netfilter/nftables NAT/masquerade support in `crates/moolux-net` (pure-Rust Netlink `nfnetlink`).
-3. Add LAN DHCPv4 server and lightweight UDP/TCP DNS forwarder for dual-NIC router mode (`eth0` WAN, `eth1` LAN).
+## Active Queue & Roadmap
+See [TODO.md](./TODO.md) for the active `[Q-01]`–`[Q-48]` engineering queue and release milestones.
 
 ## Verification & Git Standard
 - Run `./tests/run.sh` (unit, host terminal, QEMU and ISO tests) before committing.

@@ -1,0 +1,16 @@
+# Changelog
+
+All notable changes to **MooLux OS** are documented in this file.
+
+## [7.0.0] — MooLux OS (Desktop & CLI/Router)
+
+### Added
+- **Pure-Rust Wayland Desktop (`moolux-desk`):** DRM/KMS compositor, Classic (Cinnamon-like) & Modern (GNOME/COSMIC-like) layouts, hardware cursor plane, double-buffered page flip, DPMS power saving, File Manager, Multi-tab Terminal, Text Editor, Image Viewer, Settings, Software Store, and VNC remote screen.
+- **Hardware & Laptop Support:** Master Alpine LTS driver & firmware matrix (Intel/AMD GPU, Intel/MediaTek/Qualcomm/Realtek Wi-Fi, SOF audio), `moolux suspend`, `moolux power`, `moolux battery limit`, `moolux kbd-backlight`, `KEY_POWER` & `SW_LID` handlers, and `/dev/watchdog` supervision in PID 1.
+- **Networking & Storage:** System-wide mDNS (`.local`), WireGuard VPN (`netctl wg up|down|status|export-qr`), captive portal detection, Wake-on-LAN (`netctl wol`), 1-click firewall profiles (`home`/`public`), `exFAT`/`NTFS` external drive mount & `eject`, `moolux mount-smb`, pure-Rust USB MTP (`moolux mtp`), and two-way LAN HTTP/QR file share (`moolux share`).
+- **Installer, OTA & Diagnostics:** `--alongside` GPT dual-boot installer, `--encrypt` `dm-crypt` AES-XTS `/data`, `zstd`-compressed initramfs, tidy GRUB menu with Rescue mode & Ventoy lookup, `moolux doctor`, `moolux sensors`, `moolux metrics`, `moolux bench`, `moolux print`, `moolux web`, and 100+ pure-Rust shell applets in `moolux-sh`.
+
+## [0.8.0] — MooLux CLI (Server & Router Foundation)
+
+### Added
+- Pure-Rust PID 1 (`/init`), POSIX shell (`moolux-sh`) with `nano`/`vi`/`mc`/`top`, `sshd`/`ssh`/`scp`/`sftp`, `svcd` service supervisor, `box` containers, DHCP client/server, DNS forwarder, nftables NAT router, and A/B boot slots.

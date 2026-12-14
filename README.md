@@ -1,5 +1,9 @@
 # MooLux OS
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Target: x86_64-musl](https://img.shields.io/badge/target-x86__64--unknown--linux--musl-orange.svg)](ARCHITECTURE.md)
+[![Releases](https://img.shields.io/github/v/release/moodjair/moolux?include_prereleases&label=release)](https://github.com/moodjair/moolux/releases)
+
 **A fast, minimalist `x86_64` Linux desktop, server, and router OS whose entire native userspace is written in pure Rust.**
 
 MooLux pairs a mainline Alpine LTS/Virt Linux kernel (`bzImage`) with a single statically linked `x86_64-unknown-linux-musl` initramfs (`initramfs.cpio.gz`) — zero BusyBox, zero GNU Coreutils, zero glibc, and zero systemd in the core OS.
@@ -56,8 +60,11 @@ python3 tests/desktop.py     # Automated GUI desktop + compositor tests
 
 ## Documentation
 
+- **[GitHub Releases](https://github.com/moodjair/moolux/releases)** — Pre-built bootable ISOs (`gui` & `cli`) and signed OTA bundles.
 - **[Full User & Operator Manual](docs/MANUAL.md)** — Shell, SSH, hardware drivers, router mode, `box` containers, A/B slots, `moolux update`, and troubleshooting.
 - **[Architecture Guide](ARCHITECTURE.md)** — Boot sequence, crate breakdown, syscall/Netlink design, and build pipeline.
+- **[Changelog](CHANGELOG.md)** — Release history and highlights.
+- **[Contributing](CONTRIBUTING.md)** & **[Security Policy](SECURITY.md)** — Development invariants, testing, and responsible disclosure.
 - **[Roadmap & Queue](TODO.md)** — Active development milestones and backlog.
 - **[Agent Handoff](AGENTS.md)** — Non-negotiable invariants and verification workflow.
 
