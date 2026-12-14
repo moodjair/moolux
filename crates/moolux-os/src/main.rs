@@ -13,6 +13,7 @@ mod gpt;
 mod crypt;
 mod curl;
 mod install;
+mod mtp;
 mod pkg;
 mod power;
 mod share;
@@ -86,6 +87,7 @@ fn main() {
         Some("suspend") => power::suspend(),
         Some("power") => power::power_cli(rest),
         Some("share") => share::run(rest),
+        Some("mtp") => mtp::run(rest),
         Some("usb-data") => usb::run(rest),
         Some("rollback") => slots::rollback(),
         // What decides whether an update is kept, checked now.
