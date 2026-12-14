@@ -306,6 +306,10 @@
 - [ ] **[Q-55] Browser Migration & Offline Polish: Chrome/Firefox Import & Offline HTML Snapshot (`moolux-browser`)**
   - *(Already done in `moolux-browser/src/privacy.rs`: `import_netscape_bookmarks_html`, `import_passwords_csv`, and `build_offline_snapshot_html`.)*
   - Wire **Import Bookmarks/Passwords** and **Save Page Offline (`Ctrl+S`)** into `moolux-browser` menu.
+
+- [ ] **[Q-56] Browser Power Shortcuts & Clean Privacy: Search Bangs, UA Switcher, Cookie Whitelist & View Source (`moolux-browser`)**
+  - *(Already done in `moolux-browser/src/privacy.rs`: `resolve_bang` (`!g`, `!gh`, `!yt`, `!w`, `!id`), `user_agent_for` (`Default`/`Chrome`/`Firefox`/`Mobile`), and `CookieWhitelist`.)*
+  - Wire **`Ctrl+U`** View Source, **`Ctrl+Shift+S`** Page Screenshot, blocked-request log popover, and per-site User-Agent / Cookie Whitelist toggles into `moolux-browser`.
 ---
 
 ## Release Milestones (Execution Cut-Line)

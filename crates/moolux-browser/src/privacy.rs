@@ -275,6 +275,65 @@ pub fn build_offline_snapshot_html(url: &str, html: &str) -> String {
     format!("<!-- Saved from {} by MooLux Browser -->\n{}", url, html)
 }
 
+/// Resolve address-bar search bangs (`!g`, `!gh`, `!yt`, `!w`, `!id`) to a target search URL.
+pub fn resolve_bang(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    let (bang, query) = trimmed.split_once(char::is_whitespace)?;
+    let q = url_encode_query(query.trim());
+    let template = match bang.to_ascii_lowercase().as_str() {
+        "!g" => "https://www.google.com/search?q=",
+        "!gh" => "https://github.com/search?q=",
+        "!yt" => "https://www.youtube.com/results?search_query=",
+        "!w" => "https://en.wikipedia.org/w/index.php?search=",
+        "!id" => "https://id.wikipedia.org/w/index.php?search=",
+        _ => return None,
+    };
+    Some(format!("{}{}", template, q))
+}
+
+fn url_encode_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserAgentPreset {
+    Default,
+    ChromeLinux,
+    FirefoxLinux,
+    Mobile,
+}
+
+pub fn user_agent_string(preset: UserAgentPreset) -> &'static str {
+    match preset {
+        UserAgentPreset::Default => "Mozilla/5.0 (X11; Linux x86_64) MooLux/7.0 Servo/0.8",
+        UserAgentPreset::ChromeLinux => "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        UserAgentPreset::FirefoxLinux => "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
+        UserAgentPreset::Mobile => "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    }
+}
+
+/// Filter cookies to retain on browser exit (only whitelisted domains survive).
+pub fn filter_cookies_on_exit<'a>(cookies: &'a [(String, String)], whitelist: &[&str]) -> Vec<&'a (String, String)> {
+    cookies
+        .iter()
+        .filter(|(domain, _)| {
+            let d = domain.trim_start_matches('.').to_ascii_lowercase();
+            whitelist.iter().any(|w| {
+                let wl = w.trim_start_matches('.').to_ascii_lowercase();
+                d == wl || d.ends_with(&format!(".{}", wl))
+            })
+        })
+        .collect()
+}
+
 #[allow(dead_code)]
 pub fn save_vault_file(path: &Path, entries: &[Credential], master_key: &str) -> Result<(), String> {
     fs::write(path, seal_vault(entries, master_key)).map_err(|e| e.to_string())
@@ -353,5 +412,15 @@ mod tests {
         let csv = "name,url,username,password\nExample,https://example.com,bob,pw123\n";
         assert_eq!(import_passwords_csv(csv).len(), 1);
         assert!(build_offline_snapshot_html("https://example.com", "<html></html>").contains("Saved from https://example.com"));
+
+        assert_eq!(resolve_bang("!gh moolux os").as_deref(), Some("https://github.com/search?q=moolux+os"));
+        assert_eq!(resolve_bang("!w rust").as_deref(), Some("https://en.wikipedia.org/w/index.php?search=rust"));
+        assert!(resolve_bang("hello world").is_none());
+        assert!(user_agent_string(UserAgentPreset::Mobile).contains("Mobile"));
+        let cookies = vec![
+            ("github.com".into(), "sess=1".into()),
+            ("tracker.doubleclick.net".into(), "id=9".into()),
+        ];
+        assert_eq!(filter_cookies_on_exit(&cookies, &["github.com"]).len(), 1);
     }
 }
