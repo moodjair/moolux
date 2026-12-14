@@ -13,6 +13,12 @@ use drm::Device;
 use crate::light::Warm;
 use crate::ui::Rect;
 
+mod view;
+use view::View;
+
+/// The scales offered, in percent.
+pub const SCALES: [u32; 5] = [100, 125, 150, 175, 200];
+
 /// The side of the cursor plane's picture, in screen pixels: every controller takes this.
 const CURSOR: usize = 64;
 
@@ -33,6 +39,14 @@ struct Screen {
     fb: framebuffer::Handle,
     /// What changed since this buffer was last written.
     stale: Option<Rect>,
+}
+
+/// Another monitor, showing the same picture.
+struct Mirror {
+    connector: connector::Handle,
+    crtc: crtc::Handle,
+    screen: Screen,
+    size: (usize, usize),
 }
 
 struct Pointer {
@@ -57,10 +71,14 @@ pub struct Output {
     pointer: Option<Pointer>,
     /// False while the monitor is powered down: nothing is drawn to it.
     on: bool,
-    /// The size the desktop is drawn at: the mode divided by the scale.
+    /// The size the desktop is drawn at: the mode, turned, divided by the scale.
     pub width: i32,
     pub height: i32,
-    scale: i32,
+    /// The panel's mode, the scale in percent and how far the picture is turned.
+    mode: (i32, i32),
+    percent: u32,
+    pub turn: u32,
+    mirrors: Vec<Mirror>,
     crtc: crtc::Handle,
     connector: connector::Handle,
     modes: Vec<control::Mode>,
@@ -160,7 +178,7 @@ impl Output {
         card.set_crtc(crtc, Some(screens[0].fb), (0, 0), &[con.handle()], Some(mode)).map_err(err)?;
         // Without a cursor plane the desktop draws the pointer itself.
         let pointer = card.create_dumb_buffer((CURSOR as u32, CURSOR as u32), DrmFourcc::Argb8888, 32).ok().map(|buffer| Pointer { buffer, image: Vec::new(), at: (i32::MIN, 0), shown: false });
-        Ok(Output { card, screens, front: 0, flipping: false, flips: true, last: Vec::new(), warm: None, pointer, on: true, width: w as i32, height: h as i32, scale: 1, crtc, connector: con.handle(), modes: con.modes().to_vec() })
+        Ok(Output { card, screens, front: 0, flipping: false, flips: true, last: Vec::new(), warm: None, pointer, on: true, width: w as i32, height: h as i32, mode: (w as i32, h as i32), percent: 100, turn: 0, mirrors: Vec::new(), crtc, connector: con.handle(), modes: con.modes().to_vec() })
     }
 
     fn screen(card: &Card, size: (u32, u32)) -> std::io::Result<Screen> {
@@ -181,16 +199,15 @@ impl Output {
         all
     }
 
-    /// Switch to the mode of that size (else the preferred one) and draw `scale` times as
-    /// large. True if anything changed.
-    pub fn configure(&mut self, size: &str, scale: i32) -> bool {
+    /// Switch to the mode of that size (else the preferred one), draw `percent` as large
+    /// and turned by `turn` degrees. True if anything changed.
+    pub fn configure(&mut self, size: &str, percent: u32, turn: u32) -> bool {
         let mode = self.modes.iter().find(|m| format!("{}x{}", m.size().0, m.size().1) == size).or(self.modes.first()).copied();
         let Some(mode) = mode else { return false };
         let (w, h) = mode.size();
-        // Doubling needs room for the windows and the panel.
-        let scale = if scale == 2 && w >= 1600 { 2 } else { 1 };
-        let logical = (w as i32 / scale, h as i32 / scale);
-        if (self.width, self.height, self.scale) == (logical.0, logical.1, scale) {
+        let turn = if matches!(turn, 90 | 180 | 270) { turn } else { 0 };
+        let (percent, logical) = desktop_size((w as i32, h as i32), percent, turn);
+        if (self.width, self.height, self.percent, self.turn, self.mode) == (logical.0, logical.1, percent, turn, (w as i32, h as i32)) {
             return false;
         }
         self.wait_flip();
@@ -198,24 +215,80 @@ impl Output {
         let (Ok(a), Ok(b)) = (Self::screen(&self.card, size), Self::screen(&self.card, size)) else { return false };
         if self.card.set_crtc(self.crtc, Some(a.fb), (0, 0), &[self.connector], Some(mode)).is_err() {
             for s in [a, b] {
-                drop(s.map);
-                let _ = self.card.destroy_framebuffer(s.fb);
-                let _ = self.card.destroy_dumb_buffer(s.buffer);
+                self.destroy(s);
             }
             return false;
         }
         for old in std::mem::replace(&mut self.screens, [a, b]) {
-            drop(old.map);
-            let _ = self.card.destroy_framebuffer(old.fb);
-            let _ = self.card.destroy_dumb_buffer(old.buffer);
+            self.destroy(old);
+        }
+        // The other monitors are set up anew, so that nothing of the old shape stays.
+        for m in std::mem::take(&mut self.mirrors) {
+            self.drop_mirror(m);
         }
         (self.front, self.last, self.on) = (0, Vec::new(), true);
         // The cursor is set again for the new mode.
         if let Some(p) = &mut self.pointer {
             (p.image, p.at, p.shown) = (Vec::new(), (i32::MIN, 0), false);
         }
-        (self.width, self.height, self.scale) = (logical.0, logical.1, scale);
+        (self.width, self.height, self.mode, self.percent, self.turn) = (logical.0, logical.1, (w as i32, h as i32), percent, turn);
         true
+    }
+
+    fn destroy(&self, s: Screen) {
+        drop(s.map);
+        let _ = self.card.destroy_framebuffer(s.fb);
+        let _ = self.card.destroy_dumb_buffer(s.buffer);
+    }
+
+    fn drop_mirror(&self, m: Mirror) {
+        let _ = self.card.set_crtc(m.crtc, None, (0, 0), &[], None);
+        self.destroy(m.screen);
+    }
+
+    /// Show the picture on monitors plugged in, and forget those pulled out. True if
+    /// anything changed.
+    pub fn watch_mirrors(&mut self) -> bool {
+        let Ok(res) = self.card.resource_handles() else { return false };
+        let connected: Vec<connector::Info> = res
+            .connectors()
+            .iter()
+            .filter(|&&c| c != self.connector)
+            .filter_map(|&c| self.card.get_connector(c, false).ok())
+            .filter(|c| c.state() == connector::State::Connected && !c.modes().is_empty())
+            .collect();
+        let mut changed = false;
+        while let Some(i) = self.mirrors.iter().position(|m| !connected.iter().any(|c| c.handle() == m.connector)) {
+            let gone = self.mirrors.remove(i);
+            self.drop_mirror(gone);
+            changed = true;
+        }
+        for con in connected {
+            if self.mirrors.iter().any(|m| m.connector == con.handle()) {
+                continue;
+            }
+            let taken: Vec<crtc::Handle> = self.mirrors.iter().map(|m| m.crtc).chain([self.crtc]).collect();
+            let free = con
+                .encoders()
+                .iter()
+                .filter_map(|&e| self.card.get_encoder(e).ok())
+                .flat_map(|e| res.filter_crtcs(e.possible_crtcs()))
+                .find(|c| !taken.contains(c));
+            let Some(crtc) = free else { continue };
+            let mode = con.modes()[0];
+            let size = (mode.size().0 as u32, mode.size().1 as u32);
+            let Ok(screen) = Self::screen(&self.card, size) else { continue };
+            if self.card.set_crtc(crtc, self.on.then_some(screen.fb), (0, 0), &[con.handle()], Some(mode)).is_err() {
+                self.destroy(screen);
+                continue;
+            }
+            eprintln!("desk: showing the picture on a second monitor, {}x{}", size.0, size.1);
+            self.mirrors.push(Mirror { connector: con.handle(), crtc, screen, size: (size.0 as usize, size.1 as usize) });
+            // Draw everything again, for the new one too.
+            self.last = Vec::new();
+            changed = true;
+        }
+        changed
     }
 
     /// Power the monitor down, or up again. The desktop keeps running either way; after
@@ -237,7 +310,7 @@ impl Output {
         }
         if on {
             // Set the mode again: right for both ways of having turned it off.
-            let size = (self.width * self.scale, self.height * self.scale);
+            let size = self.mode;
             let mode = self.modes.iter().find(|m| (m.size().0 as i32, m.size().1 as i32) == size).copied();
             done |= self.card.set_crtc(self.crtc, Some(self.screens[self.front].fb), (0, 0), &[self.connector], mode).is_ok();
         }
@@ -246,6 +319,13 @@ impl Output {
             return;
         }
         self.on = on;
+        // The other monitors go dark with it, and are set up again after.
+        for m in std::mem::take(&mut self.mirrors) {
+            self.drop_mirror(m);
+        }
+        if on {
+            self.watch_mirrors();
+        }
         self.last = Vec::new();
         if let Some(p) = &mut self.pointer {
             (p.image, p.at, p.shown) = (Vec::new(), (i32::MIN, 0), false);
@@ -273,7 +353,7 @@ impl Output {
         if !self.on {
             return;
         }
-        let (w, h, scale) = (self.width as usize, self.height as usize, self.scale as usize);
+        let (w, h) = (self.width as usize, self.height as usize);
         let tint = warm.map(|warm| warm.apply(0x00ff_ffff));
         let whole = Rect { x: 0, y: 0, w: self.width, h: self.height };
         let damage = if self.last.len() != frame.len() || tint != self.warm { Some(whole) } else { changed(&self.last, frame, w) };
@@ -289,6 +369,14 @@ impl Output {
         }
         for s in &mut self.screens {
             s.stale = Some(joined(s.stale, damage));
+        }
+        for m in &mut self.mirrors {
+            let Some(map) = &mut m.screen.map else { continue };
+            let view = View::fitted((w, h), self.turn, m.size);
+            let pitch = m.screen.buffer.pitch() as usize;
+            view.draw(map.as_mut(), pitch, &self.last, damage, warm);
+            let a = view.cover(damage);
+            let _ = self.card.dirty_framebuffer(m.screen.fb, &[ClipRect::new(a.x as u16, a.y as u16, (a.x + a.w) as u16, (a.y + a.h) as u16)]);
         }
         if self.flips {
             self.wait_flip();
@@ -306,19 +394,23 @@ impl Output {
         let area = self.write(self.front, warm);
         // Virtual screens only repaint what they are told has changed.
         if let Some(a) = area {
-            let s = scale as i32;
-            let _ = self.card.dirty_framebuffer(self.screens[self.front].fb, &[ClipRect::new((a.x * s) as u16, (a.y * s) as u16, ((a.x + a.w) * s) as u16, ((a.y + a.h) * s) as u16)]);
+            let a = self.view().cover(a);
+            let _ = self.card.dirty_framebuffer(self.screens[self.front].fb, &[ClipRect::new(a.x as u16, a.y as u16, (a.x + a.w) as u16, (a.y + a.h) as u16)]);
         }
     }
 
     /// Bring a buffer up to the last frame; what was written.
     fn write(&mut self, which: usize, warm: Option<Warm>) -> Option<Rect> {
-        let (w, scale) = (self.width as usize, self.scale as usize);
+        let view = self.view();
         let screen = &mut self.screens[which];
         let area = screen.stale.take()?;
         let pitch = screen.buffer.pitch() as usize;
         if let Some(map) = &mut screen.map {
-            copy(map.as_mut(), pitch, &self.last, w, scale, area, warm);
+            // Unturned at a whole size, rows are copied as they are.
+            match view.plain() {
+                Some(k) => copy(map.as_mut(), pitch, &self.last, view.frame.0, k, area, warm),
+                None => view.draw(map.as_mut(), pitch, &self.last, area, warm),
+            }
         }
         Some(area)
     }
@@ -326,7 +418,15 @@ impl Output {
     /// The side of the pointer's picture in desktop pixels, when the screen has a cursor
     /// plane that has not failed.
     pub fn pointer_side(&self) -> Option<i32> {
-        self.pointer.as_ref().map(|_| CURSOR as i32 / self.scale)
+        // The plane shows the picture as it is: not when turned or at a scale between.
+        let plain = self.turn == 0 && self.percent % 100 == 0;
+        self.pointer.as_ref().filter(|_| plain).map(|_| CURSOR as i32 * 100 / self.percent as i32)
+    }
+
+    /// How the desktop's frame lies on the panel.
+    fn view(&self) -> View {
+        let frame = (self.width as usize, self.height as usize);
+        View { frame, dst: Rect { x: 0, y: 0, w: self.mode.0, h: self.mode.1 }, turn: self.turn }
     }
 
     /// Show the pointer's picture (ARGB, `pointer_side` square) with its corner at a point of
@@ -335,7 +435,7 @@ impl Output {
     // still answer them.
     #[allow(deprecated)]
     pub fn pointer(&mut self, image: Vec<u32>, hot: (i32, i32), at: (i32, i32), warm: Option<Warm>) -> bool {
-        let scale = self.scale;
+        let scale = (self.percent / 100).max(1) as i32;
         let side = CURSOR / scale as usize;
         let at = (at.0 * scale, at.1 * scale);
         let on = self.on;
@@ -383,9 +483,30 @@ impl Output {
     }
 }
 
+/// The desktop's size on a panel of `mode`: turned, then divided by the scale, which is
+/// given up where too little room would be left for the windows and the panel.
+fn desktop_size(mode: (i32, i32), percent: u32, turn: u32) -> (u32, (i32, i32)) {
+    let turned = if turn % 180 == 90 { (mode.1, mode.0) } else { mode };
+    let at = |p: u32| (turned.0 * 100 / p as i32, turned.1 * 100 / p as i32);
+    let size = at(percent.max(1));
+    if SCALES.contains(&percent) && size.0.max(size.1) >= 800 && size.0.min(size.1) >= 450 {
+        (percent, size)
+    } else {
+        (100, turned)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scale_is_given_up_where_there_is_too_little_room() {
+        assert_eq!(desktop_size((1920, 1200), 150, 0), (150, (1280, 800)));
+        assert_eq!(desktop_size((1920, 1200), 200, 90), (200, (600, 960)));
+        assert_eq!(desktop_size((1280, 800), 200, 0), (100, (1280, 800)));
+        assert_eq!(desktop_size((1920, 1080), 130, 270), (100, (1080, 1920)));
+    }
 
     #[test]
     fn a_run_of_pixels_copies_as_bytes() {

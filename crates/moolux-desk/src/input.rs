@@ -25,6 +25,8 @@ const EVIOCGPROP: u64 = 0x8004_4509;
 const BTN_TOUCH: u16 = 0x14a;
 const BTN_TOOL_PEN: u16 = 0x140;
 const BTN_TOOL_FINGER: u16 = 0x145;
+/// The stylus's side button.
+const BTN_STYLUS: u16 = 0x14b;
 /// Keys held together with others, not typing: Ctrl, Shift, Alt and Super.
 const MODIFIERS: [u16; 8] = [29, 42, 54, 56, 97, 100, 125, 126];
 
@@ -56,6 +58,10 @@ pub struct Device {
     /// A touch screen: its presses become taps, swipes and long presses.
     touch: bool,
     pad: Option<Touchpad>,
+    /// It has a stylus.
+    pen: bool,
+    /// A touch that began while a stylus was near, ignored until it ends.
+    palm: bool,
 }
 
 /// Join runs of pointer movements that came in together: the applications are told once
@@ -69,6 +75,25 @@ pub fn coalesce(events: &mut Vec<Event>) {
         }
     }
     *events = kept;
+}
+
+/// On a turned screen, a touch or a tablet tells places of the panel, not of the picture:
+/// turn them back. `at` keeps the panel's place, as only what changed is told.
+pub fn turn(events: &mut [Event], turn: u32, at: &mut (f64, f64)) {
+    for e in events {
+        if let Event::Place { x, y, .. } = e {
+            at.0 = x.unwrap_or(at.0);
+            at.1 = y.unwrap_or(at.1);
+            let (px, py) = *at;
+            let turned = match turn {
+                90 => (py, 1.0 - px),
+                180 => (1.0 - px, 1.0 - py),
+                270 => (1.0 - py, px),
+                _ => continue,
+            };
+            (*x, *y) = (Some(turned.0), Some(turned.1));
+        }
+    }
 }
 
 /// Add the devices that are not open yet: drivers can take a while, and things get plugged in.
@@ -93,13 +118,13 @@ pub fn scan(found: &mut Vec<Device>) {
                 res[axis] = info[5];
             }
         }
-        let kind = kind_of(&file);
+        let (kind, pen) = kind_of(&file);
         let touch = kind == Kind::Screen;
         let pad = (kind == Kind::Pad).then(|| Touchpad::new((abs[0].0, abs[0].1, res[0]), (abs[1].0, abs[1].1, res[1])));
         // Keep the text console from receiving what is typed on the desktop.
         // SAFETY: a plain integer argument.
         unsafe { libc::ioctl(file.as_raw_fd(), EVIOCGRAB as _, 1) };
-        found.push(Device { number: n, file, abs, place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch, pad });
+        found.push(Device { number: n, file, abs, place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch, pad, pen, palm: false });
     }
 }
 
@@ -113,7 +138,8 @@ enum Kind {
     Other,
 }
 
-fn kind_of(file: &File) -> Kind {
+/// What a device is, and whether it has a stylus.
+fn kind_of(file: &File) -> (Kind, bool) {
     let fd = file.as_raw_fd();
     let (mut kinds, mut keys, mut props) = ([0u8; 4], [0u8; 96], [0u8; 4]);
     // SAFETY: each buffer is as long as the size given in the request.
@@ -122,7 +148,8 @@ fn kind_of(file: &File) -> Kind {
         libc::ioctl(fd, EVIOCGBIT_KEY as _, keys.as_mut_ptr());
         libc::ioctl(fd, EVIOCGPROP as _, props.as_mut_ptr());
     }
-    classify(&kinds, &keys, &props)
+    let pen = keys[BTN_TOOL_PEN as usize / 8] & (1 << (BTN_TOOL_PEN % 8)) != 0;
+    (classify(&kinds, &keys, &props), pen)
 }
 
 /// Told apart by INPUT_PROP_DIRECT (bit 1) and INPUT_PROP_POINTER (bit 0); else, absolute
@@ -156,12 +183,39 @@ impl Device {
                 if e.type_ == EV_KEY && e.code < 0x100 && e.value != 0 && !MODIFIERS.contains(&e.code) {
                     pads.typed_us = time;
                 }
+                if self.palm(e.type_, e.code, e.value, pads) {
+                    continue;
+                }
                 // What is not the touchpad's goes the common way.
                 if !self.pad.as_mut().is_some_and(|pad| pad.take((e.type_, e.code, e.value), time, pads, out)) {
                     self.translate(e.type_, e.code, e.value, out);
                 }
             }
         }
+    }
+
+    /// Note a stylus coming near, and whether this event is of a hand resting on the
+    /// screen beside it.
+    fn palm(&mut self, kind: u16, code: u16, value: i32, pads: &mut Pads) -> bool {
+        if kind == EV_KEY && code == BTN_TOOL_PEN {
+            pads.pen = value != 0;
+        }
+        if self.pen || !self.touch {
+            return false;
+        }
+        if kind == EV_KEY && code == BTN_TOUCH {
+            if value != 0 {
+                self.palm = pads.pen;
+            } else if std::mem::take(&mut self.palm) {
+                // Its release goes too, and whatever place came with it.
+                self.place = (None, None);
+                return true;
+            }
+        }
+        if self.palm {
+            self.place = (None, None);
+        }
+        self.palm
     }
 
     fn translate(&mut self, kind: u16, code: u16, value: i32, out: &mut Vec<Event>) {
@@ -172,6 +226,7 @@ impl Device {
                 self.touch = true;
                 self.buttons.push(Event::Button { code: 0x110, down: value != 0, touch: true });
             }
+            EV_KEY if code == BTN_STYLUS => self.buttons.push(Event::Button { code: 0x111, down: value != 0, touch: false }),
             EV_KEY if code < 0x100 => out.push(Event::Key { code: code as u32, down: value != 0, repeat: value == 2 }),
             EV_REL if code == 0 => out.push(Event::Move { dx: value, dy: 0 }),
             EV_REL if code == 1 => out.push(Event::Move { dx: 0, dy: value }),
@@ -245,9 +300,36 @@ mod tests {
     }
 
     #[test]
+    fn places_are_turned_with_the_screen() {
+        for (by, want) in [(0, (0.9, 0.2)), (90, (0.2, 0.1)), (180, (0.1, 0.8)), (270, (0.8, 0.9))] {
+            let mut at = (0.0, 0.2);
+            // Only the new x is told: the y from before still counts.
+            let mut events = [Event::Place { x: Some(0.9), y: None, touch: true }];
+            turn(&mut events, by, &mut at);
+            let Event::Place { x, y, .. } = events[0] else { unreachable!() };
+            let (x, y) = (x.unwrap(), if by == 0 { at.1 } else { y.unwrap() });
+            assert!((x - want.0).abs() < 1e-9 && (y - want.1).abs() < 1e-9, "{}: {} {}", by, x, y);
+        }
+    }
+
+    #[test]
+    fn a_hand_resting_beside_the_stylus_is_ignored() {
+        let file = File::open("/dev/null").unwrap();
+        let mut screen = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: true, pad: None, pen: false, palm: false };
+        let mut pads = Pads { pen: true, ..Pads::default() };
+        assert!(screen.palm(EV_KEY, BTN_TOUCH, 1, &mut pads));
+        assert!(screen.palm(EV_ABS, 0, 500, &mut pads));
+        // The pen leaves, but the hand that landed beside it stays ignored until lifted.
+        pads.pen = false;
+        assert!(screen.palm(EV_SYN, 0, 0, &mut pads));
+        assert!(screen.palm(EV_KEY, BTN_TOUCH, 0, &mut pads));
+        assert!(!screen.palm(EV_KEY, BTN_TOUCH, 1, &mut pads));
+    }
+
+    #[test]
     fn a_touch_lands_where_it_is_reported() {
         let file = File::open("/dev/null").unwrap();
-        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None };
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: false, palm: false };
         let mut out = Vec::new();
         // A touch screen: "touched" first, then the place, then the end of the report.
         for (kind, code, value) in [(EV_KEY, 0x14a, 1), (EV_ABS, 0, 900), (EV_ABS, 1, 500), (EV_SYN, 0, 0)] {
@@ -269,7 +351,7 @@ mod tests {
     #[test]
     fn a_mouse_button_is_not_a_touch() {
         let file = File::open("/dev/null").unwrap();
-        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None };
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: false, palm: false };
         let mut out = Vec::new();
         for (kind, code, value) in [(EV_KEY, 0x110, 1), (EV_ABS, 0, 100), (EV_SYN, 0, 0)] {
             d.translate(kind, code, value, &mut out);
@@ -281,7 +363,7 @@ mod tests {
     #[test]
     fn a_wheel_is_counted_once_in_its_finest_measure() {
         let file = File::open("/dev/null").unwrap();
-        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None };
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: false, palm: false };
         let mut out = Vec::new();
         // A plain wheel down a notch and right a notch; then a fine one, a fifth of a notch
         // up, and a whole one reported both ways.

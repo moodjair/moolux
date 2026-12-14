@@ -30,7 +30,7 @@ SHOTS = os.environ.get('DESK_SHOTS', WORK)
 SOCKET = WORK + '/monitor.sock'
 KEYS = {' ': 'spc', '.': 'dot', '/': 'slash', '\n': 'ret', '-': 'minus', '>': 'shift-dot',
         ':': 'shift-semicolon', '_': 'shift-minus', '&': 'shift-7', '=': 'equal', '"': 'shift-apostrophe',
-        '$': 'shift-4', '!': 'shift-1', '(': 'shift-9', ')': 'shift-0', '[': 'bracket_left', ']': 'bracket_right'}
+        '$': 'shift-4', '!': 'shift-1', '(': 'shift-9', ')': 'shift-0', '[': 'bracket_left', ']': 'bracket_right', '\\': 'backslash'}
 
 
 def png(width, height, rgb):
@@ -366,6 +366,19 @@ def desktop():
         type_text('rm .desk.conf\n', 8)
         shown = corner('wallpaper-again')
         check('and the built-in one comes back', shown == built_in, '%s, was %s' % (shown, built_in))
+
+        # Turned upside down and half as large again: the panel is at the top of the glass.
+        def glass(name, x, y):
+            width, _, pixels = screen(name)
+            at = (y * width + x) * 3
+            return tuple(pixels[at:at + 3])
+
+        panel = glass('upright', 640, 785)
+        type_text('printf "rotate=180\\nscale=150\\n" > .desk.conf\n', 10)
+        turned = glass('turned', 560, 14)
+        check('a turned and enlarged screen has the panel at the top', max(abs(a - b) for a, b in zip(turned, panel)) <= 12, '%s, was %s' % (turned, panel))
+        type_text('rm .desk.conf\n', 10)
+        check('and upright again', glass('upright-again', 560, 14) != turned)
 
         # The modern layout: a bar at the top, a dock below, a grid of applications on Super.
         def top_bar(name):

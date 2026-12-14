@@ -162,7 +162,7 @@
   - Implement multi-touch touchpad ergonomics (`ABS_MT_SLOT` / `BTN_TOOL_DOUBLETAP` + Settings toggles): 1-finger tap-to-click, 2-finger tap right-click, smooth 2-finger vertical/horizontal scrolling, natural scrolling toggle, pointer speed/acceleration, and disable-while-typing (DWT) palm rejection.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (with unit tests for touchscreen vs. I2C precision touchpad `input_event` streams).
 
-- [ ] **[Q-26] Multi-Monitor, Fractional Scaling (`125%`/`150%`/`175%`), Screen Rotation & 2-in-1 Convertible Support (`moolux-desk`)**
+- [x] **[Q-26] Multi-Monitor, Fractional Scaling (`125%`/`150%`/`175%`), Screen Rotation & 2-in-1 Convertible Support (`moolux-desk`)**
   - Extend `crates/moolux-desk/src/output.rs`, `settings.rs`, and `server/proto.rs` (on top of `[Q-19]`) in one clean display pass:
     - **Multi-Monitor:** detect multiple connected DRM outputs (internal panel + external HDMI/USB-C DP), hotplug events, and **Mirror** / **Extend** layouts.
     - **Fractional Scaling:** support `125%`, `150%`, and `175%` alongside `100%`/`200%` and advertise `wp_fractional_scale_manager_v1` + `wp_viewporter` for sharp rendering on 13"–14" HiDPI laptops (Lenovo Gen 9 2-in-1).

@@ -37,11 +37,13 @@ pub struct Pads {
     /// Ignore the pad while typing.
     pub typing: bool,
     pub typed_us: u64,
+    /// A stylus is over the screen: fingers there are likely the hand holding it.
+    pub pen: bool,
 }
 
 impl Default for Pads {
     fn default() -> Pads {
-        Pads { tap: true, natural: false, speed: 100, typing: true, typed_us: 0 }
+        Pads { tap: true, natural: false, speed: 100, typing: true, typed_us: 0, pen: false }
     }
 }
 

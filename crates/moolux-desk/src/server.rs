@@ -2892,6 +2892,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
     let mut devices = Vec::new();
     input::scan(&mut devices);
     let mut pads = input::Pads::default();
+    // Where the last touch or tablet put the pointer, as fractions of the panel.
+    let mut touched = (0.0, 0.0);
     let mut lights = (u32::MAX, 0);
     if devices.is_empty() {
         return Err("no keyboard or mouse in /dev/input (modprobe evdev)".into());
@@ -3038,6 +3040,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         for d in &mut devices {
             d.read(&mut pads, &mut events);
         }
+        input::turn(&mut events, output.turn, &mut touched);
         // An unplugged device would otherwise keep waking the loop.
         let gone: Vec<usize> = (0..devices.len()).filter(|&i| fds[i + 3].revents & (libc::POLLHUP | libc::POLLERR) != 0).collect();
         for i in gone.into_iter().rev() {
@@ -3162,7 +3165,13 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             let value = |key| setting(home.as_deref(), key).unwrap_or_default();
             crate::keys::set_layout(&value("keyboard="));
             state.set_layout(&value("layout="));
-            if output.configure(&value("mode="), value("scale=").parse().unwrap_or(1)) {
+            // Older settings say 1 or 2 for the scale.
+            let scale: u32 = value("scale=").trim().parse().map_or(100, |v| if v <= 4 { v * 100 } else { v });
+            let resized = output.configure(&value("mode="), scale, value("rotate=").trim().parse().unwrap_or(0));
+            if output.watch_mirrors() {
+                state.dirty = true;
+            }
+            if resized {
                 screen = (output.width, output.height);
                 back = vec![0; (screen.0 * screen.1) as usize];
                 state.resized(screen);
