@@ -1825,8 +1825,8 @@ impl State {
             c.fill(x, y + TITLE_H - 1, iw, 1, 0x232323);
             let buttons = if win.fixed { 2 } else { 3 };
             let room = ((iw - 2 * buttons * TITLE_H - 16) / glyph_w()).max(0) as usize;
-            let title: String = win.title.chars().take(room).collect();
-            let tx = x + (iw - title.chars().count() as i32 * glyph_w()) / 2;
+            let title = ui::clip(&win.title, room);
+            let tx = x + (iw - crate::canvas::text_width(&title)) / 2;
             c.text(tx, y + 5, &title, if active { 0xdadada } else { 0x8a8a8a });
             // Close, maximize, minimize from the right; round, as in Mint-Y.
             let cell = |k: i32| (x + iw - (k + 1) * TITLE_H + TITLE_H / 2, y + TITLE_H / 2);
@@ -1899,7 +1899,7 @@ impl State {
                 } else if !win.minimized {
                     c.round(x, top + 4, task - 6, PANEL_H - 8, 4, 0x3a3a3a);
                 }
-                let title: String = win.title.chars().take(((task - 20) / glyph_w()).max(0) as usize).collect();
+                let title = ui::clip(&win.title, ((task - 20) / glyph_w()).max(0) as usize);
                 c.text(x + 8, top + 9, &title, if win.minimized { 0x8a8a8a } else { 0xdadada });
             }
         }
@@ -1921,7 +1921,7 @@ impl State {
             c.round(bell, top + 4, BELL_W - 2, PANEL_H - 8, 4, 0x474747);
         }
         draw_bell(c, bell + 7, top + 8, self.history.quiet, self.history.unread() > 0);
-        c.text(clock + 40 - self.clock.len() as i32 * glyph_w(), top + 9, &self.clock, 0xdadada);
+        c.text(clock + 40 - crate::canvas::text_width(&self.clock), top + 9, &self.clock, 0xdadada);
         self.draw_switcher(c);
         if let Some((level, charging)) = self.battery {
             // A battery outline filled to its charge; red when low.
@@ -2005,7 +2005,7 @@ impl State {
         c.shadow(r.x, r.y, r.w, r.h, 10);
         c.round(r.x - 1, r.y - 1, r.w + 2, r.h + 2, 7, ui::BORDER);
         c.round(r.x, r.y, r.w, r.h, 6, 0x2f2f2f);
-        let centre = |c: &mut Canvas, y: i32, text: &str, colour: u32| c.text(r.x + (r.w - text.chars().count() as i32 * glyph_w()) / 2, y, text, colour);
+        let centre = |c: &mut Canvas, y: i32, text: &str, colour: u32| c.text(r.x + (r.w - crate::canvas::text_width(&text)) / 2, y, text, colour);
         let hover = |x: i32, y: i32, w: i32, h: i32| self.pointer.0 >= x && self.pointer.0 < x + w && self.pointer.1 >= y && self.pointer.1 < y + h;
         match p {
             Popup::Calendar(year, month) => {
@@ -2033,13 +2033,13 @@ impl State {
                     }
                     let text = day.to_string();
                     let colour = if today { 0xffffff } else if k % 7 >= 5 { 0xd0a0a0 } else { ui::TEXT };
-                    c.text(cx + (cell_w - text.len() as i32 * glyph_w()) / 2, cy + 2, &text, colour);
+                    c.text(cx + (cell_w - crate::canvas::text_width(&text)) / 2, cy + 2, &text, colour);
                 }
             }
             Popup::Volume(level, muted) => {
                 c.text(r.x + 16, r.y + 12, "Volume", ui::TEXT);
                 let value = if muted { format!("{}% muted", level) } else { format!("{}%", level) };
-                c.text(r.x + r.w - 16 - value.len() as i32 * glyph_w(), r.y + 12, &value, ui::DIM);
+                c.text(r.x + r.w - 16 - crate::canvas::text_width(&value), r.y + 12, &value, ui::DIM);
                 // The slider: a track, the part up to the level, and a knob big enough to see
                 // under a finger.
                 let (tx, tw, ty) = (r.x + 20, r.w - 40, r.y + 57);
@@ -2117,7 +2117,7 @@ impl State {
             } else {
                 (f.security.as_str(), ui::DIM)
             };
-            let mark_w = mark.chars().count() as i32 * glyph_w();
+            let mark_w = crate::canvas::text_width(&mark);
             c.text(r.x + r.w - 16 - mark_w, y + 8, mark, mark_colour);
             c.text(r.x + 44, y + 8, &ui::clip(&f.name, room(r.w - 44 - 26 - mark_w)), ui::TEXT);
         }
@@ -2198,12 +2198,12 @@ impl State {
         if level > 0 {
             c.round(bar.x, bar.y, (bar.w * level as i32 / 100).max(6), bar.h, 3, ui::ACCENT);
         }
-        c.text(r.x + r.w - 20 - value.chars().count() as i32 * glyph_w(), r.y + 12, &value, 0xdadada);
+        c.text(r.x + r.w - 20 - crate::canvas::text_width(&value), r.y + 12, &value, 0xdadada);
     }
 
     fn draw_notes(&self, c: &mut Canvas) {
         for (i, (text, _)) in self.notes.iter().enumerate() {
-            let width = text.chars().count() as i32 * glyph_w() + 40;
+            let width = crate::canvas::text_width(&text) + 40;
             let r = ui::Rect { x: self.screen.0 - width - 12, y: self.top_inset() + 12 + i as i32 * 44, w: width, h: 36 };
             c.shadow(r.x, r.y, r.w, r.h, 8);
             c.round(r.x - 1, r.y - 1, r.w + 2, r.h + 2, 7, ui::BORDER);

@@ -208,7 +208,7 @@ impl Greeter {
             let (year, month, day) = crate::panel::today();
             large(c, c.w / 2, b.y - 100, clock, 4);
             let date = crate::panel::long_date(year, month, day);
-            let x = (c.w - date.chars().count() as i32 * glyph_w()) / 2;
+            let x = (c.w - crate::canvas::text_width(&date)) / 2;
             c.text(x + 1, b.y - 27, &date, 0x101010);
             c.text(x, b.y - 28, &date, 0xf2f2f2);
         }
@@ -222,7 +222,7 @@ impl Greeter {
         c.circle(cx, cy, 28, ui::ACCENT);
         c.glyph(cx - glyph_w() / 2, cy - 8, name.chars().next().unwrap_or('?').to_ascii_uppercase(), 0xffffff, true);
         let heading = if self.lock { format!("{} (locked)", name) } else { "Welcome to MooLux".to_string() };
-        c.text(b.x + (b.w - heading.chars().count() as i32 * glyph_w()) / 2, b.y + 86, &heading, ui::TEXT);
+        c.text(b.x + (b.w - crate::canvas::text_width(&heading)) / 2, b.y + 86, &heading, ui::TEXT);
         let first = self.chosen.saturating_sub(5);
         for (r, (i, u)) in names.into_iter().zip(self.users.iter().enumerate().skip(first)) {
             ui::button(c, r, &u.name, if i == self.chosen { ui::ACCENT } else { ui::BUTTON });
@@ -238,7 +238,7 @@ impl Greeter {
         ui::button(c, show_button(field), if self.show { "Hide" } else { "Show" }, ui::BUTTON);
         if caps {
             let text = "Caps Lock is ON";
-            let w = text.len() as i32 * glyph_w() + 20;
+            let w = crate::canvas::text_width(&text) + 20;
             let badge = Rect { x: b.x + (b.w - w) / 2, y: enter.y + 56, w, h: GLYPH_H + 4 };
             c.round(badge.x, badge.y, badge.w, badge.h, 8, ui::WARN);
             c.text(badge.x + 10, badge.y + 2, text, 0xffffff);

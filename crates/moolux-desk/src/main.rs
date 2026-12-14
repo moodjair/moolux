@@ -5,6 +5,7 @@ mod admin;
 mod apps;
 mod browser;
 mod calc;
+mod thumbs;
 mod chromium;
 mod disks;
 mod download;

@@ -114,7 +114,7 @@ impl App for Calc {
         let room = ((c.w - 28) / glyph_w()) as usize;
         for (text, y, colour) in [(&self.before, 14, ui::DIM), (&self.line, 40, ui::TEXT)] {
             let tail: String = text.chars().skip(text.chars().count().saturating_sub(room)).collect();
-            c.text(c.w - 14 - tail.chars().count() as i32 * glyph_w(), y, &tail, colour);
+            c.text(c.w - 14 - crate::canvas::text_width(&tail), y, &tail, colour);
         }
         for (r, row) in KEYS.iter().enumerate() {
             for (col, key) in row.iter().enumerate() {

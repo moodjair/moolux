@@ -115,10 +115,11 @@ impl TextInput {
     fn from(&self, chars: &[char], room: usize) -> usize {
         let at = self.pos_of(chars.len());
         let mut from = at;
-        let mut cells = 1;
+        // The caret takes a little room of its own.
+        let mut taken = 2;
         while from > 0 {
-            cells += cells_of(chars[from - 1]);
-            if cells > room {
+            taken += width_of(chars[from - 1]);
+            if taken > room as i32 * glyph_w() {
                 break;
             }
             from -= 1;
@@ -137,10 +138,10 @@ impl TextInput {
         let chars: Vec<char> = text.chars().map(|ch| if secret { '*' } else { ch }).collect();
         let from = self.from(&chars, room.max(1));
         let mut shown = String::new();
-        let mut cells = 0;
+        let mut taken = 0;
         for &ch in &chars[from..] {
-            cells += cells_of(ch);
-            if cells > room {
+            taken += width_of(ch);
+            if taken > room as i32 * glyph_w() {
                 break;
             }
             shown.push(ch);
@@ -161,7 +162,7 @@ impl TextInput {
         let mut at = self.from(&chars, room.max(1));
         let mut x = 0;
         while at < chars.len() {
-            let w = cells_of(chars[at]) as i32 * glyph_w();
+            let w = width_of(chars[at]);
             if x + w / 2 > dx {
                 break;
             }
@@ -173,8 +174,8 @@ impl TextInput {
     }
 }
 
-fn cells_of(ch: char) -> usize {
-    (text_width(ch.encode_utf8(&mut [0; 4])) / glyph_w()) as usize
+fn width_of(ch: char) -> i32 {
+    text_width(ch.encode_utf8(&mut [0; 4]))
 }
 
 /// Where a word starts before `at` (`back`), or ends after it.
@@ -358,19 +359,27 @@ pub fn row(x: i32, y: i32, labels: &[&str]) -> Vec<Rect> {
 /// At most `room` cells of text (CJK characters take two), saying so when some
 /// are left out.
 pub fn clip(text: &str, room: usize) -> String {
-    let cells = |s: &str| (crate::canvas::text_width(s) / glyph_w()) as usize;
-    if cells(text) <= room {
+    shorten(text, room as i32 * glyph_w(), crate::canvas::text_width)
+}
+
+/// `clip` for text drawn with `Canvas::mono`.
+pub fn clip_mono(text: &str, room: usize) -> String {
+    shorten(text, room as i32 * glyph_w(), crate::canvas::mono_width)
+}
+
+fn shorten(text: &str, room: i32, width: fn(&str) -> i32) -> String {
+    if width(text) <= room {
         return text.to_string();
     }
     let mut out = String::new();
     for c in text.chars() {
         out.push(c);
-        if cells(&out) + 1 > room {
+        if width(&out) + width("…") > room {
             out.pop();
             break;
         }
     }
-    out.push('~');
+    out.push('…');
     out
 }
 
@@ -711,7 +720,10 @@ mod input_tests {
         assert!(f.key(&mut t, b"-", false, 64));
         assert_eq!(t, "ab-cdefgh");
         // At the end of a text longer than the field, the last part shows.
-        assert_eq!(TextInput::default().from(&t.chars().collect::<Vec<_>>(), 4), 6);
+        let chars: Vec<char> = t.chars().collect();
+        let from = TextInput::default().from(&chars, 4);
+        let shown: i32 = chars[from..].iter().map(|&c| width_of(c)).sum();
+        assert!(from > 0 && shown <= 4 * glyph_w() && shown + width_of(chars[from - 1]) + 2 > 4 * glyph_w(), "{from}");
         // A shorter text put in its place keeps the caret inside it.
         t = "a".into();
         assert_eq!(f.pos(&t), 1);

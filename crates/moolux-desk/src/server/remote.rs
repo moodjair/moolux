@@ -652,7 +652,7 @@ pub fn command(args: &[String]) -> Result<(), String> {
 // ---- the compositor's side ----
 
 use super::State;
-use crate::canvas::{glyph_w, Canvas};
+use crate::canvas::Canvas;
 use crate::input::Event;
 use crate::ui;
 
@@ -661,7 +661,7 @@ const BANNER: &str = "Remote viewer connected - click here to disconnect";
 impl State {
     /// The indicator on the physical screen while a viewer is connected.
     fn remote_banner(&self) -> ui::Rect {
-        let w = BANNER.chars().count() as i32 * glyph_w() + 32;
+        let w = crate::canvas::text_width(&BANNER) + 32;
         ui::Rect { x: (self.screen.0 - w) / 2, y: self.top_inset(), w, h: 28 }
     }
 

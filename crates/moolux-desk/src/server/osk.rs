@@ -23,7 +23,7 @@ use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, 
 use super::{State, BUTTON_W, QUICK, QUICK_W};
 #[cfg(test)]
 use super::PANEL_H;
-use crate::canvas::{glyph_w, Canvas, GLYPH_H};
+use crate::canvas::{Canvas, GLYPH_H};
 use crate::keys;
 use crate::ui::{self, Rect};
 
@@ -621,7 +621,7 @@ impl State {
             }
             let label = b.label(k.act);
             let colour = if plain { 0xf0f0f0 } else { ui::TEXT };
-            let width = label.chars().count() as i32 * glyph_w();
+            let width = crate::canvas::text_width(&label);
             c.text(cx - width / 2, cy - GLYPH_H / 2, &label, if k.act == Act::Space { ui::DIM } else { colour });
         }
     }

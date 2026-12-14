@@ -125,7 +125,7 @@
   - In `crates/moolux-desk/src/server.rs` and `server/proto.rs`: skip compositing the wallpaper and fully occluded windows behind an opaque maximized window (occlusion culling), coalesce pending relative pointer (`EV_REL`) events per poll tick before redrawing, and pace `wl_surface::frame` callbacks to ~60Hz so Chromium/VS Code/Firefox do not waste CPU rendering invisible excess frames.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-20] Proportional TTF UI Font Rasterizer & Async Image Thumbnails in `desk files` (`moolux-desk`)**
+- [x] **[Q-20] Proportional TTF UI Font Rasterizer & Async Image Thumbnails in `desk files` (`moolux-desk`)**
   - Integrate a lightweight pure-Rust TTF/OTF rasterizer (`ab_glyph` or `fontdue` with glyph cache) in `crates/moolux-desk/src/canvas.rs` with an embedded clean proportional Sans-Serif UI font for panel, menus, buttons, Settings, and Files (retaining crisp monospace for `term.rs` and `editor.rs`) and proper Unicode symbol coverage (`→`, `•`, `✓`, `…`).
   - Render asynchronous cached PNG/JPEG **image thumbnails** (via `moolux-picture`) in `desk files` icon view so picture folders show real photo previews.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.

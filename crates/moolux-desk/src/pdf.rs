@@ -275,7 +275,7 @@ impl App for PdfViewer {
         }
         c.text(x, (BAR - GLYPH_H) / 2, &ui::clip(&info, ((c.w - x - 8) / glyph_w()).max(0) as usize), ui::TEXT);
         if !self.message.is_empty() {
-            let w = (self.message.chars().count() as i32 * glyph_w() + 24).min(c.w - 16);
+            let w = (crate::canvas::text_width(&self.message) + 24).min(c.w - 16);
             let r = Rect { x: (c.w - w) / 2, y: c.h - 40, w, h: 28 };
             c.round(r.x, r.y, r.w, r.h, 6, ui::BAR);
             c.text(r.x + 12, r.y + 6, &ui::clip(&self.message, ((w - 24) / glyph_w()).max(0) as usize), ui::NOTE);

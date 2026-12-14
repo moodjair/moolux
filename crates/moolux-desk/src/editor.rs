@@ -3,7 +3,7 @@
 use std::fs;
 
 use crate::app::{App, Press};
-use crate::canvas::{glyph_w, text_width, Canvas, GLYPH_H};
+use crate::canvas::{glyph_w, mono_width, Canvas, GLYPH_H};
 use crate::clip;
 use crate::dialog::{Dialog, Outcome};
 use crate::keys::bytes_for;
@@ -462,11 +462,11 @@ impl App for Editor {
                 .skip(self.left)
                 .map(|&ch| if ch.is_control() { ' ' } else { ch })
                 .take_while(|&ch| {
-                    room -= text_width(ch.encode_utf8(&mut [0; 4]));
+                    room -= mono_width(ch.encode_utf8(&mut [0; 4]));
                     room >= 0
                 })
                 .collect();
-            c.text(8, BAR_H + 4 + i as i32 * GLYPH_H, &shown, ui::TEXT);
+            c.mono(8, BAR_H + 4 + i as i32 * GLYPH_H, &shown, ui::TEXT);
         }
         if self.dialog.is_none() && self.at.0 >= self.top && self.at.0 < self.top + self.rows && (!ui::focused() || ui::caret_lit()) {
             let line = &self.lines[self.at.0];
@@ -595,7 +595,7 @@ impl App for Editor {
 /// Pixels that `chars` take when drawn: CJK takes two cells, accents none.
 fn span(chars: &[char]) -> i32 {
     // Control characters (tabs) are drawn as one blank cell.
-    text_width(&chars.iter().map(|&c| if c.is_control() { ' ' } else { c }).collect::<String>())
+    mono_width(&chars.iter().map(|&c| if c.is_control() { ' ' } else { c }).collect::<String>())
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@
 use std::time::Instant;
 
 use super::{State, PANEL_H};
-use crate::canvas::{glyph_w, Canvas, GLYPH_H};
+use crate::canvas::{Canvas, GLYPH_H};
 use crate::ui;
 
 pub const COUNT: usize = 4;
@@ -165,7 +165,7 @@ impl State {
             return;
         }
         let text = format!("Workspace {}", self.ext.desks.current + 1);
-        let w = text.len() as i32 * glyph_w() + 48;
+        let w = crate::canvas::text_width(&text) + 48;
         let h = GLYPH_H + 28;
         let (x, y) = ((self.screen.0 - w) / 2, (self.screen.1 - PANEL_H - h) / 2);
         c.shadow(x, y, w, h, 10);

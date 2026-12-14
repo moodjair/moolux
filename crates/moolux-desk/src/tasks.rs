@@ -161,7 +161,7 @@ impl App for Tasks {
         c.text(12, 10, &format!("Processor {:.0}%    Memory {}    Data {}", self.cpu, self.memory, self.disk), ui::TEXT);
         c.fill(12, 32, W - 24, 10, ui::FIELD);
         c.fill(12, 32, ((W - 24) as f32 * (self.cpu / 100.0).clamp(0.0, 1.0)) as i32, 10, ui::ACCENT);
-        c.text(12, TOP - 22, "  PID  USER        CPU   MEMORY  PROGRAM", ui::DIM);
+        c.mono(12, TOP - 22, "  PID  USER        CPU   MEMORY  PROGRAM", ui::DIM);
         let users = moolux_users::all();
         for (row, p) in self.list.iter().skip(self.top).take(SHOWN).enumerate() {
             let y = TOP + row as i32 * ROW;
@@ -169,8 +169,8 @@ impl App for Tasks {
                 c.fill(8, y, W - 16, ROW, ui::SELECT);
             }
             let user = users.iter().find(|u| u.uid == p.uid).map_or_else(|| p.uid.to_string(), |u| u.name.clone());
-            let line = format!("{:>5}  {:<9} {:>5.1}% {:>5} MB  {}", p.pid, ui::clip(&user, 9), p.cpu, p.memory_kb / 1024, p.name);
-            c.text(12, y + 2, &ui::clip(&line, ((W - 24) / glyph_w()) as usize), ui::TEXT);
+            let line = format!("{:>5}  {:<9} {:>5.1}% {:>5} MB  {}", p.pid, ui::clip_mono(&user, 9), p.cpu, p.memory_kb / 1024, p.name);
+            c.mono(12, y + 2, &ui::clip_mono(&line, ((W - 24) / glyph_w()) as usize), ui::TEXT);
         }
         for (r, label) in buttons().into_iter().zip(["End", "Force quit", "Sort by CPU", "Sort by memory"]) {
             let on = (label == "Sort by memory" && self.by_memory) || (label == "Sort by CPU" && !self.by_memory);

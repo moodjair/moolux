@@ -251,7 +251,7 @@ impl State {
         let hover = |rx: i32, ry: i32, rw: i32, rh: i32| self.pointer.0 >= rx && self.pointer.0 < rx + rw && self.pointer.1 >= ry && self.pointer.1 < ry + rh;
         c.text(r.x + 16, r.y + 12, "Clipboard history", ui::TEXT);
         let hint = "Super+V";
-        c.text(r.x + r.w - 16 - hint.len() as i32 * glyph_w(), r.y + 12, hint, ui::DIM);
+        c.text(r.x + r.w - 16 - crate::canvas::text_width(&hint), r.y + 12, hint, ui::DIM);
         c.fill(r.x + 10, r.y + HEAD - 4, r.w - 20, 1, 0x454545);
         let list = r.y + HEAD;
         if h.items.is_empty() {
@@ -277,7 +277,7 @@ impl State {
         let clear = Self::clear_rect(r);
         ui::button(c, clear, "Clear history", if hover(clear.x, clear.y, clear.w, clear.h) { 0x5a5a5a } else { ui::BUTTON });
         let tip = "pick one, then Ctrl+V";
-        c.text(r.x + r.w - 16 - tip.len() as i32 * glyph_w(), clear.y + (clear.h - GLYPH_H) / 2, tip, ui::DIM);
+        c.text(r.x + r.w - 16 - crate::canvas::text_width(&tip), clear.y + (clear.h - GLYPH_H) / 2, tip, ui::DIM);
     }
 }
 
@@ -328,7 +328,8 @@ mod tests {
     #[test]
     fn previews_are_one_line() {
         assert_eq!(preview("\n  hello\tworld\nsecond\nthird", 40), "hello world  (+2 lines)");
-        assert_eq!(preview("abcdefghij", 6), "abcde~");
+        let short = preview("abcdefghij", 6);
+        assert!(short.starts_with("abc") && short.ends_with('…') && crate::canvas::text_width(&short) <= 6 * crate::canvas::glyph_w(), "{short}");
     }
 
     #[test]

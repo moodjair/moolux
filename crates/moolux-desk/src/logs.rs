@@ -442,7 +442,7 @@ impl App for Logs {
             let typed = format!("{}{}", self.search, if self.searching { "_" } else { "" });
             // The end of what was typed is what matters while typing.
             let skip = typed.chars().count().saturating_sub(field_room);
-            c.text(s.x + 6, s.y + 4, &typed.chars().skip(skip).collect::<String>(), ui::TEXT);
+            c.mono(s.x + 6, s.y + 4, &typed.chars().skip(skip).collect::<String>(), ui::TEXT);
         }
         if !self.search.is_empty() {
             let count = format!("{} of {} lines", self.shown.len(), self.lines.len());
@@ -465,7 +465,7 @@ impl App for Logs {
         for (row, &i) in self.shown.iter().skip(self.top).take(self.rows()).enumerate() {
             let line = &self.lines[i];
             let clean: String = line.chars().map(|ch| if ch.is_control() { ' ' } else { ch }).collect();
-            c.text(x0 + 4, y0 + 4 + row as i32 * GLYPH_H, &ui::clip(&clean, cols), colour(line));
+            c.mono(x0 + 4, y0 + 4 + row as i32 * GLYPH_H, &ui::clip_mono(&clean, cols), colour(line));
         }
         // Where in the log we are, as a thin bar on the right.
         let total = self.shown.len();

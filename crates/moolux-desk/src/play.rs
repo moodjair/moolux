@@ -507,7 +507,7 @@ impl App for Player {
         c.circle(r.x + done, r.y + r.h / 2, 7, 0xdadada);
         c.text(r.x, r.y + 14, &time(pos), ui::DIM);
         let total = if len > 0.0 { time(len) } else { "--:--".into() };
-        c.text(r.x + r.w - total.len() as i32 * glyph_w(), r.y + 14, &total, ui::DIM);
+        c.text(r.x + r.w - crate::canvas::text_width(&total), r.y + 14, &total, ui::DIM);
         // Previous, play or pause, next.
         let [prev, main, next] = self.controls();
         c.circle(main.0, main.1, main.2, ui::ACCENT);

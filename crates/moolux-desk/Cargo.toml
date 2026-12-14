@@ -27,3 +27,4 @@ hayro = "0.10"
 moolux-fetch = { path = "../moolux-fetch" }
 des = "0.8"
 miniz_oxide = { version = "0.8", default-features = false }
+fontdue = "0.9"

@@ -220,6 +220,8 @@ pub struct Files {
     view_before: Option<View>,
     /// Drag and drop of files, in and out of the window.
     drag: drag::DragState,
+    /// Small pictures of the pictures in the icon view.
+    thumbs: crate::thumbs::Thumbs,
 }
 
 /// The name alone of an entry, which during a search is a path from the folder.
@@ -544,6 +546,7 @@ impl Files {
             looking: false,
             view_before: None,
             drag: drag::DragState::default(),
+            thumbs: Default::default(),
         };
         f.reload();
         f
@@ -789,7 +792,7 @@ impl Files {
     fn crumb_rects(&self) -> Vec<(Rect, String, PathBuf)> {
         let area = self.toolbar().path;
         let all = crumbs(&self.dir(), &self.home);
-        let widths: Vec<i32> = all.iter().map(|(n, _)| (n.chars().count().min(24) as i32) * glyph_w() + 18).collect();
+        let widths: Vec<i32> = all.iter().map(|(n, _)| crate::canvas::text_width(&ui::clip(n, 24)) + 18).collect();
         let mut first = 0;
         while first + 1 < all.len() && widths[first..].iter().map(|w| w + 2).sum::<i32>() > area.w {
             first += 1;
@@ -1307,6 +1310,21 @@ impl Files {
     }
 }
 
+/// A name under an icon, in up to two lines of at most `room` pixels.
+fn two_lines(name: &str, room: i32) -> Vec<String> {
+    let chars: Vec<char> = name.chars().collect();
+    let fits = |n: usize| crate::canvas::text_width(&chars[..n].iter().collect::<String>()) <= room;
+    let mut cut = chars.len();
+    while cut > 1 && !fits(cut) {
+        cut -= 1;
+    }
+    if cut == chars.len() {
+        return vec![name.to_string()];
+    }
+    let rest: String = chars[cut..].iter().collect();
+    vec![chars[..cut].iter().collect(), ui::clip(&rest, (room / glyph_w()).max(4) as usize)]
+}
+
 /// Icons on a grid of 20 by 18 squares, `u` pixels each.
 fn icon(c: &mut Canvas, x: i32, y: i32, kind: Kind, u: i32) {
     let mut part = |a: i32, b: i32, w: i32, h: i32, colour: u32| c.fill(x + a * u, y + b * u, w * u, h * u, colour);
@@ -1401,11 +1419,11 @@ impl App for Files {
 
     fn tick(&self) -> Option<std::time::Duration> {
         // Often while a search brings in hits, so that they show as they are found.
-        Some(std::time::Duration::from_millis(if self.drag.scroll != 0 { 80 } else if self.looking { 100 } else if self.job.is_some() { 200 } else { 2000 }))
+        Some(std::time::Duration::from_millis(if self.drag.scroll != 0 { 80 } else if self.looking || self.thumbs.waiting() { 100 } else if self.job.is_some() { 200 } else { 2000 }))
     }
 
     fn ready(&mut self) -> bool {
-        let mut changed = self.edge_scroll();
+        let mut changed = self.edge_scroll() | self.thumbs.take();
         if let Some(job) = self.job.as_mut() {
             changed = true;
             if job.finished() {
@@ -1503,19 +1521,16 @@ impl App for Files {
                     if chosen {
                         c.fill(ix - 4, r.y + 4, iw + 8, ih + 8, ui::BUTTON);
                     }
-                    icon(c, ix, r.y + 8, e.kind, u);
+                    let shown = (e.kind == Kind::Picture && !self.in_trash()).then(|| self.thumbs.get(&dir.join(&e.name), e.modified, (iw, ih))).flatten();
+                    match shown {
+                        Some(t) => c.blit(r.x + (r.w - t.w) / 2, r.y + 8 + (ih - t.h) / 2, &t.px, t.w, t.h),
+                        None => icon(c, ix, r.y + 8, e.kind, u),
+                    }
                     // The name in up to two lines under the icon.
-                    let room = ((r.w - 6) / gw).max(4) as usize;
-                    let chars: Vec<char> = name.chars().collect();
-                    let lines: Vec<String> = if chars.len() <= room {
-                        vec![name.clone()]
-                    } else {
-                        let rest: String = chars[room..].iter().collect();
-                        vec![chars[..room].iter().collect(), ui::clip(&rest, room)]
-                    };
+                    let lines = two_lines(&name, r.w - 6);
                     let ty = r.y + ih + 16;
                     for (k, line) in lines.iter().enumerate() {
-                        let lw = line.chars().count() as i32 * gw;
+                        let lw = crate::canvas::text_width(line);
                         let lx = r.x + (r.w - lw) / 2;
                         let ly = ty + k as i32 * GLYPH_H;
                         if chosen {
@@ -1536,7 +1551,7 @@ impl App for Files {
             } else {
                 "This folder is empty"
             };
-            let x = SIDE + (w - SIDE - text.len() as i32 * gw) / 2;
+            let x = SIDE + (w - SIDE - crate::canvas::text_width(&text)) / 2;
             c.text(x, self.content_top() + 60, text, ui::DIM);
         }
         if list {

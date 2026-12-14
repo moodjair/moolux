@@ -1,5 +1,10 @@
 //! A rectangle of XRGB pixels and the little drawing the desktop needs.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::OnceLock;
+
 use noto_sans_mono_bitmap::{get_raster, get_raster_width, FontWeight, RasterHeight};
 
 use crate::unicode::char_width;
@@ -169,10 +174,31 @@ impl Canvas<'_> {
         true
     }
 
-    /// Draw a line of text. Wide characters take two cells; a combining accent is
+    /// Draw a line of interface text in the proportional font. A combining accent is
     /// joined to the letter before it where Unicode has the pair as one character
-    /// (decomposed "café" from a Mac), and left out where it has not.
+    /// (decomposed "café" from a Mac), and left out where it has not. Characters the font
+    /// has not (CJK, box drawing) are drawn as `mono` draws them.
     pub fn text(&mut self, mut x: i32, y: i32, text: &str, fg: u32) {
+        for c in composed(text) {
+            match ui_glyph(c) {
+                Some(g) => {
+                    let (left, top) = (x + g.left, y + BASELINE - g.bottom - g.h);
+                    for (i, &a) in g.cover.iter().enumerate() {
+                        self.blend(left + i as i32 % g.w, top + i as i32 / g.w, fg, a as u32);
+                    }
+                    x += g.advance;
+                }
+                None => {
+                    self.glyph(x, y, c, fg, false);
+                    x += char_width(c) as i32 * glyph_w();
+                }
+            }
+        }
+    }
+
+    /// As `text`, every character in a cell of the same width: for columns lined up with
+    /// spaces, logs and files being edited.
+    pub fn mono(&mut self, mut x: i32, y: i32, text: &str, fg: u32) {
         for c in composed(text) {
             self.glyph(x, y, c, fg, false);
             x += char_width(c) as i32 * glyph_w();
@@ -182,7 +208,55 @@ impl Canvas<'_> {
 
 /// Width in pixels of a line drawn by `Canvas::text`.
 pub fn text_width(text: &str) -> i32 {
+    composed(text).map(|c| ui_glyph(c).map_or_else(|| char_width(c) as i32 * glyph_w(), |g| g.advance)).sum()
+}
+
+/// Width in pixels of a line drawn by `Canvas::mono`.
+pub fn mono_width(text: &str) -> i32 {
     composed(text).map(|c| char_width(c) as i32).sum::<i32>() * glyph_w()
+}
+
+/// The interface font: DejaVu Sans (assets/ui-font.LICENSE).
+static UI_FONT: &[u8] = include_bytes!("../assets/ui-font.ttf");
+const UI_SIZE: f32 = 13.0;
+/// How far below the top of a line of text the letters stand.
+const BASELINE: i32 = 12;
+
+/// One character of the interface font, drawn once and kept.
+struct Glyph {
+    advance: i32,
+    left: i32,
+    bottom: i32,
+    w: i32,
+    h: i32,
+    cover: Vec<u8>,
+}
+
+fn ui_glyph(c: char) -> Option<Rc<Glyph>> {
+    thread_local! {
+        static DRAWN: RefCell<HashMap<char, Option<Rc<Glyph>>>> = RefCell::new(HashMap::new());
+    }
+    static FONT: OnceLock<Option<fontdue::Font>> = OnceLock::new();
+    // Box drawing, blocks and braille must join from cell to cell.
+    if matches!(c, '\u{2500}'..='\u{259f}' | '\u{2800}'..='\u{28ff}') {
+        return None;
+    }
+    DRAWN.with(|drawn| {
+        drawn
+            .borrow_mut()
+            .entry(c)
+            .or_insert_with(|| {
+                let font = FONT.get_or_init(|| fontdue::Font::from_bytes(UI_FONT, fontdue::FontSettings::default()).ok()).as_ref()?;
+                // Control characters are drawn as one blank.
+                let c = if c.is_control() { ' ' } else { c };
+                if font.lookup_glyph_index(c) == 0 {
+                    return None;
+                }
+                let (m, cover) = font.rasterize(c, UI_SIZE);
+                Some(Rc::new(Glyph { advance: m.advance_width.round() as i32, left: m.xmin, bottom: m.ymin, w: m.width as i32, h: m.height as i32, cover }))
+            })
+            .clone()
+    })
 }
 
 /// `text` with letter + accent pairs composed and other zero-width characters dropped.
@@ -318,4 +392,27 @@ fn box_sides(c: char) -> Option<u8> {
         '┼' | '╬' | '╪' | '╫' => 15,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interface_text_is_proportional_and_mono_is_not() {
+        assert!(text_width("iiii") < text_width("MMMM"));
+        assert_eq!(mono_width("iiii"), mono_width("MMMM"));
+        // Digits stay in step, so that a clock does not move about.
+        assert_eq!(text_width("11:11"), text_width("08:48"));
+        for c in ['→', '•', '✓', '…', 'é', 'Ω', 'я'] {
+            assert!(ui_glyph(c).is_some(), "{c}");
+        }
+        assert!(ui_glyph('─').is_none() && ui_glyph('漢').is_none());
+        // What is drawn stays inside the width it was measured at, and inside the line.
+        let w = text_width("Ågjy…") as usize;
+        let mut px = vec![0u32; (w + 8) * 24];
+        Canvas { px: &mut px, w: w as i32 + 8, h: 24 }.text(2, 4, "Ågjy…", 0xffffff);
+        let lit: Vec<(usize, usize)> = px.iter().enumerate().filter(|(_, &p)| p != 0).map(|(i, _)| (i % (w + 8), i / (w + 8))).collect();
+        assert!(!lit.is_empty() && lit.iter().all(|&(x, y)| (1..=w + 3).contains(&x) && (3..4 + GLYPH_H as usize + 1).contains(&y)), "{lit:?}");
+    }
 }
