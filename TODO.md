@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-21]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-27]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -113,8 +113,36 @@
   - Generate a standard freedesktop `/etc/os-release` file (`NAME="MooLux"`, `ID=moolux`, `VERSION_ID` from `VERSION`, `PRETTY_NAME="MooLux <VERSION>"`) in `scripts/build-initramfs.sh` and update `neofetch` / About page to read it.
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-21] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
-  - Once `[Q-01]`–`[Q-20]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
+- [ ] **[Q-21] Browser & Add-on Access to `~/Documents`, `~/Pictures`, `~/Desktop` & `/media` USB Drives (`moolux-desk`)**
+  - In `crates/moolux-desk/src/chromium.rs` (and `apps.rs` where isolated): for non-root user sessions, create and bind-mount `~/Documents`, `~/Pictures`, and `~/Desktop` alongside `~/Downloads` inside `/home/user`, and bind-mount `/media` (`MS_BIND | MS_REC` + `MS_SLAVE`) so file upload/open dialogs in Chromium, Chrome, Firefox, VS Code, and OnlyOffice can directly access screenshots, documents, desktop files, and hot-plugged USB drives.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-22] Physical Power Button (`KEY_POWER`), Suspend-to-RAM (`Sleep`) & Hardware Watchdog (`moolux-desk`, `moolux-init`, `fetch-kernel.sh`)**
+  - Handle `KEY_POWER` (`code == 116`) cleanly in `crates/moolux-desk/src/server.rs` (open power confirmation / clean suspend or shutdown instead of swallowing it via `EVIOCGRAB`) and add a lightweight ACPI power-button listener in `moolux-init` when running headless/CLI so pressing a PC/laptop power button shuts down cleanly.
+  - Add **Suspend / Sleep** (`echo mem > /sys/power/state`, locking the screen first when a password is set) to **Settings → Power**, the Start menu / Top Bar power menu, and a `moolux suspend` CLI subcommand.
+  - Add hardware watchdog drivers (`iTCO_wdt`, `sp5100_tco`) to `scripts/fetch-kernel.sh` and pet `/dev/watchdog` (when present) in `moolux-init` so a hung kernel/boot during an A/B trial update automatically resets back to the previous slot.
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-23] Smart File Associations (`OnlyOffice`, `VLC`, Browsers), `"Open With..."` Menu & `/bin/xdg-open` (`moolux-desk` & `moolux-sh`)**
+  - In `crates/moolux-desk/src/files.rs` (`open` & `item_menu`): route `.docx`/`.xlsx`/`.pptx`/`.odt`/`.ods`/`.odp`/`.rtf` to `OnlyOffice` when installed, video files (`.mp4`/`.mkv`/`.webm`/`.avi`/`.mov`) to `VLC` when installed, and `.html`/`.htm`/`.svg`/`.webp` to the installed browser (`Chrome` → `Chromium` → `Firefox` → `browser`), plus add an **"Open With..."** context-menu option listing compatible installed apps.
+  - Provide a `/bin/xdg-open` applet/symlink (forwarding URLs and file paths to `desk` IPC when in a desktop session) so terminal commands, `OnlyOffice`, `VS Code`, and `Antigravity` OAuth login links open seamlessly.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-24] Ventoy ISO Boot/Install Compatibility & GRUB Rescue Mode (`moolux.rescue`) (`moolux-os`, `moolux-init`, `make-iso.sh`, `fetch-kernel.sh`)**
+  - Add `loop` and `dm_mod` modules to `WANTED` in `scripts/fetch-kernel.sh`, and teach `Payload::find` in `crates/moolux-os/src/slots.rs` to locate `moolux*.iso` inside Ventoy / exFAT / NTFS / FAT32 / ext4 partitions (loop-mounting or reading the ISO image directly) when no raw `"CD001"` block device is present so `moolux install` works out of the box from Ventoy USB sticks.
+  - Add a **"MooLux Rescue / Safe Recovery"** GRUB menu entry (`moolux.rescue`) in `scripts/make-iso.sh` and installed `slots::menu` that boots straight into a root recovery console (skipping `desk`, router, and user services) with a concise recovery banner (`moolux fsck`, `moolux rollback`, `moolux restore`, network/firewall reset).
+  - *Verify:* `cargo test -p moolux-os --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-25] USB-C / USB3 Ethernet Dongles & Phone USB Tethering Drivers (`scripts/fetch-kernel.sh`)**
+  - Add USB Ethernet and smartphone USB tethering kernel modules to `WANTED` in `scripts/fetch-kernel.sh`: `r8152`, `r8153_ecm`, `ax88179_178a`, `asix`, `cdc_ether`, `cdc_ncm`, `cdc_eem`, `rndis_host`, `usbnet`, and `ipheth` (and allow hot-plugged `usb*` / `eth*` interfaces to be easily enabled via DHCP in `netctl` / Settings → Network).
+  - *Verify:* `KERNEL_FLAVOR=lts ./scripts/fetch-kernel.sh`.
+
+- [ ] **[Q-26] System-Wide mDNS (`.local`) Hostname Responder & Name Resolution (`moolux-net`)**
+  - Add lightweight pure-Rust multicast DNS (`224.0.0.251:5353`) support in `moolux-net`: announce `<hostname>.local` on active LAN/WiFi interfaces and resolve `*.local` names in MooLux networking tools / local DNS stub so machines on the LAN can reach `moolux.local` (and MooLux can reach `nas.local`, `printer.local`, etc.) without manual IP lookup.
+  - *Verify:* `cargo test -p moolux-net --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-27] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - Once `[Q-01]`–`[Q-26]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 ---
 
