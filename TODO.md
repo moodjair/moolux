@@ -14,8 +14,8 @@
 > | Checkpoint | After | Batch | Why here |
 > |---|---|---|---|
 > | **R1** | `[Q-15]` | `[Q-07]`–`[Q-15]` GUI smoothness (cursor, DnD, 60 FPS, DPMS, Alt+Tab, lock screen) | Completed (`437b144`); ready to publish & verify DRM/DPMS on the NUC. |
-> | **R2** | `[Q-23]` | `[Q-16]`–`[Q-23]` Master LTS drivers/firmware, sandbox + ArtCraft TLS fix, audio + media keys, compositor speed engine (`mmap`/`memcpy`/occlusion/60Hz), TTF fonts/thumbnails, theme + frosted blur + rounded corners, micro-animations, Wayland idle-inhibit & activation | Single `fetch-kernel.sh` pass, ArtCraft fix, fast compositor foundation & modern visual engine. |
-> | **R3** | `[Q-32]` | `[Q-24]`–`[Q-32]` Laptop touchpad, multi-monitor/rotation/fractional scaling/2-in-1, power/suspend/profiles/tasks graphs, Quick Settings/OSD/dock/Exposé, shared search popups (`Super+Space`/`V`/`.`), capture suite, multi-tab terminal, built-in apps + external/SFTP/MTP/QR storage | Full laptop & desktop daily-driver feature set (test on NUC + Lenovo Gen 9 2-in-1). |
+> | **R2** | `[Q-24]` | `[Q-16]`–`[Q-24]` Master LTS drivers/firmware, sandbox + ArtCraft TLS fix, audio crackle + mic `EBADFD` fix + Volume OSD Pill, compositor speed engine (`mmap`/`memcpy`/occlusion/60Hz), TTF fonts/thumbnails, theme + 4× Glass Squircle icons + frosted blur + rounded corners, micro-animations, Multi-Tab Terminal + font zoom, Wayland idle-inhibit & activation | Fixes every NUC R1 finding (ArtCraft, audio crackle, silent mic, Volume OSD, jagged icons, terminal tabs/zoom) in one batch. |
+> | **R3** | `[Q-32]` | `[Q-25]`–`[Q-32]` Laptop touchpad, multi-monitor/rotation/fractional scaling/2-in-1, power/suspend/profiles/tasks graphs, Quick Settings/dock/Exposé, shared search popups (`Super+Space`/`V`/`.`), capture suite, built-in apps + external/SFTP/MTP/QR storage | Full laptop & desktop daily-driver feature set (test on NUC + Lenovo Gen 9 2-in-1). |
 > | **R4** | `[Q-37]` | `[Q-33]`–`[Q-37]` Networking (mDNS, captive portal, WireGuard), tidy GRUB + Ventoy + quiet boot splash + rescue, dual-boot + laptop disk encryption, OOBE + ID/EN i18n + `LICENSE`/`README`, `/etc/os-release` + `zstd` initramfs + daily auto-update notifier | System-level networking, boot polish, installer, compliance & self-updating. |
 > | **Final** | `[Q-38]` | clean ISOs + bundle + `SHA256SUMS-7.0.0` | Public release. |
 >
@@ -113,11 +113,12 @@
   - Bridge X11 `CLIPBOARD` ↔ Wayland session clipboard bidirectionally in `apps.rs` (`X11` wrapper) and `server/proto.rs`, and allow Xwayland apps (`OnlyOffice`, `VLC`, `tn5250j`) to resize dynamically with the MooLux window instead of staying locked at `1200x700`.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-18] Always-On Browser Speaker Audio, HDMI/DP Output Selector, Hardware Media Keys & Optional UI Sounds (`moolux-sound` & `moolux-desk`)**
-  - Allow browser audio (Chromium, Chrome, Firefox via `snd-aloop`) and native apps to play to local speakers/HDMI out of the box even when no Bluetooth earbuds are paired (lightweight pure-Rust loopback bridge to the selected local ALSA PCM whenever Bluetooth A2DP is inactive).
-  - Enumerate all non-loopback playback PCMs in `crates/moolux-sound/src/lib.rs` (including HDMI/DP `pcmC*D3p`/`pcmC*D7p` lacking a hardware `Master` mixer), expose an **Output Device** selector in `sound` CLI and **Settings → Sound**, and apply software PCM volume scaling when needed.
-  - Handle keyboard and Bluetooth headset media keys (`KEY_PLAYPAUSE`, `KEY_NEXTSONG`, `KEY_PREVIOUSSONG`, `KEY_STOPCD`) in `server.rs` to control `desk play`/focused media apps, plus optional subtle synthesized UI sounds (`sounds=on|off` in Settings → Sound).
-  - *Verify:* `cargo test -p moolux-sound -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/qemu.py sound`.
+- [ ] **[Q-18] Fix Crackling Audio & Silent Mic (`EBADFD`), Always-On Browser Audio, Output/Input Selector, Volume OSD Pill & Media Keys (`moolux-sound`, `moolux-bt` & `moolux-desk`)**
+  - **Fix Silent Browser Microphone (`EBADFD os error 77` observed in `/var/log/bluetooth.log`):** call `pcm.start()` (`SNDRV_PCM_IOCTL_PREPARE`) in `Pcm::capture()` (`crates/moolux-sound/src/alsa.rs:194-201`), recover from both `EPIPE` and `EBADFD` in `Pcm::read()`, auto-call `enable_mic()` at boot/startup, and also raise zeroed `Headset Mic Boost Volume` / `Headphone Mic Boost Volume` / `Mic Boost` controls to a usable non-zero level in `enable_mic()`.
+  - **Fix Crackling Browser/Speaker Audio:** increase ALSA playback/capture buffers in `crates/moolux-sound/src/alsa.rs` (`period_size 2048`, `8 periods`, plus `sw_params` `start_threshold` so the first write never XRUNs) and `TO_BRIDGE` `dmix`/`dsnoop` in `crates/moolux-desk/src/chromium.rs` (`period_size 2048, buffer_size 16384`), stop polling `/proc/asound/card*/cable#*` on every 21 ms chunk in `crates/moolux-bt/src/bridge.rs:74` (check periodically or on error/silence), disable `snd_hda_intel` `power_save=0` when loading HDA audio, and keep browser loopback audio playing to local speakers/HDMI out of the box even when no Bluetooth earbuds are paired.
+  - **Output/Input Device Selector & Volume OSD Pill:** enumerate all non-loopback playback/capture PCMs in `moolux-sound` (including HDMI/DP `pcmC*D3p`/`pcmC*D7p` with software PCM volume scaling when no hardware `Master` mixer exists) and expose selectors in `sound` CLI and Settings → Sound. Replace stacking `self.flash("volume +5")` toasts in `crates/moolux-desk/src/server.rs:1451-1462` with a single non-stacking bottom-center **OSD Pill** (~1.2 s auto-dismiss) showing speaker/mute/brightness icon, progress bar, and actual percentage (`65%`, `Muted`).
+  - Handle keyboard and Bluetooth headset media keys (`KEY_PLAYPAUSE`, `KEY_NEXTSONG`, `KEY_PREVIOUSSONG`, `KEY_STOPCD`) in `server.rs` plus optional subtle synthesized UI sounds (`sounds=on|off` in Settings → Sound).
+  - *Verify:* `cargo test -p moolux-sound -p moolux-bt -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/qemu.py sound`.
 
 - [ ] **[Q-19] Compositor Speed & Low-CPU Engine: Persistent `mmap`, Row `memcpy`, Occlusion Culling & 60Hz Frame Pacing (`moolux-desk`)**
   - In `crates/moolux-desk/src/output.rs`: keep each `Screen`'s dumb buffer persistently mapped (instead of calling `map_dumb_buffer` ioctl + `mmap`/`munmap` on every frame in `present()`), and replace the per-pixel `to_le_bytes()` copy loop with a fast row `memcpy` slice copy when `scale == 1` and `warm.is_none()`.
@@ -133,6 +134,7 @@
   - Extract hardcoded colors in `crates/moolux-desk/src/ui.rs` into a runtime `Theme` palette (`MooLux Dark`, `MooLux Light`, `High Contrast`, plus Accent Colors: Mint, Blue, Purple, Teal, Amber) configurable live in Settings → Screen/Appearance, with configurable **Auto-Schedule** for both Night Light hours and automatic **Light (day) ↔ Dark (night)** theme switching.
   - Add rounded top window corners (`radius = 8px`), a subtle 1px highlight border around the active window, and deeper active vs. softer inactive drop shadows in `server.rs`.
   - Implement a fast 2-pass separable box blur helper in `crates/moolux-desk/src/canvas.rs` and cache the blurred wallpaper backdrop for the panel, floating dock, Start menu/App Grid, and lock screen (`session.rs`) so frosted glass looks crisp with near-zero per-frame CPU cost.
+  - **4× Supersampled Glass Squircle Icons (`crates/moolux-desk/src/ui.rs`):** replace jagged 1-bit `disc()`/`circle()` icon drawing with a cached 4× supersampled (16× MSAA box-downsampled) ARGB icon renderer styled as uniform glass squircle tiles (soft vertical gradient, 1px top specular rim highlight, subtle inner symbol drop shadow) so icons are razor-smooth at `20px`, `32px`, `40px`, and `64px`; for installed Debian add-ons (`chrome`, `chromium`, `firefox`, `vscode`, `onlyoffice`, `vlc`, `artcraft`), prefer downsampled native high-res PNG icons from `/usr/share/icons/hicolor/` when present.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-22] Event-Driven Micro-Animations, Smooth Pixel Scrolling & Instant Launch Feedback (`moolux-desk`)**
@@ -141,52 +143,52 @@
   - Show immediate (<50 ms) launch feedback (pulsing dock/taskbar indicator or busy cursor cleared when the new toplevel maps) when launching heavy add-ons (Chromium, Firefox, VS Code, OnlyOffice, ArtCraft).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-23] Wayland Protocols (`zwp_idle_inhibit_manager_v1` & `xdg_activation_v1`) + Keep-Awake Toggle (`moolux-desk`)**
+- [ ] **[Q-23] Linux Mint-Style Multi-Tab Terminal (`Ctrl+Shift+T`, `[+]` Tab Bar, Context Menu, Find & Zoom) (`moolux-desk`)**
+  - Refactor `crates/moolux-desk/src/term.rs` from a single PTY into `tabs: Vec<Tab>` + `active: usize`, and extend `trait App` in `crates/moolux-desk/src/app.rs` with `fn fds(&self) -> Vec<RawFd> { self.fd().into_iter().collect() }` (polling all returned FDs with `O_NONBLOCK` on PTY masters) so background tabs continuously drain output, answer queries, track unread activity/bell dots, and close individually on shell exit.
+  - Render a slim top tab bar (`TAB_H = 28`, matching `files.rs` `ui::ACCENT` active tab style) with dynamic OSC/cwd titles, per-tab `[×]` (plus middle-click close), always-visible **`[+]` New Tab** button, and `TIOCSWINSZ` resize propagation across all tabs.
+  - Add Linux Mint shortcuts & mouse UX: `Ctrl+Shift+T` (new tab inheriting `/proc/<child_pid>/cwd`), `Ctrl+Shift+W` (close tab), `Ctrl+Shift+N` (new window in cwd), `Ctrl+PageUp/PageDown`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Alt+1`..`Alt+9`, right-click context menu (`Copy`, `Paste`, `New Tab`, `New Window`, `Find...`, `Clear Scrollback`), middle-click paste, `Ctrl+Shift+F` inline scrollback search, and `Ctrl++`/`Ctrl+-`/`Ctrl+0` (`Ctrl+Scroll`) zoom.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (with unit tests for tab lifecycle, cwd helper, and scrollback search).
+
+- [ ] **[Q-24] Wayland Protocols (`zwp_idle_inhibit_manager_v1` & `xdg_activation_v1`) + Keep-Awake Toggle (`moolux-desk`)**
   - Implement `zwp_idle_inhibit_manager_v1` / `zwp_idle_inhibitor_v1` in `crates/moolux-desk/src/server/proto.rs` and `server.rs` so video players (Chromium, Firefox, VLC) and presentations automatically prevent idle screen lock and DPMS blanking while active, plus a manual **Keep Awake (Caffeine)** toggle.
   - Implement `xdg_activation_v1` in `server/proto.rs` and `server.rs` so clicking links from Terminal/VS Code/Antigravity or invoking an already-open single-instance app raises and focuses the target window automatically.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-24] Fix Laptop I2C Precision Touchpad Detection & Multi-Touch Gestures (`moolux-desk`)**
+- [ ] **[Q-25] Fix Laptop I2C Precision Touchpad Detection & Multi-Touch Gestures (`moolux-desk`)**
   - Fix `is_touch()` in `crates/moolux-desk/src/input.rs` (line 84): only treat devices with `INPUT_PROP_DIRECT` (bit 1) — or `EV_ABS` without `INPUT_PROP_POINTER` (bit 0) and without `BTN_TOOL_FINGER` — as direct touchscreens; classify `INPUT_PROP_POINTER` + `EV_ABS`/`BTN_TOUCH` devices (modern laptop I2C precision touchpads) as **Touchpads** emitting relative pointer deltas (`dx`/`dy`).
   - Implement multi-touch touchpad ergonomics (`ABS_MT_SLOT` / `BTN_TOOL_DOUBLETAP` + Settings toggles): 1-finger tap-to-click, 2-finger tap right-click, smooth 2-finger vertical/horizontal scrolling, natural scrolling toggle, pointer speed/acceleration, and disable-while-typing (DWT) palm rejection.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (with unit tests for touchscreen vs. I2C precision touchpad `input_event` streams).
 
-- [ ] **[Q-25] Multi-Monitor, Fractional Scaling (`125%`/`150%`/`175%`), Screen Rotation & 2-in-1 Convertible Support (`moolux-desk`)**
+- [ ] **[Q-26] Multi-Monitor, Fractional Scaling (`125%`/`150%`/`175%`), Screen Rotation & 2-in-1 Convertible Support (`moolux-desk`)**
   - Extend `crates/moolux-desk/src/output.rs`, `settings.rs`, and `server/proto.rs` (on top of `[Q-19]`) in one clean display pass:
     - **Multi-Monitor:** detect multiple connected DRM outputs (internal panel + external HDMI/USB-C DP), hotplug events, and **Mirror** / **Extend** layouts.
     - **Fractional Scaling:** support `125%`, `150%`, and `175%` alongside `100%`/`200%` and advertise `wp_fractional_scale_manager_v1` + `wp_viewporter` for sharp rendering on 13"–14" HiDPI laptops (Lenovo Gen 9 2-in-1).
     - **2-in-1 & Rotation:** screen rotation (`0°`/`90°`/`180°`/`270°` + accelerometer auto-rotate in tablet mode) with matching touch/stylus coordinate transforms, `SW_TABLET_MODE` (auto tablet/OSK readiness), `SW_LID` (lock + suspend on lid close; auto-suspend on critical battery <5%), and active stylus (`BTN_TOOL_PEN`/`BTN_STYLUS` with touch palm rejection).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-26] Power Management (`KEY_POWER`, Suspend, Watchdog, Power Profiles) & `desk tasks` Live Sparklines/Thermal (`moolux-desk` & `moolux-init`)**
+- [ ] **[Q-27] Power Management (`KEY_POWER`, Suspend, Watchdog, Power Profiles) & `desk tasks` Live Sparklines/Thermal (`moolux-desk` & `moolux-init`)**
   - Handle `KEY_POWER` (`code == 116`) in `server.rs` (power confirmation / suspend / shutdown) and in headless `moolux-init`, add **Suspend / Sleep** (`echo mem > /sys/power/state`, locking first when a password is set) to Settings → Power, power menu, and `moolux suspend`, and pet `/dev/watchdog` (when present) in `moolux-init` for safe A/B trial resets.
   - Read/switch Linux **Power Profiles** (`Power Saver` / `Balanced` / `Performance`) via `/sys/firmware/acpi/platform_profile` and `cpufreq/energy_performance_preference`.
   - Enhance `crates/moolux-desk/src/tasks.rs` with lightweight real-time sparkline graphs for CPU%, RAM%, Network RX/TX, and CPU temperature (`/sys/class/thermal` / `hwmon`).
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-27] Unified Quick Settings Grid, OSD Pill, Pin/Intellihide Dock, Window Exposé & Smart Window Placement (`moolux-desk`)**
+- [ ] **[Q-28] Unified Quick Settings Grid, OSD Pill, Pin/Intellihide Dock, Window Exposé & Smart Window Placement (`moolux-desk`)**
   - Combine quick toggles (Wi-Fi, Bluetooth, Night Light, Dark/Light theme, Power Profile, Keep Awake, Do Not Disturb) plus Volume/Brightness sliders into one clean **Quick Settings** panel popup (`server.rs` / `panel.rs`), and render a floating bottom-center **OSD Pill** (~1.2 s auto-dismiss) when Volume, Mute, Brightness, or Caps Lock changes.
   - Upgrade Dock/Taskbar (`server/shell.rs`): right-click **Pin to Dock / Unpin**, drag-to-reorder pinned icons, and **Intellihide / Auto-Hide Dock** (`dock_hide=never|intellihide|always`) for `modern` layout.
   - Add **Window Exposé / Overview** (`Super+Tab` or top-left hot corner showing live scaled thumbnails of open windows) and **Smart Window Placement** (cascade offset + remember last native app sizes in `~/.desk.conf`).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-28] Shared Floating Search Popups: Quick Launcher (`Super+Space`), Clipboard History (`Super+V`) & Emoji/Symbol Picker (`Super+.`) (`moolux-desk`)**
+- [ ] **[Q-29] Shared Floating Search Popups: Quick Launcher (`Super+Space`), Clipboard History (`Super+V`) & Emoji/Symbol Picker (`Super+.`) (`moolux-desk`)**
   - Build one reusable centered floating searchable popup widget in `crates/moolux-desk/src/server/` powering:
     - **Quick Launcher (`Super+Space` / `Alt+Space`)**: instant fuzzy app search, inline math (`= 25000*12`), recent files, and quick system actions (`lock`, `sleep`, `reboot`, `poweroff`).
     - **Clipboard History (`Super+V`)**: backed by `server/cliphist.rs` to re-copy/paste prior clipboard entries.
     - **Emoji & Symbol Picker (`Super+.`)**: searchable common symbols (`✓`, `×`, `→`, `•`, `°`, `±`, `€`, `£`, `¥`) and popular emoji categories.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-29] Screen Capture Suite: Interactive Region Screenshot (`Shift+PrintScreen`) & Screen Recorder (`Ctrl+Alt+Shift+R`) (`moolux-desk`)**
+- [ ] **[Q-30] Screen Capture Suite: Interactive Region Screenshot (`Shift+PrintScreen`) & Screen Recorder (`Ctrl+Alt+Shift+R`) (`moolux-desk`)**
   - Upgrade `Shift+PrintScreen` in `server.rs` and `screenshot.rs` to an interactive dimmed-screen drag-box overlay with crosshair cursor, live `W×H` badge, `Esc` cancel, and instant save + `image/png` clipboard copy on release.
   - Add a lightweight built-in screen recorder (`Ctrl+Alt+Shift+R` start/stop, saving to `~/Videos/recording-YYYYMMDD-HHMMSS.avi` or `.webm`/MJPEG with a blinking red recording dot + elapsed timer in the panel).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [ ] **[Q-30] Linux Mint-Style Multi-Tab Terminal (`Ctrl+Shift+T`, `[+]` Tab Bar, Context Menu, Find & Zoom) (`moolux-desk`)**
-  - Refactor `crates/moolux-desk/src/term.rs` from a single PTY into `tabs: Vec<Tab>` + `active: usize`, and extend `trait App` in `crates/moolux-desk/src/app.rs` with `fn fds(&self) -> Vec<RawFd> { self.fd().into_iter().collect() }` (polling all returned FDs with `O_NONBLOCK` on PTY masters) so background tabs continuously drain output, answer queries, track unread activity/bell dots, and close individually on shell exit.
-  - Render a slim top tab bar (`TAB_H = 28`, matching `files.rs` `ui::ACCENT` active tab style) with dynamic OSC/cwd titles, per-tab `[×]` (plus middle-click close), always-visible **`[+]` New Tab** button, and `TIOCSWINSZ` resize propagation across all tabs.
-  - Add Linux Mint shortcuts & mouse UX: `Ctrl+Shift+T` (new tab inheriting `/proc/<child_pid>/cwd`), `Ctrl+Shift+W` (close tab), `Ctrl+Shift+N` (new window in cwd), `Ctrl+PageUp/PageDown`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Alt+1`..`Alt+9`, right-click context menu (`Copy`, `Paste`, `New Tab`, `New Window`, `Find...`, `Clear Scrollback`), middle-click paste, `Ctrl+Shift+F` inline scrollback search, and `Ctrl++`/`Ctrl+-`/`Ctrl+0` (`Ctrl+Scroll`) zoom.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (with unit tests for tab lifecycle, cwd helper, and scrollback search).
 
 - [ ] **[Q-31] Built-in Daily Apps & Smart File Associations (`desk edit`, `desk view`, `desk files` Quick Look & `/bin/xdg-open`) (`moolux-desk` & `moolux-sh`)**
   - `crates/moolux-desk/src/editor.rs`: multi-tab editing (`Ctrl+T`/`Ctrl+W`), line numbers gutter, and lightweight syntax highlighting (`.rs`, `.sh`, `.py`, `.json`, `.toml`, `.yaml`, `.md`, `.conf`).
