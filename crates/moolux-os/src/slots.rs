@@ -286,9 +286,10 @@ if [ \"$slot\" = \"b\" ]; then set prev_slot=a; else set prev_slot=b; fi
     if has_other {
         out.push_str("# If the chosen entry cannot even be loaded, boot the previous slot.\nset fallback=1\n");
     }
-    out.push_str(&entry("", "MooLux OS", "$slot", " quiet loglevel=3"));
+    let quiet = if serial { "" } else { " quiet loglevel=3" };
+    out.push_str(&entry("", "MooLux OS", "$slot", quiet));
     if has_other {
-        out.push_str(&entry("", "MooLux OS (previous version)", "$prev_slot", " quiet loglevel=3"));
+        out.push_str(&entry("", "MooLux OS (previous version)", "$prev_slot", quiet));
     }
     out.push_str("submenu \"Advanced options\" {\n");
     out.push_str(&entry("    ", "MooLux OS (safe graphics, no video driver)", "$slot", " nomodeset"));

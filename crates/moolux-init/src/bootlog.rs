@@ -19,11 +19,19 @@ fn rotate_if_large(path: &std::path::Path, limit: u64) {
 }
 
 fn rotate_logs_in(dir: &std::path::Path, limit: u64) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
-        if name.ends_with(".log") && !matches!(name, "kernel.log" | "kernel.prev.log") && p.is_file() {
+    for name in [
+        "wifi.log",
+        "update.log",
+        "svcd.log",
+        "bluetooth.log",
+        "sshd.log",
+        "router.log",
+        "mdns.log",
+        "boot.log",
+        "disk.log",
+    ] {
+        let p = dir.join(name);
+        if p.is_file() {
             rotate_if_large(&p, limit);
         }
     }
