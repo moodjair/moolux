@@ -7,8 +7,27 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const KERNEL: &str = "/var/log/kernel.log";
 const PREVIOUS: &str = "/var/log/kernel.prev.log";
+const MAX_LOG_BYTES: u64 = 2 << 20;
 /// Logs that grow across boots and get a marker.
 const MARKED: [&str; 4] = ["/var/log/wifi.log", "/var/log/update.log", "/var/log/svcd.log", "/var/log/bluetooth.log"];
+
+fn rotate_if_large(path: &std::path::Path, limit: u64) {
+    if fs::metadata(path).is_ok_and(|m| m.len() > limit) {
+        let rotated = format!("{}.1", path.display());
+        let _ = fs::rename(path, rotated);
+    }
+}
+
+fn rotate_logs_in(dir: &std::path::Path, limit: u64) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
+        if name.ends_with(".log") && !matches!(name, "kernel.log" | "kernel.prev.log") && p.is_file() {
+            rotate_if_large(&p, limit);
+        }
+    }
+}
 
 pub struct BootLog {
     started: Instant,
@@ -35,6 +54,7 @@ impl BootLog {
     /// Once /var/log is in place.
     pub fn begin() -> BootLog {
         let _ = fs::create_dir_all("/var/log");
+        rotate_logs_in(std::path::Path::new("/var/log"), MAX_LOG_BYTES);
         if fs::metadata(KERNEL).is_ok() {
             let _ = fs::rename(KERNEL, PREVIOUS);
         }
@@ -64,5 +84,27 @@ impl BootLog {
         if fs::write(&temporary, &buf[..n as usize]).is_ok() {
             let _ = fs::rename(temporary, KERNEL);
         }
+        rotate_logs_in(std::path::Path::new("/var/log"), MAX_LOG_BYTES);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_log_rotates_to_dot_one_and_skips_kernel_log() {
+        let dir = std::env::temp_dir().join(format!("moolux-logrot-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let bt = dir.join("bluetooth.log");
+        let kern = dir.join("kernel.log");
+        fs::write(&bt, vec![b'x'; 128]).unwrap();
+        fs::write(&kern, vec![b'k'; 128]).unwrap();
+        rotate_logs_in(&dir, 64);
+        assert!(!bt.exists());
+        assert_eq!(fs::metadata(dir.join("bluetooth.log.1")).unwrap().len(), 128);
+        assert!(kern.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

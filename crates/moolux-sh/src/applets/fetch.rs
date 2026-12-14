@@ -14,7 +14,7 @@ const COW: [&str; 12] = [
     r" *  /\---/\             ",
     r"    ~~   ~~             ",
     r"                        ",
-    r"   M o o R u s t        ",
+    r"   M o o L u x          ",
     r"   100% Rust userspace  ",
     r"                        ",
     r"                        ",
@@ -143,8 +143,9 @@ pub fn neofetch(args: &[String]) -> Result<i32, String> {
     let title = format!("{}@{}", user, host());
     let product = [first_line("/sys/class/dmi/id/sys_vendor"), first_line("/sys/class/dmi/id/product_name")].join(" ").trim().to_string();
     let edition = if std::path::Path::new("/bin/desk").exists() { "MooLux" } else { "MooLux CLI" };
+    let os_pretty = os_release_pretty(&read("/etc/os-release")).unwrap_or_else(|| format!("{} {}", edition, VERSION.trim()));
     let mut lines: Vec<(String, String)> = vec![
-        ("OS".into(), format!("{} {} x86_64", edition, VERSION.trim())),
+        ("OS".into(), format!("{} x86_64", os_pretty)),
         ("Host".into(), if product.is_empty() { "unknown".into() } else { product }),
         ("Kernel".into(), first_line("/proc/sys/kernel/osrelease")),
         ("Uptime".into(), uptime()),
@@ -179,8 +180,22 @@ pub fn neofetch(args: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
+fn os_release_pretty(text: &str) -> Option<String> {
+    let raw = text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME="))?.trim();
+    let unquoted = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(raw).trim();
+    (!unquoted.is_empty()).then(|| unquoted.to_string())
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_os_release_pretty_name() {
+        assert_eq!(os_release_pretty("NAME=\"MooLux\"\nPRETTY_NAME=\"MooLux 7.0.0\"\n").as_deref(), Some("MooLux 7.0.0"));
+        assert_eq!(os_release_pretty("ID=moolux\n"), None);
+    }
+
     #[test]
     fn cow_lines_line_up() {
         assert!(super::COW.iter().all(|l| l.len() == super::COW[0].len()));

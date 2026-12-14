@@ -11,7 +11,7 @@
 //! `/run/moolux/update.progress` and `/var/log/update.last`.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -217,6 +217,7 @@ impl Progress {
     }
 
     /// `phase percent text`, replaced in one step so that a reader never sees half.
+    /// Also prints live terminal progress when stdout is a TTY.
     fn set(&self, phase: &str, percent: u32, text: &str) {
         if let Some(dir) = self.0.parent() {
             let _ = fs::create_dir_all(dir);
@@ -224,6 +225,18 @@ impl Progress {
         let temp = self.0.with_extension("new");
         if fs::write(&temp, format!("{} {} {}\n", phase, percent, text)).is_ok() {
             let _ = fs::rename(&temp, &self.0);
+        }
+        if io::stdout().is_terminal() {
+            if phase == "downloading" {
+                let filled = ((percent.min(100) as usize) * 20) / 100;
+                let bar = format!("{}{}", "#".repeat(filled), "-".repeat(20 - filled));
+                print!("\r[update] {} [{}] {:>3}% ({})   ", phase, bar, percent.min(100), text);
+                let _ = io::stdout().flush();
+            } else if matches!(phase, "verifying" | "writing") {
+                println!("\r[update] {}: {}                              ", phase, text);
+            } else if matches!(phase, "done" | "failed") {
+                println!();
+            }
         }
     }
 }
@@ -314,14 +327,30 @@ fn fetch(
     Ok(format!("{} is ready in slot {}; restart to try it (the old version returns by itself if it does not come up)", manifest.release.show(), slot))
 }
 
-/// `moolux update apply [SOURCE]`: for Settings and for scripts.
+fn parse_apply_args(args: &[String]) -> Result<(bool, Option<&str>), String> {
+    let mut reboot = false;
+    let mut source = None;
+    for a in args {
+        if a == "--reboot" {
+            reboot = true;
+        } else if source.is_none() {
+            source = Some(a.as_str());
+        } else {
+            return Err("usage: moolux update apply [--reboot] [SOURCE]".into());
+        }
+    }
+    Ok((reboot, source))
+}
+
+/// `moolux update apply [--reboot] [SOURCE]`: for Settings and for scripts.
 pub fn apply(args: &[String]) -> Result<(), String> {
+    let (reboot, source_arg) = parse_apply_args(args)?;
     let progress = Progress::system();
     let result = (|| {
         let key = slots::pinned_key().ok_or("this system has no update key built in, so it cannot trust an update source; install a signed file instead")?;
         progress.set("checking", 0, "reading the update source");
         slots::can_stage()?;
-        let (source, manifest) = best(configured(args.first().map(String::as_str))?, &key)?;
+        let (source, manifest) = best(configured(source_arg)?, &key)?;
         fetch(&source, &manifest, &key, Release::running().as_ref(), &progress, &mut |p| slots::stage(p).map(String::from))
     })();
     match &result {
@@ -329,6 +358,9 @@ pub fn apply(args: &[String]) -> Result<(), String> {
             progress.set("done", 100, text);
             let _ = fs::write(LAST, format!("ok {}\n", text));
             say(&format!("[update] {}", text));
+            if reboot {
+                slots::reboot_soon()?;
+            }
         }
         Err(e) => {
             progress.set("failed", 0, e);
@@ -539,5 +571,15 @@ mod tests {
         fs::write(&mounts, "/dev/sda1 / ext4 rw 0 0\n/dev/sdb1 /media/NOT\\040HERE vfat rw 0 0\n").unwrap();
         assert!(stick_sources(&mounts).is_empty());
         let _ = fs::remove_file(&mounts);
+    }
+
+    #[test]
+    fn apply_parses_reboot_and_optional_source() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        assert_eq!(parse_apply_args(&s(&[])), Ok((false, None)));
+        assert_eq!(parse_apply_args(&s(&["--reboot"])), Ok((true, None)));
+        assert_eq!(parse_apply_args(&s(&["usb", "--reboot"])), Ok((true, Some("usb"))));
+        assert_eq!(parse_apply_args(&s(&["--reboot", "https://example.org"])), Ok((true, Some("https://example.org"))));
+        assert!(parse_apply_args(&s(&["a", "b"])).is_err());
     }
 }
