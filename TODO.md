@@ -170,8 +170,8 @@
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-27] Power Management (`KEY_POWER`, Suspend, Watchdog, Power Profiles) & `desk tasks` Live Sparklines/Thermal (`moolux-desk` & `moolux-init`)**
-  - Handle `KEY_POWER` (`code == 116`) in `server.rs` (power confirmation / suspend / shutdown) and in headless `moolux-init`, add **Suspend / Sleep** (`echo mem > /sys/power/state`, locking first when a password is set) to Settings → Power, power menu, and `moolux suspend`, and pet `/dev/watchdog` (when present) in `moolux-init` for safe A/B trial resets.
-  - Read/switch Linux **Power Profiles** (`Power Saver` / `Balanced` / `Performance`) via `/sys/firmware/acpi/platform_profile` and `cpufreq/energy_performance_preference`.
+  - *(Already done in `moolux-init` & `moolux-os`: headless `KEY_POWER` + `SW_LID` listener & `/dev/watchdog` keepalive/disarm in `moolux-init/src/power.rs`, `moolux suspend`, and `moolux power [performance|balanced|power-saver]` in `moolux-os/src/power.rs`.)*
+  - Handle `KEY_POWER` (`code == 116`) in `server.rs` (power confirmation / suspend / shutdown), add **Suspend / Sleep** button to Settings → Power & power menu, and add Power Profile selector in Settings → Power.
   - Enhance `crates/moolux-desk/src/tasks.rs` with lightweight real-time sparkline graphs for CPU%, RAM%, Network RX/TX, and CPU temperature (`/sys/class/thermal` / `hwmon`).
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
 
@@ -194,20 +194,20 @@
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-31] Built-in Daily Apps & Smart File Associations (`desk edit`, `desk view`, `desk files` Quick Look & `/bin/xdg-open`) (`moolux-desk` & `moolux-sh`)**
+  - *(Already done in `moolux-picture` & `moolux-sh`: pure-Rust GIF/BMP/PPM decoders in `moolux-picture` and `/bin/xdg-open` applet in `moolux-sh`.)*
   - `crates/moolux-desk/src/editor.rs`: multi-tab editing (`Ctrl+T`/`Ctrl+W`), line numbers gutter, and lightweight syntax highlighting (`.rs`, `.sh`, `.py`, `.json`, `.toml`, `.yaml`, `.md`, `.conf`).
-  - `crates/moolux-desk/src/viewer.rs` (and `moolux-picture`): WebP and GIF decoding alongside PNG/JPEG, 90° rotation, Fit-to-Window / 1:1 zoom toggle, and resolution/size overlay.
+  - `crates/moolux-desk/src/viewer.rs`: WebP decoding alongside PNG/JPEG/GIF/BMP/PPM, 90° rotation, Fit-to-Window / 1:1 zoom toggle, and resolution/size overlay.
   - `crates/moolux-desk/src/files.rs`: macOS-style **Quick Look** (`Spacebar` instant preview popup for images, text, PDF), smart file associations (`.docx`/`.xlsx`/`.pptx`/`.odt` → `OnlyOffice`, videos → `VLC`, `.html`/`.svg`/`.webp` → installed browser), **"Open With..."** context menu, and `/bin/xdg-open` applet forwarding URLs/paths to `desk` IPC.
   - *Verify:* `cargo test -p moolux-desk -p moolux-picture --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-32] External & Network Storage in `desk files`: `exFAT`/`NTFS` Auto-Mount, Android MTP, SFTP Drives & Wi-Fi QR Share (`moolux-desk` & `moolux-os`)**
-  - Extend USB auto-mount in `crates/moolux-desk/src/media.rs` (and `moolux-os/src/disk.rs`) to mount `exfat` and `ntfs3` volumes safely with UTF-8 filenames and user ownership alongside `vfat`/`ext4`, and add a clickable **[⏏ Eject]** button in the `desk files` sidebar & panel USB indicator (`sync` + `umount` + *"Safe to remove USB drive"* notification).
-  - Add pure-Rust USB **MTP** device access (via `/dev/bus/usb/*` bulk ioctls) so connected Android phones appear in the `desk files` sidebar.
-  - Add **"Connect to Server" (`sftp://user@host[:port]/path`)** in `desk files` (reusing MooLux's pure-Rust SFTP client) and right-click **"Share on Wi-Fi (QR Code)"** (ephemeral LAN HTTP server + scannable pure-Rust QR popup for wireless phone downloads).
+  - *(Already done in `moolux-os`: `mount_external` for `exfat`/`ntfs3`/`vfat`/`ext4` + `eject` in `disk.rs`, pure-Rust USB MTP client `moolux mtp` in `mtp.rs`, and LAN HTTP/QR share `moolux share` in `share.rs`.)*
+  - Expose clickable **[⏏ Eject]**, Android MTP sidebar entries, **"Connect to Server" (`sftp://user@host[:port]/path`)**, and right-click **"Share on Wi-Fi (QR Code)"** in `crates/moolux-desk/src/files.rs` & `media.rs`.
   - *Verify:* `cargo test -p moolux-desk -p moolux-os --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-33] Networking Suite: System-Wide mDNS (`.local`), Captive Portal Detection & Built-in WireGuard VPN (`moolux-net`, `moolux-wifi` & `moolux-desk`)**
-  - *(Already done in `moolux-net` & `moolux-wifi`: `mdns.rs` `.local` responder/resolver + `diag.rs` integration, `wg.rs` WireGuard `.conf` parser + Generic Netlink `netctl wg up|down|status`, and `portal.rs` captive portal HTTP probe writing `/run/wifi.portal` in `wifi daemon`.)*
-  - Add `moolux-desk` GUI integration: clickable **"Sign in to Wi-Fi network"** notification when `/run/wifi.portal` exists (opens portal URL in default browser), **Import `.conf`** & **VPN On/Off** toggle in Settings → Network and Quick Settings, GUI **DHCP / Static IP / Gateway / Custom DNS** (`1.1.1.1`, `8.8.8.8`) fields in Settings → Network (`network.rs` / `settings.rs`), auto-start `netctl mdns` on boot, and allow hot-plugged USB Ethernet/tethering `usb*`/`eth*` interfaces to enable DHCP easily.
+  - *(Already done in `moolux-net`, `moolux-wifi` & `moolux-init`: `mdns.rs` `.local` responder/resolver + `diag.rs` integration, auto-start `netctl mdns` in `moolux-init`, `wg.rs` WireGuard `.conf` parser + Generic Netlink `netctl wg up|down|status`, and `portal.rs` captive portal HTTP probe writing `/run/wifi.portal` in `wifi daemon`.)*
+  - Add `moolux-desk` GUI integration: clickable **"Sign in to Wi-Fi network"** notification when `/run/wifi.portal` exists (opens portal URL in default browser), **Import `.conf`** & **VPN On/Off** toggle in Settings → Network and Quick Settings, GUI **DHCP / Static IP / Gateway / Custom DNS** (`1.1.1.1`, `8.8.8.8`) fields in Settings → Network (`network.rs` / `settings.rs`), and allow hot-plugged USB Ethernet/tethering `usb*`/`eth*` interfaces to enable DHCP easily.
   - *Verify:* `cargo test -p moolux-net -p moolux-wifi -p moolux-desk --target x86_64-unknown-linux-musl`.
 
 - [x] **[Q-34] Tidy GRUB Boot Menu, Ventoy Compatibility, Quiet Pure-Rust Boot Splash & Rescue Mode (`moolux-os`, `moolux-init` & `make-iso.sh`)**
@@ -221,28 +221,25 @@
   - *Verify:* `cargo test -p moolux-os -p moolux-init -p moolux-desk --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-36] First-Boot Welcome Wizard (OOBE), Bahasa Indonesia / English UI (`i18n`), `LICENSE` Compliance & Public Landing `README.md`**
-  - *(Already done: root `LICENSE` and `THIRD_PARTY_LICENSES.md`.)*
+  - *(Already done: root `LICENSE`, `THIRD_PARTY_LICENSES.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, and public landing `README.md` + `docs/MANUAL.md`.)*
   - Add a friendly **First-Boot Welcome Wizard** (`desk welcome`, shown once on first live/installed boot) guiding users through **Language (Bahasa Indonesia / English)**, Keyboard layout, WiFi, Desktop Layout (Classic vs. Modern), Theme (Dark/Light), and *"Try MooLux"* vs. *"Install MooLux"*, backed by a lightweight `i18n` string table (`lang=id|en`).
-  - Reorganize `README.md` into a concise public landing page (moving deep manuals to `docs/`).
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-37] OS Packaging & Self-Updating: `/etc/os-release`, `zstd` Initramfs Compression, Official Update Channel & Daily Update Notifier (`build-initramfs.sh`, `moolux-os` & `moolux-desk`)**
-  - *(Already done: CLI progress bar & `--reboot` in `moolux-os/src/updater.rs`, 2 MiB log rotation in `moolux-init/src/bootlog.rs`, `/etc/os-release` + `MooLux` cow label in `fetch.rs` & `build-initramfs.sh`, and default `/etc/update.conf` in `build-initramfs.sh`.)*
-  - In `scripts/build-initramfs.sh`: switch initramfs compression from `gzip -9` to `zstd` if Alpine's kernel supports `CONFIG_RD_ZSTD=y` (clean fallback to `gzip -9`).
-  - Add a lightweight daily background update check (zero traffic when offline or `source=off`) posting a non-intrusive **"MooLux Update Available"** notification + panel badge linking directly to **Settings → Update** (`Check` / `Install` / `Restart`), plus repeated identical error rate-limiting (`"repeated N times"`) in `bt daemon` / `wifi daemon`.
+  - *(Already done: `zstd` initramfs compression in `scripts/build-initramfs.sh`, CLI progress bar & `--reboot` + `update check --cache` (`/run/moolux.update`) in `moolux-os/src/updater.rs`, 2 MiB log rotation in `moolux-init/src/bootlog.rs`, `/etc/os-release` + `MooLux` cow label in `fetch.rs` & `build-initramfs.sh`, default `/etc/update.conf`, and `"repeated N times"` rate-limiting in `bt daemon` & `wifi daemon`.)*
+  - Add a lightweight daily background timer calling `moolux update check --cache` and posting a non-intrusive **"MooLux Update Available"** notification + panel badge in `moolux-desk` linking directly to **Settings → Update** (`Check` / `Install` / `Restart`).
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` and QEMU boot test (`python3 tests/qemu.py`).
 
 - [ ] **[Q-38] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
   - Once `[Q-01]`–`[Q-37]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 - [ ] **[Q-39] Daily-Driver Hardware Polish: Night Light (DRM Gamma LUT), Battery Conservation Mode (80%) & Camera/Mic Privacy Indicator (`moolux-desk` & `moolux-os`)**
-  - Add zero-CPU **Night Light / Blue-Light Filter** via `DRM_IOCTL_MODE_SETGAMMA` (warm 3500K–4500K LUT + sunset/manual toggle in Quick Settings & Settings → Display).
-  - Add **Battery Conservation Mode** (`moolux battery limit 80` writing `/sys/class/power_supply/BAT*/charge_control_end_threshold` for Lenovo/ThinkPad/IdeaPad & supported laptops + Settings → Power toggle).
-  - Add panel **Camera & Mic Privacy Indicator** (small green/orange dot when `/dev/video*` or ALSA capture is active) plus `rfkill` Airplane Mode / hardware kill-switch indicator.
+  - *(Already done in `moolux-os`: `moolux battery limit <20..100>` and `moolux privacy [--json]` in `power.rs`.)*
+  - Add zero-CPU **Night Light / Blue-Light Filter** via `DRM_IOCTL_MODE_SETGAMMA`, Settings → Power battery 80% toggle, and panel **Camera & Mic Privacy Indicator** + `rfkill` status in `moolux-desk`.
 
 - [ ] **[Q-40] Wireless Printing (Pure-Rust IPP Everywhere / AirPrint) & 1-Click Firewall Profiles (`Home` vs `Public Wi-Fi`) (`moolux-net`, `moolux-os` & `moolux-desk`)**
-  - Add a pure-Rust **IPP Everywhere / AirPrint** client (`moolux print`) discovering LAN printers via mDNS (`_ipp._tcp.local`) and sending PDFs over HTTP POST without CUPS, with a Settings → Printers UI.
-  - Add 1-click **Firewall Profiles** (`Home/Office` allowing LAN SSH/mDNS/share vs `Public Wi-Fi` blocking all incoming connections) in `netctl firewall profile <home|public>` and Quick Settings / Settings → Network.
+  - *(Already done in `moolux-os` & `moolux-net`: pure-Rust `moolux print` (`discover` + IPP/2.0 `Print-Job`) in `print.rs` and `netctl firewall profile <home|public>` in `firewall.rs`.)*
+  - Add Settings → Printers UI and Quick Settings / Settings → Network **Home / Public Wi-Fi** firewall toggle in `moolux-desk`.
 
 - [ ] **[Q-41] Desktop Ergonomics: Trash / Recycle Bin, UI Font Size Slider & Startup Apps / Multi-User Login (`moolux-desk`)**
   - Add `~/.local/share/Trash` support in `desk files` (`Delete` moves to Trash with *Restore* & *Empty Trash*; `Shift+Delete` deletes permanently).
@@ -250,22 +247,19 @@
   - Add a **Startup Apps** manager in Settings and support standard non-root user login + ephemeral **Guest Session** at the lock/login screen.
 
 - [ ] **[Q-42] Laptop `Fn` Polish (`KEY_MICMUTE` + LED, Keyboard Backlight, `CapsLock` OSD) & Two-Way Wi-Fi Drop (`moolux-desk` & `moolux-os`)**
-  - Support `/sys/class/leds/*::kbd_backlight`, hardware `KEY_MICMUTE` toggle + mic-mute LED, and brief `CapsLock`/`NumLock` OSD pills.
-  - Extend `moolux share --receive [DIR]` (and `desk files` *"Receive over Wi-Fi"*) with an HTTP upload page + QR code so phones can send files or text snippets straight to `~/Downloads`.
+  - *(Already done in `moolux-os`: `moolux kbd-backlight` in `power.rs` and `moolux share --receive [DIR]` HTTP multipart upload + QR in `share.rs`.)*
+  - Add `KEY_MICMUTE` + mic-mute LED, `CapsLock`/`NumLock` OSD pills, keyboard backlight slider, and `desk files` *"Receive over Wi-Fi"* popup in `moolux-desk`.
 
-- [ ] **[Q-43] Hardware Sensors, Wake-on-LAN & Scheduled Auto-Updates (`moolux-os` & `moolux-net`)**
-  - Add `moolux sensors` reading CPU/NVMe/GPU temperatures and fan RPM from `/sys/class/hwmon/*` & `/sys/class/thermal/*` (also feeding `desk tasks` thermal display).
-  - Add pure-Rust Wake-on-LAN (`netctl wol <MAC>`) sending UDP magic packets to wake LAN hosts.
-  - Add `moolux update auto on|off` for 24/7 NUC/router appliances to automatically download & stage verified A/B updates during off-peak hours (protected by automatic rollback).
+- [x] **[Q-43] Hardware Sensors, Wake-on-LAN & Scheduled Auto-Updates (`moolux-os` & `moolux-net`)**
+  - *(Done: `moolux sensors [--json]` in `moolux-os/src/sensors.rs`, `netctl wol <MAC>` in `moolux-net/src/wol.rs`, and `moolux update auto on|off|status` in `moolux-os/src/updater.rs`.)*
 
 - [ ] **[Q-44] Per-App Volume Mixer & Wi-Fi Hotspot Mode (`moolux-sound`, `moolux-wifi` & `moolux-desk`)**
   - Add per-application audio stream volume controls in `moolux-sound` and the desktop Volume popup (adjust browser/music/call volumes independently).
   - Add `wifi hotspot <SSID> <PASSWORD>` AP mode (pure-Rust `nl80211` AP + LAN DHCP/NAT reuse) so a laptop or NUC can share its Ethernet connection over Wi-Fi.
 
 - [ ] **[Q-45] Lightweight Web Admin Dashboard (`moolux web`), SMB/CIFS Shares & Cloud Encrypted Backup (`moolux-os` & `moolux-desk`)**
-  - Add pure-Rust HTTP admin dashboard (`moolux web [--port 8080]`, OS-password authenticated) for headless NUC/router monitoring (CPU/RAM/sensors, `svcd`, DHCP leases, firewall, 1-click OTA update).
-  - Add `moolux mount-smb` (`cifs` kernel mount) and *"Connect to SMB Share (`smb://`)"* in `desk files` for Windows/NAS network folders.
-  - Add WebDAV and S3-compatible remote targets to `moolux backup` encrypted auto-backups.
+  - *(Already done in `moolux-os`: `moolux web [--port 8080]` HTTP admin dashboard in `web.rs` and `moolux mount-smb` in `disk.rs`.)*
+  - Add *"Connect to SMB Share (`smb://`)"* in `desk files` and WebDAV/S3 remote targets to `moolux backup`.
 
 - [ ] **[Q-46] Custom Global Keyboard Shortcuts & Screen Recorder Audio (`moolux-desk`)**
   - Add **Settings → Keyboard Shortcuts** allowing users to bind/edit custom global hotkeys (`Super+E`, `Super+B`, custom commands) persisted in `/etc/desk.conf`.
@@ -277,8 +271,8 @@
   - Taskbar **Virtual Workspaces** (`1 | 2 | 3 | 4`) indicator with `Ctrl+Alt+Left/Right` and 3-finger touchpad swipe switching.
 
 - [ ] **[Q-48] WireGuard Mobile QR Export & Portable Persistent Live-USB (`moolux-net` & `moolux-os`)**
-  - Add `netctl wg export-qr` (and Settings → Network button) generating a client WireGuard `.conf` + scannable QR code for phones.
-  - Add `moolux live-usb /dev/sdX` creating a portable bootable USB drive with an automatic persistent `/data` partition on the same stick.
+  - *(Already done in `moolux-net`: `netctl wg export-qr <name|path.conf>` in `wg.rs`.)*
+  - Add Settings → Network **Export QR** button and `moolux live-usb /dev/sdX` creating a portable bootable USB drive with an automatic persistent `/data` partition on the same stick.
 
 - [ ] **[Q-49] Nemo-Class File Manager Upgrades (`desk files` in `moolux-desk`)**
   - Multi-tab (`Ctrl+T`) and side-by-side **Split View (`F3`)** dual-pane mode.
