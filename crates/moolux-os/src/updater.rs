@@ -20,6 +20,7 @@ use crate::slots::{self, Payload};
 
 pub const RELEASE: &str = "/usr/lib/moolux/release";
 pub const CONF: &str = "/etc/update.conf";
+pub const UPDATE_CACHE: &str = "/run/moolux.update";
 const PROGRESS: &str = "/run/moolux/update.progress";
 const LAST: &str = "/var/log/update.last";
 const LOG: &str = "/var/log/update.log";
@@ -269,13 +270,48 @@ fn compare(running: Option<&Release>, new: &Release) -> Found {
 }
 
 pub fn check(args: &[String]) -> Result<(), String> {
+    let cache = args.iter().any(|a| a == "--cache");
+    let source_arg = args.iter().find(|a| !a.starts_with('-')).map(String::as_str);
     let key = slots::pinned_key().ok_or("this system has no update key built in, so it cannot trust an update source; install a signed file instead")?;
-    let (_, manifest) = best(configured(args.first().map(String::as_str))?, &key)?;
+    let source = match configured(source_arg) {
+        Ok(s) => s,
+        Err(e) => {
+            if cache {
+                let _ = fs::remove_file(UPDATE_CACHE);
+                return Ok(());
+            }
+            return Err(e);
+        }
+    };
+    let (_, manifest) = match best(source, &key) {
+        Ok(m) => m,
+        Err(e) if cache => return Err(e),
+        Err(e) => return Err(e),
+    };
     let running = Release::running();
     match compare(running.as_ref(), &manifest.release) {
-        Found::Available(r) => println!("update available: {} ({} MiB)", r.show(), manifest.size >> 20),
-        Found::UpToDate(r) => println!("up to date: {}", r.show()),
-        Found::Older(r) => println!("the source offers {}, which is older than this system: ignored", r.show()),
+        Found::Available(r) => {
+            let line = format!("{} ({} MiB)", r.show(), manifest.size >> 20);
+            if cache {
+                let tmp = format!("{}.new", UPDATE_CACHE);
+                if fs::write(&tmp, format!("{}\n", line)).is_ok() {
+                    let _ = fs::rename(&tmp, UPDATE_CACHE);
+                }
+            }
+            println!("update available: {}", line);
+        }
+        Found::UpToDate(r) => {
+            if cache {
+                let _ = fs::remove_file(UPDATE_CACHE);
+            }
+            println!("up to date: {}", r.show());
+        }
+        Found::Older(r) => {
+            if cache {
+                let _ = fs::remove_file(UPDATE_CACHE);
+            }
+            println!("the source offers {}, which is older than this system: ignored", r.show());
+        }
     }
     Ok(())
 }

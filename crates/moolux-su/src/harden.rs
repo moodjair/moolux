@@ -58,13 +58,19 @@ pub fn clean_process() -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(target_arch = "x86_64")]
 const AUDIT_X86_64: u32 = 0xc000_003e;
+#[cfg(target_arch = "x86_64")]
 const AUDIT_I386: u32 = 0x4000_0003;
 /// Set in the call number by the x32 ABI.
+#[cfg(target_arch = "x86_64")]
 const X32: u32 = 0x4000_0000;
+#[cfg(target_arch = "aarch64")]
+const AUDIT_AARCH64: u32 = 0xc000_00b7;
 
 /// A seccomp program refusing the ioctls that put input into a terminal: TIOCSTI, and
 /// TIOCLINUX (paste on the console). It stays with every descendant.
+#[cfg(target_arch = "x86_64")]
 pub fn terminal_filter() -> Vec<libc::sock_filter> {
     let op = |code: u32, k: u32, jt: u8, jf: u8| libc::sock_filter { code: code as u16, jt, jf, k };
     let load = |offset| op(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, offset, 0, 0);
@@ -88,6 +94,25 @@ pub fn terminal_filter() -> Vec<libc::sock_filter> {
         equal(libc::TIOCLINUX as u32, 0, 1), // 10
         ret(libc::SECCOMP_RET_ERRNO | libc::EPERM as u32), // 11
         ret(libc::SECCOMP_RET_ALLOW),  // 12
+    ]
+}
+
+#[cfg(target_arch = "aarch64")]
+pub fn terminal_filter() -> Vec<libc::sock_filter> {
+    let op = |code: u32, k: u32, jt: u8, jf: u8| libc::sock_filter { code: code as u16, jt, jf, k };
+    let load = |offset| op(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, offset, 0, 0);
+    let equal = |k, jt, jf| op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, k, jt, jf);
+    let ret = |k| op(libc::BPF_RET | libc::BPF_K, k, 0, 0);
+    vec![
+        load(4),
+        equal(AUDIT_AARCH64, 0, 4),
+        load(0),
+        equal(libc::SYS_ioctl as u32, 0, 3),
+        load(24),
+        equal(libc::TIOCSTI as u32, 1, 0),
+        equal(libc::TIOCLINUX as u32, 0, 1),
+        ret(libc::SECCOMP_RET_ERRNO | libc::EPERM as u32),
+        ret(libc::SECCOMP_RET_ALLOW),
     ]
 }
 
