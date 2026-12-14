@@ -30,6 +30,8 @@ struct Entry {
 }
 
 pub struct Dialog {
+    /// The caret in the name field.
+    input: ui::TextInput,
     saving: bool,
     dir: PathBuf,
     entries: Vec<Entry>,
@@ -112,7 +114,7 @@ impl Dialog {
 
     fn new(saving: bool, start: &Path, name: &str, filter: &[&str]) -> Dialog {
         let dir = if start.is_dir() { start.to_path_buf() } else { start.parent().filter(|p| p.is_dir()).map_or_else(home, Path::to_path_buf) };
-        let mut d = Dialog { saving, dir, entries: Vec::new(), selected: None, top: 0, name: name.to_string(), new_folder: false, filter: filter.iter().map(|f| f.to_ascii_lowercase()).collect(), all: false, replace: None, message: String::new(), area: Rect::default() };
+        let mut d = Dialog { saving, dir, entries: Vec::new(), selected: None, top: 0, name: name.to_string(), input: Default::default(), new_folder: false, filter: filter.iter().map(|f| f.to_ascii_lowercase()).collect(), all: false, replace: None, message: String::new(), area: Rect::default() };
         d.list();
         d
     }
@@ -296,11 +298,7 @@ impl Dialog {
         c.round(field.x, field.y, field.w, field.h, 4, ui::ACCENT);
         c.round(field.x + 1, field.y + 1, field.w - 2, field.h - 2, 3, ui::FIELD);
         let room = ((field.w - 16) / glyph_w()).max(1) as usize;
-        let shown: String = {
-            let n: Vec<char> = self.name.chars().collect();
-            n[n.len().saturating_sub(room - 1)..].iter().collect()
-        };
-        c.text(field.x + 6, field.y + 5, &format!("{}_", shown), ui::TEXT);
+        self.input.draw(c, (field.x + 6, field.y + 5), room, &self.name, false, true);
         let last = buttons.len() - 1;
         for (i, (r, l)) in buttons.iter().zip(["New folder", if self.all || self.filter.is_empty() { "All files" } else { "Filtered" }, "Cancel", if self.saving { "Save" } else { "Open" }]).enumerate() {
             ui::button(c, *r, l, if i == last { ui::ACCENT } else { ui::BUTTON });
@@ -317,6 +315,25 @@ impl Dialog {
 
     /// The bytes of a key, as `keys::bytes_for` gives them.
     pub fn key(&mut self, bytes: &[u8]) -> Outcome {
+        self.press(bytes, false)
+    }
+
+    /// The same, saying whether Ctrl was down (for moving and deleting by words).
+    pub fn press(&mut self, bytes: &[u8], ctrl: bool) -> Outcome {
+        // Up and down walk the list; the rest of the editing keys are the name field's.
+        match bytes {
+            [0x7f] if self.name.is_empty() => {}
+            [b] if *b >= 32 && *b != 127 || *b == 0x7f || *b == 1 => {
+                self.input.key(&mut self.name, bytes, ctrl, 255);
+                self.replace = None;
+                return Outcome::Stay;
+            }
+            b"\x1b[C" | b"\x1b[D" | b"\x1b[H" | b"\x1b[F" | b"\x1b[3~" => {
+                self.input.key(&mut self.name, bytes, ctrl, 255);
+                return Outcome::Stay;
+            }
+            _ => {}
+        }
         match bytes {
             [0x1b] if self.new_folder => {
                 (self.new_folder, self.name) = (false, String::new());
@@ -324,8 +341,9 @@ impl Dialog {
             }
             [0x1b] => Outcome::Cancel,
             [b'\r'] => self.accept(),
+            // Backspace in an empty field goes a folder up.
             [0x7f] => {
-                if self.name.pop().is_none() && !self.new_folder {
+                if !self.new_folder {
                     self.up();
                 }
                 self.replace = None;
@@ -340,11 +358,6 @@ impl Dialog {
                     };
                     self.choose(next);
                 }
-                Outcome::Stay
-            }
-            [b] if (32..127).contains(b) => {
-                self.name.push(*b as char);
-                self.replace = None;
                 Outcome::Stay
             }
             _ => Outcome::Stay,
@@ -365,6 +378,12 @@ impl Dialog {
 
     pub fn click(&mut self, x: i32, y: i32, double: bool) -> Outcome {
         let (side, list, _, buttons, up) = self.layout();
+        let field = self.layout().2;
+        if field.has(x, y) {
+            let room = ((field.w - 16) / glyph_w()).max(1) as usize;
+            self.input.click(x - field.x - 6, room, &self.name, false);
+            return Outcome::Stay;
+        }
         if up.has(x, y) {
             self.up();
         } else if let Some(i) = buttons.iter().position(|r| r.has(x, y)) {

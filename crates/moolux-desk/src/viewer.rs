@@ -184,7 +184,7 @@ impl App for Viewer {
 
     fn key(&mut self, p: Press) {
         if let Some(d) = &mut self.dialog {
-            let outcome = d.key(&bytes_for(p.code, p.mods, p.locked, false));
+            let outcome = d.press(&bytes_for(p.code, p.mods, p.locked, false), p.mods & 4 != 0);
             return self.finished(outcome);
         }
         // Ctrl+O

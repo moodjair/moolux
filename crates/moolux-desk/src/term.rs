@@ -142,7 +142,9 @@ impl App for Terminal {
                 let cells = 1 + wide as i32;
                 let (x, y) = (PAD + col as i32 * glyph_w(), PAD + row as i32 * GLYPH_H);
                 let cursor = self.back == 0 && self.grid.cursor && (col, row) == (self.grid.x, self.grid.y);
-                let (mut fg, mut bg) = if cursor { (cell.bg, cell.fg) } else { (cell.fg, cell.bg) };
+                // A block that blinks; only its outline when the keyboard is elsewhere.
+                let block = cursor && ui::focused() && ui::caret_lit();
+                let (mut fg, mut bg) = if block { (cell.bg, cell.fg) } else { (cell.fg, cell.bg) };
                 if self.selected(first + row, col) {
                     (fg, bg) = (0xffffff, ui::SELECT);
                 }
@@ -151,6 +153,12 @@ impl App for Terminal {
                 }
                 if cell.c != ' ' {
                     c.glyph_cells(x, y, cell.c, fg, cell.bold, cells);
+                }
+                if cursor && !ui::focused() {
+                    let w = cells * glyph_w();
+                    for (rx, ry, rw, rh) in [(x, y, w, 1), (x, y + GLYPH_H - 1, w, 1), (x, y, 1, GLYPH_H), (x + w - 1, y, 1, GLYPH_H)] {
+                        c.fill(rx, ry, rw, rh, cell.fg);
+                    }
                 }
             }
         }

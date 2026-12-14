@@ -36,6 +36,10 @@ pub struct Editor {
     undo: Vec<(Vec<Vec<char>>, (usize, usize))>,
     /// The last change was typing a letter: more letters belong to the same step.
     typing: bool,
+    /// What Ctrl+Z took back, for Ctrl+Y.
+    redo: Vec<(Vec<Vec<char>>, (usize, usize))>,
+    /// The last double click: another one right after takes the line.
+    doubled: Option<std::time::Instant>,
     /// The words being typed to search for, and the last searched for.
     finding: Option<String>,
     sought: String,
@@ -49,7 +53,7 @@ fn buttons() -> Vec<Rect> {
 
 impl Editor {
     pub fn new(path: Option<&str>) -> Editor {
-        let mut e = Editor { path: path.unwrap_or("").into(), lines: vec![Vec::new()], at: (0, 0), top: 0, left: 0, changed: false, dialog: None, message: "Ctrl+O opens, Ctrl+S saves, Ctrl+P prints".into(), close_warned: false, locked: false, cols: COLS, rows: ROWS, mark: None, dragging: false, undo: Vec::new(), typing: false, finding: None, sought: String::new() };
+        let mut e = Editor { path: path.unwrap_or("").into(), lines: vec![Vec::new()], at: (0, 0), top: 0, left: 0, changed: false, dialog: None, message: "Ctrl+O opens, Ctrl+S saves, Ctrl+P prints".into(), close_warned: false, locked: false, cols: COLS, rows: ROWS, mark: None, dragging: false, undo: Vec::new(), redo: Vec::new(), doubled: None, typing: false, finding: None, sought: String::new() };
         if let Some(p) = path {
             match fs::metadata(p) {
                 Ok(m) if !m.is_file() || m.len() > LIMIT => (e.locked, e.message) = (true, "not a text file, or over 2 MiB".into()),
@@ -182,6 +186,42 @@ impl Editor {
             self.undo.remove(0);
         }
         self.undo.push((self.lines.clone(), self.at));
+        self.redo.clear();
+    }
+
+    fn undo(&mut self) {
+        if let Some((lines, at)) = self.undo.pop() {
+            self.redo.push((std::mem::replace(&mut self.lines, lines), self.at));
+            (self.at, self.mark, self.changed, self.typing) = (at, None, true, false);
+            self.follow();
+        }
+    }
+
+    fn redo(&mut self) {
+        if let Some((lines, at)) = self.redo.pop() {
+            self.undo.push((std::mem::replace(&mut self.lines, lines), self.at));
+            (self.at, self.mark, self.changed, self.typing) = (at, None, true, false);
+            self.follow();
+        }
+    }
+
+    /// Ctrl+Left or Right: to the word's start or end, over to the next line at the edge.
+    fn jump(&mut self, back: bool) {
+        let (l, col) = self.at;
+        if back && col == 0 && l > 0 {
+            self.at = (l - 1, self.lines[l - 1].len());
+        } else if !back && col == self.lines[l].len() && l + 1 < self.lines.len() {
+            self.at = (l + 1, 0);
+        } else {
+            self.at.1 = ui::word_step(&self.lines[l], col, back);
+        }
+    }
+
+    /// The whole line the cursor is on, its end of line included.
+    fn select_line(&mut self) {
+        let l = self.at.0;
+        self.mark = Some((l, 0));
+        self.at = if l + 1 < self.lines.len() { (l + 1, 0) } else { (l, self.lines[l].len()) };
     }
 
     fn delete_selection(&mut self) -> bool {
@@ -296,13 +336,9 @@ impl Editor {
                 (self.mark, self.at) = (Some((0, 0)), (end, self.lines[end].len()));
                 return;
             }
-            [26] => {
-                if let Some((lines, at)) = self.undo.pop() {
-                    (self.lines, self.at, self.mark, self.changed, self.typing) = (lines, at, None, true, false);
-                    self.follow();
-                }
-                return;
-            }
+            [26] => return self.undo(),
+            // Ctrl+Y.
+            [25] => return self.redo(),
             [6] => return self.finding = Some(self.sought.clone()),
             [15] => return self.open(),
             [16] => return self.print(),
@@ -410,11 +446,12 @@ impl App for Editor {
                 .collect();
             c.text(8, BAR_H + 4 + i as i32 * GLYPH_H, &shown, ui::TEXT);
         }
-        if self.dialog.is_none() && self.at.0 >= self.top && self.at.0 < self.top + self.rows {
+        if self.dialog.is_none() && self.at.0 >= self.top && self.at.0 < self.top + self.rows && (!ui::focused() || ui::caret_lit()) {
             let line = &self.lines[self.at.0];
             let x = span(&line[self.left.min(line.len())..self.at.1.max(self.left).min(line.len())]);
             let y = (self.at.0 - self.top) as i32;
-            c.fill(8 + x, BAR_H + 4 + y * GLYPH_H, 2, GLYPH_H, ui::ACCENT);
+            let colour = if ui::focused() { ui::ACCENT } else { 0x6a6a6a };
+            c.fill(8 + x, BAR_H + 4 + y * GLYPH_H, 2, GLYPH_H, colour);
         }
         let bottom = c.h - 24;
         c.fill(0, bottom, c.w, 24, ui::BAR);
@@ -434,7 +471,7 @@ impl App for Editor {
             return;
         }
         if let Some((d, _)) = &mut self.dialog {
-            let outcome = d.key(&bytes);
+            let outcome = d.press(&bytes, p.mods & 4 != 0);
             return self.finished(outcome);
         }
         self.message.clear();
@@ -450,6 +487,16 @@ impl App for Editor {
                 self.mark = Some(self.at);
             }
             self.typing = false;
+        }
+        if self.finding.is_none() && p.mods & 4 != 0 {
+            // Ctrl+Shift+Z redoes, as Ctrl+Y does.
+            if p.mods & 1 != 0 && bytes == [26] {
+                return self.redo();
+            }
+            if let 105 | 106 = p.code {
+                self.jump(p.code == 105);
+                return self.follow();
+            }
         }
         self.edit(&bytes);
     }
@@ -471,6 +518,17 @@ impl App for Editor {
         } else if y >= BAR_H + 4 {
             self.point(x, y);
             (self.mark, self.dragging, self.typing) = (Some(self.at), true, false);
+            // Once: the cursor. Twice: the word. Three times: the line.
+            if double {
+                self.doubled = Some(std::time::Instant::now());
+                let chars = &self.lines[self.at.0];
+                let from = ui::word_step(chars, (self.at.1 + 1).min(chars.len()), true);
+                let to = ui::word_step(chars, from, false);
+                (self.mark, self.at.1, self.dragging) = (Some((self.at.0, from)), to, false);
+            } else if self.doubled.take().is_some_and(|t| t.elapsed().as_millis() < 500) {
+                self.select_line();
+                self.dragging = false;
+            }
         }
     }
 
@@ -530,6 +588,32 @@ mod tests {
         assert_eq!(e.selected_text(), "two");
         e.paste("2\n3");
         assert_eq!(e.text(), "one 2\n3");
+    }
+
+    #[test]
+    fn words_redo_and_whole_lines() {
+        let mut e = Editor::new(None);
+        for &b in b"one two_x, three" {
+            e.edit(&[b]);
+        }
+        e.jump(true);
+        assert_eq!(e.at, (0, 11));
+        e.jump(true);
+        assert_eq!(e.at, (0, 4));
+        e.jump(false);
+        assert_eq!(e.at, (0, 9));
+        e.edit(&[b'\r']);
+        e.undo();
+        assert_eq!(e.text(), "one two_x, three");
+        e.redo();
+        assert_eq!(e.text(), "one two_x\n, three");
+        // A new change leaves nothing to redo.
+        e.undo();
+        e.edit(b"!");
+        e.redo();
+        assert_eq!(e.text(), "one two_x!, three");
+        e.select_line();
+        assert_eq!(e.selected_text(), "one two_x!, three");
     }
 
     #[test]

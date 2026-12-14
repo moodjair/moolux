@@ -244,6 +244,8 @@ struct State {
     backdrop: crate::wallpaper::Backdrop,
     /// `layout=modern` in the settings.
     modern: bool,
+    /// When the caret of the open menu's search field last changed.
+    blink: Instant,
     /// A finger or button is dragging the volume slider; when the level was last sent.
     sliding: bool,
     slid: Instant,
@@ -1440,9 +1442,9 @@ impl State {
                 return;
             }
             // Keys go to the open menu: arrows, Enter, and typing to find an entry.
-            if self.menu && self.mods & 12 == 0 {
+            if self.menu && self.mods & 8 == 0 {
                 let typed = String::from_utf8_lossy(&bytes_for(code, self.mods, self.locked, false)).into_owned();
-                self.menu_key(code, &typed);
+                self.menu_key(code, &typed, self.mods & 4 != 0);
                 self.dirty = true;
                 return;
             }
@@ -1603,6 +1605,10 @@ impl State {
 
     /// A finger held still long enough: a right click where it is.
     fn tick(&mut self) {
+        if self.menu && self.blink.elapsed() >= ui::BLINK {
+            ui::caret_toggle();
+            (self.blink, self.dirty) = (Instant::now(), true);
+        }
         if let Some((percent, at)) = self.brightness_save {
             if at.elapsed().as_millis() >= 800 {
                 self.brightness_save = None;
@@ -1628,6 +1634,7 @@ impl State {
             Some(p) if p.gesture == touch::Gesture::Pending => (touch::LONG_MS.saturating_sub(p.when.elapsed().as_millis()) as i32).clamp(1, 1000),
             _ => 1000,
         };
+        let wait = if self.menu { wait.min(ui::BLINK.as_millis() as i32) } else { wait };
         self.osk_wait().map_or(wait, |k| k.min(wait)).min(self.desk_wait_ms())
     }
 
@@ -2495,6 +2502,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         wifi: panel::WifiView::default(),
         backdrop: Default::default(),
         modern: false,
+        blink: Instant::now(),
         sliding: false,
         slid: Instant::now(),
         screen_locked: false,

@@ -67,6 +67,8 @@ pub struct Menu {
     group: &'static str,
     chosen: usize,
     page: usize,
+    /// The caret of the search field.
+    input: ui::TextInput,
 }
 
 /// Where things are for the entries now listed.
@@ -118,7 +120,8 @@ impl State {
         self.menu = true;
         self.search.clear();
         let home = self.session.as_ref().map_or_else(String::new, |s| s.user.home.clone());
-        self.start_menu = Menu { entries: entries(&home), group: GROUPS[0], chosen: 0, page: 0 };
+        self.start_menu = Menu { entries: entries(&home), group: GROUPS[0], chosen: 0, page: 0, input: Default::default() };
+        ui::caret_show();
     }
 
     fn menu_layout(&self) -> Layout {
@@ -237,7 +240,8 @@ impl State {
 
     /// A key while the menu is open: Linux key codes for arrows, Enter and Backspace;
     /// anything typed searches.
-    pub(super) fn menu_key(&mut self, code: u32, typed: &str) {
+    pub(super) fn menu_key(&mut self, code: u32, typed: &str, ctrl: bool) {
+        ui::caret_show();
         if self.is_modern() {
             // Arrows walk the grid: across by one, up and down by a row.
             let (g, count) = (self.grid(), self.grid_list().len());
@@ -260,13 +264,20 @@ impl State {
                 return;
             }
         }
+        // While something is being searched for, these edit the words. The grid keeps
+        // left and right for walking its places.
+        let edits = matches!(code, 14 | 111) || ctrl || !self.is_modern() && matches!(code, 102 | 105 | 106 | 107);
+        if edits && (!self.search.is_empty() || matches!(code, 14 | 111)) {
+            let before = self.search.clone();
+            self.start_menu.input.key(&mut self.search, typed.as_bytes(), ctrl, 24);
+            if before != self.search {
+                (self.start_menu.chosen, self.start_menu.page) = (0, 0);
+            }
+            return;
+        }
         let l = self.menu_layout();
         let count = l.list.len();
         match code {
-            14 => {
-                self.search.pop();
-                (self.start_menu.chosen, self.start_menu.page) = (0, 0);
-            }
             28 | 96 => {
                 if let Some(e) = l.list.get(self.start_menu.chosen) {
                     self.start(&e.clone());
@@ -285,8 +296,7 @@ impl State {
                 (self.start_menu.chosen, self.start_menu.page) = (0, 0);
             }
             _ => {
-                if !typed.is_empty() && typed.chars().all(|c| !c.is_control()) && self.search.chars().count() < 24 {
-                    self.search.push_str(typed);
+                if !typed.is_empty() && typed.chars().all(|c| !c.is_control()) && self.start_menu.input.key(&mut self.search, typed.as_bytes(), false, 24) {
                     (self.start_menu.chosen, self.start_menu.page) = (0, 0);
                 }
             }
@@ -315,7 +325,7 @@ impl State {
         if self.search.is_empty() {
             c.text(field.x + 16, text_y, "Type to search", ui::DIM);
         } else {
-            c.text(field.x + 16, text_y, &format!("{}_", self.search), ui::TEXT);
+            self.start_menu.input.draw(c, (field.x + 16, text_y), ((field.w - 32) / crate::canvas::glyph_w()) as usize, &self.search, false, true);
         }
         let list = self.grid_list();
         let g = self.grid();
@@ -369,7 +379,7 @@ impl State {
         if self.search.is_empty() {
             c.text(field.x + 26, field.y + 5, "Type to search", ui::DIM);
         } else {
-            c.text(field.x + 26, field.y + 5, &format!("{}_", self.search), ui::TEXT);
+            self.start_menu.input.draw(c, (field.x + 26, field.y + 5), ((field.w - 34) / crate::canvas::glyph_w()) as usize, &self.search, false, true);
         }
         c.fill(CAT_W, top, 1, panel - top, 0x454545);
         let (px, py) = self.pointer;

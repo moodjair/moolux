@@ -1,6 +1,201 @@
 //! Buttons and the colours the applications share.
 
-use crate::canvas::{glyph_w, Canvas, GLYPH_H};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::canvas::{glyph_w, text_width, Canvas, GLYPH_H};
+
+/// How long the caret stays lit, and dark.
+pub const BLINK: std::time::Duration = std::time::Duration::from_millis(500);
+
+static LIT: AtomicBool = AtomicBool::new(true);
+static FOCUSED: AtomicBool = AtomicBool::new(true);
+static DRAWN: AtomicBool = AtomicBool::new(false);
+
+/// Whether this window has the keyboard (its caret blinks; a terminal's is hollow if not).
+pub fn focused() -> bool {
+    FOCUSED.load(Ordering::Relaxed)
+}
+
+pub fn set_focused(on: bool) {
+    FOCUSED.store(on, Ordering::Relaxed);
+}
+
+/// Whether a caret is to be painted now. Asking says that there is one on screen, so
+/// that the window is drawn again when it has to change.
+pub fn caret_lit() -> bool {
+    DRAWN.store(true, Ordering::Relaxed);
+    LIT.load(Ordering::Relaxed)
+}
+
+/// Lit again, as after a key press.
+pub fn caret_show() {
+    LIT.store(true, Ordering::Relaxed);
+}
+
+pub fn caret_toggle() {
+    LIT.fetch_xor(true, Ordering::Relaxed);
+}
+
+/// Before drawing: forget the caret; after it, `caret_drawn` tells whether there is one.
+pub fn caret_forget() {
+    DRAWN.store(false, Ordering::Relaxed);
+}
+
+pub fn caret_drawn() -> bool {
+    DRAWN.load(Ordering::Relaxed)
+}
+
+/// The caret of a one line text field, whose text is kept by its owner. A new one, or one
+/// whose text was replaced by a shorter one, is at the end.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextInput {
+    /// The character the caret is before; `None` is the end.
+    at: Option<usize>,
+    /// Everything selected (Ctrl+A): typing replaces it.
+    all: bool,
+}
+
+impl TextInput {
+    fn pos(&self, text: &str) -> usize {
+        let len = text.chars().count();
+        self.at.map_or(len, |a| a.min(len))
+    }
+
+    fn put(&mut self, text: &str, at: usize) {
+        self.at = (at < text.chars().count()).then_some(at);
+    }
+
+    /// A key, as the bytes it sends (see `keys::bytes_for`) and whether Ctrl was down.
+    /// `max` bytes of text are taken at most. True when the key was for the field.
+    pub fn key(&mut self, text: &mut String, bytes: &[u8], ctrl: bool, max: usize) -> bool {
+        let mut chars: Vec<char> = text.chars().collect();
+        let mut at = self.pos(text);
+        let all = std::mem::take(&mut self.all) && !chars.is_empty();
+        let word = |chars: &[char], at: usize, back: bool| word_step(chars, at, back);
+        match bytes {
+            [1] => {
+                (self.all, self.at) = (true, None);
+                return true;
+            }
+            b"\x1b[D" => at = if all { 0 } else if ctrl { word(&chars, at, true) } else { at.saturating_sub(1) },
+            b"\x1b[C" => at = if all { chars.len() } else if ctrl { word(&chars, at, false) } else { (at + 1).min(chars.len()) },
+            b"\x1b[H" => at = 0,
+            b"\x1b[F" => at = chars.len(),
+            [0x7f] | b"\x1b[3~" if all => (chars, at) = (Vec::new(), 0),
+            [0x7f] => {
+                let from = if ctrl { word(&chars, at, true) } else { at.saturating_sub(1) };
+                chars.drain(from..at);
+                at = from;
+            }
+            b"\x1b[3~" => {
+                let to = if ctrl { word(&chars, at, false) } else { (at + 1).min(chars.len()) };
+                chars.drain(at..to);
+            }
+            [b] if (32..127).contains(b) => {
+                if all {
+                    (chars, at) = (Vec::new(), 0);
+                }
+                if chars.iter().map(|c| c.len_utf8()).sum::<usize>() < max {
+                    chars.insert(at, *b as char);
+                    at += 1;
+                }
+            }
+            _ => {
+                self.all = all;
+                return false;
+            }
+        }
+        *text = chars.into_iter().collect();
+        self.put(text, at);
+        true
+    }
+
+    /// The first character shown when `room` cells are free, so that the caret is seen.
+    fn from(&self, chars: &[char], room: usize) -> usize {
+        let at = self.pos_of(chars.len());
+        let mut from = at;
+        let mut cells = 1;
+        while from > 0 {
+            cells += cells_of(chars[from - 1]);
+            if cells > room {
+                break;
+            }
+            from -= 1;
+        }
+        from
+    }
+
+    fn pos_of(&self, len: usize) -> usize {
+        self.at.map_or(len, |a| a.min(len))
+    }
+
+    /// Paint the text from (x, y) in at most `room` cells, with the caret if the field has
+    /// the keyboard. A secret is shown as stars.
+    pub fn draw(&self, c: &mut Canvas, (x, y): (i32, i32), room: usize, text: &str, secret: bool, typing: bool) {
+        let chars: Vec<char> = text.chars().map(|ch| if secret { '*' } else { ch }).collect();
+        let from = self.from(&chars, room.max(1));
+        let mut shown = String::new();
+        let mut cells = 0;
+        for &ch in &chars[from..] {
+            cells += cells_of(ch);
+            if cells > room {
+                break;
+            }
+            shown.push(ch);
+        }
+        if self.all && typing && !shown.is_empty() {
+            c.fill(x, y, text_width(&shown), GLYPH_H, SELECT);
+        }
+        c.text(x, y, &shown, TEXT);
+        if typing && focused() && caret_lit() {
+            let before: String = chars[from..self.pos_of(chars.len())].iter().collect();
+            c.fill(x + text_width(&before), y, 2, GLYPH_H, TEXT);
+        }
+    }
+
+    /// Put the caret where the field was clicked, `dx` pixels from the start of its text.
+    pub fn click(&mut self, dx: i32, room: usize, text: &str, secret: bool) {
+        let chars: Vec<char> = text.chars().map(|ch| if secret { '*' } else { ch }).collect();
+        let mut at = self.from(&chars, room.max(1));
+        let mut x = 0;
+        while at < chars.len() {
+            let w = cells_of(chars[at]) as i32 * glyph_w();
+            if x + w / 2 > dx {
+                break;
+            }
+            x += w;
+            at += 1;
+        }
+        self.all = false;
+        self.put(text, at);
+    }
+}
+
+fn cells_of(ch: char) -> usize {
+    (text_width(ch.encode_utf8(&mut [0; 4])) / glyph_w()) as usize
+}
+
+/// Where a word starts before `at` (`back`), or ends after it.
+pub fn word_step(chars: &[char], at: usize, back: bool) -> usize {
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    let mut at = at.min(chars.len());
+    if back {
+        while at > 0 && !part(chars[at - 1]) {
+            at -= 1;
+        }
+        while at > 0 && part(chars[at - 1]) {
+            at -= 1;
+        }
+    } else {
+        while at < chars.len() && !part(chars[at]) {
+            at += 1;
+        }
+        while at < chars.len() && part(chars[at]) {
+            at += 1;
+        }
+    }
+    at
+}
 
 // Mint-Y-Darker.
 pub const BACK: u32 = 0x383838;
@@ -339,5 +534,43 @@ pub fn icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
             c.fill(x + p(18), y + p(4), p(4), p(16), 0x2f2f2f);
             c.fill(x + p(19), y + p(6), p(2).max(1), p(14), 0xd25454);
         }
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    #[test]
+    fn the_caret_moves_and_edits_in_the_middle() {
+        let (mut t, mut f) = (String::from("satu dua"), TextInput::default());
+        let press = |f: &mut TextInput, t: &mut String, b: &[u8], ctrl| assert!(f.key(t, b, ctrl, 64));
+        press(&mut f, &mut t, b"\x1b[D", true);
+        press(&mut f, &mut t, b"x", false);
+        assert_eq!(t, "satu xdua");
+        press(&mut f, &mut t, b"\x1b[H", false);
+        press(&mut f, &mut t, b"\x1b[3~", false);
+        assert_eq!(t, "atu xdua");
+        press(&mut f, &mut t, b"\x1b[F", false);
+        press(&mut f, &mut t, &[0x7f], true);
+        assert_eq!(t, "atu ");
+        press(&mut f, &mut t, &[1], true);
+        press(&mut f, &mut t, b"z", false);
+        assert_eq!(t, "z");
+        assert!(!f.key(&mut t, b"\r", false, 64));
+    }
+
+    #[test]
+    fn a_click_puts_the_caret_and_long_text_is_followed() {
+        let mut f = TextInput::default();
+        let mut t = String::from("abcdefgh");
+        f.click(glyph_w() * 2, 40, &t, false);
+        assert!(f.key(&mut t, b"-", false, 64));
+        assert_eq!(t, "ab-cdefgh");
+        // At the end of a text longer than the field, the last part shows.
+        assert_eq!(TextInput::default().from(&t.chars().collect::<Vec<_>>(), 4), 6);
+        // A shorter text put in its place keeps the caret inside it.
+        t = "a".into();
+        assert_eq!(f.pos(&t), 1);
     }
 }

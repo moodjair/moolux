@@ -235,6 +235,8 @@ pub struct Settings {
     scroll: usize,
     message: String,
     fields: [String; FIELDS],
+    /// The caret of the field that has the keyboard.
+    input: ui::TextInput,
     focus: Option<usize>,
     interfaces: Vec<String>,
     interface: String,
@@ -1206,9 +1208,9 @@ impl App for Settings {
                     if self.focus == Some(i) {
                         c.fill(r.x, r.y + r.h - 2, r.w, 2, ui::ACCENT);
                     }
-                    let shown = if secret { "*".repeat(self.fields[i].chars().count()) } else { self.fields[i].clone() };
-                    let cursor = if self.focus == Some(i) { "_" } else { "" };
-                    c.text(r.x + 6, r.y + 4, &ui::clip(&format!("{}{}", shown, cursor), room.saturating_sub(2)), ui::TEXT);
+                    let typing = self.focus == Some(i);
+                    let input = if typing { self.input } else { Default::default() };
+                    input.draw(c, (r.x + 6, r.y + 4), room.saturating_sub(2), &self.fields[i], secret, typing);
                 }
             }
         }
@@ -1220,7 +1222,7 @@ impl App for Settings {
 
     fn key(&mut self, p: Press) {
         if let Some(d) = &mut self.picker {
-            let outcome = d.key(&bytes_for(p.code, p.mods, p.locked, false));
+            let outcome = d.press(&bytes_for(p.code, p.mods, p.locked, false), p.mods & 4 != 0);
             return self.picked(outcome);
         }
         let fields: Vec<usize> = self.widgets().iter().filter_map(|(_, w)| if let Widget::Field(i, _) = w { Some(*i) } else { None }).collect();
@@ -1230,18 +1232,12 @@ impl App for Settings {
                 self.show((self.page + 1) % PAGES.len());
             } else {
                 let next = self.focus.and_then(|f| fields.iter().position(|&i| i == f)).map_or(0, |k| (k + 1) % fields.len());
-                self.focus = Some(fields[next]);
+                (self.focus, self.input) = (Some(fields[next]), Default::default());
             }
             return;
         }
         let Some(f) = self.focus else { return };
-        match bytes_for(p.code, p.mods, p.locked, false)[..] {
-            [0x7f] => {
-                self.fields[f].pop();
-            }
-            [b] if (32..127).contains(&b) && self.fields[f].len() < 128 => self.fields[f].push(b as char),
-            _ => {}
-        }
+        self.input.key(&mut self.fields[f], &bytes_for(p.code, p.mods, p.locked, false), p.mods & 4 != 0, 128);
     }
 
     fn click(&mut self, x: i32, y: i32, double: bool) {
@@ -1258,7 +1254,13 @@ impl App for Settings {
                 self.sliding = true;
                 self.slide_to(r, x);
             }
-            Some((_, Widget::Field(i, _))) => self.focus = Some(i),
+            Some((r, Widget::Field(i, secret))) => {
+                if self.focus != Some(i) {
+                    (self.focus, self.input) = (Some(i), Default::default());
+                }
+                let room = ((r.w / glyph_w()) as usize).saturating_sub(2);
+                self.input.click(x - r.x - 6, room, &self.fields[i], secret);
+            }
             Some((_, Widget::Button(_, d, _))) => self.act(d),
             _ => self.focus = None,
         }

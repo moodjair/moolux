@@ -35,7 +35,7 @@
   - `modern`: slim Top Bar (`Activities / Apps` on left, centered Clock/Calendar + Notification bell, status indicators on right), centered Floating Bottom Dock (pinned favorites + running windows with active indicator dot), and Fullscreen App Grid on `Super` / `Activities` (dimmed screen with centered search bar and 64px icon grid).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-06] Caret Blinking, Unfocused Hollow Cursor, Shared TextInput Widget & Word Navigation (`moolux-desk`)**
+- [x] **[Q-06] Caret Blinking, Unfocused Hollow Cursor, Shared TextInput Widget & Word Navigation (`moolux-desk`)**
   - Add ~500 ms cursor blink (`tick()`, reset solid on keypress) in `crates/moolux-desk/src/editor.rs` (`draw`, lines 413–418) and `crates/moolux-desk/src/term.rs` (`draw`, lines 144–145), plus render an unfocused terminal cursor as a hollow 1px outline box so window focus is obvious.
   - Create a reusable single-line `TextInput` helper in `crates/moolux-desk/src/ui.rs` (vertical blinking caret `|`, Left/Right/Home/End cursor movement, click-to-position caret, `Ctrl+A` select-all, `Ctrl+Backspace` delete-word) and replace the static trailing `_` prompt across `settings.rs` (line 1176), `server/menu.rs` (line 257), `dialog.rs` (line 303), and `store.rs` (line 208).
   - In `crates/moolux-desk/src/editor.rs`: add `Ctrl+Left` / `Ctrl+Right` word jump, `Ctrl+Y` / `Ctrl+Shift+Z` Redo stack, and triple-click whole-line selection.

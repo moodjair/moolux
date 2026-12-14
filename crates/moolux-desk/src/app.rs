@@ -158,6 +158,8 @@ struct State {
     locked: u32,
     keys: Vec<Press>,
     held: Option<(u32, Instant)>,
+    /// The keyboard came or went: the window looks different.
+    refocused: bool,
     clicks: Vec<(i32, i32, bool)>,
     last_click: Option<(Instant, i32, i32)>,
     wheel: i32,
@@ -455,7 +457,16 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                     s.held = None;
                 }
             }
-            wl_keyboard::Event::Leave { .. } => s.held = None,
+            wl_keyboard::Event::Enter { .. } => {
+                crate::ui::set_focused(true);
+                crate::ui::caret_show();
+                s.refocused = true;
+            }
+            wl_keyboard::Event::Leave { .. } => {
+                s.held = None;
+                crate::ui::set_focused(false);
+                s.refocused = true;
+            }
             _ => {}
         }
     }
@@ -593,6 +604,8 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
     }
     let mut pixels = Pixels::new(&shm, &qh, w, h)?;
     let mut dirty = true;
+    // When the caret last changed.
+    let mut blink = Instant::now();
     while !app.done() {
         let (w, h) = s.wanted;
         if app.resizable() && w > 0 && h > 0 && (w, h) != (pixels.w, pixels.h) {
@@ -601,6 +614,7 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
             (s.free, dirty) = (true, true);
         }
         if dirty && s.free {
+            crate::ui::caret_forget();
             app.draw(&mut pixels.canvas());
             surface.attach(Some(&pixels.buffer), 0, 0);
             surface.damage(0, 0, pixels.w, pixels.h);
@@ -610,10 +624,16 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
         queue.dispatch_pending(&mut s).map_err(|x| e(&x))?;
         later(conn.flush()).map_err(|x| e(&x))?;
         let Some(read) = queue.prepare_read() else { continue };
+        // A caret on screen blinks while the window has the keyboard.
+        let blinking = crate::ui::caret_drawn() && crate::ui::focused();
         let mut wait = s.held.map_or(-1, |(_, at)| at.saturating_duration_since(Instant::now()).as_millis() as i32);
         if let Some(every) = app.tick() {
             let every = every.as_millis() as i32;
             wait = if wait < 0 { every } else { wait.min(every) };
+        }
+        if blinking {
+            let left = crate::ui::BLINK.saturating_sub(blink.elapsed()).as_millis() as i32 + 1;
+            wait = if wait < 0 { left } else { wait.min(left) };
         }
         if reading.is_some() {
             // Waking now and then to give up on a drop that never comes.
@@ -638,6 +658,17 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
         }
         if fds[1].revents != 0 || app.tick().is_some() {
             dirty |= app.ready();
+        }
+        if std::mem::take(&mut s.refocused) {
+            dirty = true;
+        }
+        if blinking && blink.elapsed() >= crate::ui::BLINK {
+            crate::ui::caret_toggle();
+            (blink, dirty) = (Instant::now(), true);
+        }
+        if !s.keys.is_empty() || !s.clicks.is_empty() {
+            crate::ui::caret_show();
+            blink = Instant::now();
         }
         for press in std::mem::take(&mut s.keys) {
             app.key(press);

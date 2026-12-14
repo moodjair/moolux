@@ -48,6 +48,7 @@ pub struct Store {
     packages: Vec<Package>,
     top: usize,
     password: String,
+    input: ui::TextInput,
     message: String,
     /// The add-on whose terms were shown; the next click on its Install accepts them.
     asked: Option<&'static str>,
@@ -205,23 +206,24 @@ impl App for Store {
             let f = field();
             c.text(16, f.y + 4, "Your password", ui::TEXT);
             c.fill(f.x, f.y, f.w, f.h, ui::FIELD);
-            c.text(f.x + 6, f.y + 4, &format!("{}_", "*".repeat(self.password.chars().count().min(32))), ui::TEXT);
+            let room = ((f.w - 12) / glyph_w()).max(1) as usize;
+            self.input.draw(c, (f.x + 6, f.y + 4), room, &self.password, true, true);
         }
         ui::button(c, check_button(), "Check for updates", ui::BUTTON);
         c.text(16, H - 28, &ui::clip(&self.message, ((W - 24) / glyph_w()) as usize), ui::NOTE);
     }
 
     fn key(&mut self, p: Press) {
-        match bytes_for(p.code, p.mods, p.locked, false)[..] {
-            [0x7f] => {
-                self.password.pop();
-            }
-            [b] if (32..127).contains(&b) && self.password.len() < 128 => self.password.push(b as char),
-            _ => {}
-        }
+        self.input.key(&mut self.password, &bytes_for(p.code, p.mods, p.locked, false), p.mods & 4 != 0, 128);
     }
 
     fn click(&mut self, x: i32, y: i32, _: bool) {
+        let f = field();
+        if !admin::am_root() && f.has(x, y) {
+            let room = ((f.w - 12) / glyph_w()).max(1) as usize;
+            self.input.click(x - f.x - 6, room, &self.password, true);
+            return;
+        }
         if check_button().has(x, y) {
             self.check();
         } else if let Some(row) = (0..SHOWN).find(|&r| button(r).has(x, y)) {
