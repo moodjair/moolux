@@ -16,6 +16,7 @@ mod sockets;
 mod telnet;
 mod tools;
 mod wg;
+mod wol;
 
 use std::env;
 use std::path::Path;
@@ -111,6 +112,7 @@ fn run_plain(cmd: &str, args: &[String]) -> Option<Result<(), String>> {
         "nc" => telnet::run_nc_cli(args),
         "ntp" | "ntpdate" => ntp::run_ntp(args),
         "firewall" => firewall::run(args),
+        "wol" => wol::run(args),
         "mdns" => mdns::run_responder(),
         "wget" => tools::run_wget(args),
         "traceroute" => tools::run_traceroute(args),

@@ -20,7 +20,29 @@ use crate::slots::{self, Payload};
 
 pub const RELEASE: &str = "/usr/lib/moolux/release";
 pub const CONF: &str = "/etc/update.conf";
+pub const AUTO_CONF: &str = "/etc/update.auto";
 pub const UPDATE_CACHE: &str = "/run/moolux.update";
+
+pub fn auto_cli(args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        Some("on") => {
+            fs::write(AUTO_CONF, "on\n").map_err(|e| format!("{}: {}", AUTO_CONF, e))?;
+            println!("scheduled auto-updates: on");
+            Ok(())
+        }
+        Some("off") => {
+            fs::write(AUTO_CONF, "off\n").map_err(|e| format!("{}: {}", AUTO_CONF, e))?;
+            println!("scheduled auto-updates: off");
+            Ok(())
+        }
+        None | Some("status") => {
+            let st = fs::read_to_string(AUTO_CONF).unwrap_or_else(|_| "off".into());
+            println!("scheduled auto-updates: {}", st.trim());
+            Ok(())
+        }
+        _ => Err("usage: moolux update auto <on|off|status>".into()),
+    }
+}
 const PROGRESS: &str = "/run/moolux/update.progress";
 const LAST: &str = "/var/log/update.last";
 const LOG: &str = "/var/log/update.log";

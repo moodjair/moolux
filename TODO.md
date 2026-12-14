@@ -270,6 +270,15 @@
 - [ ] **[Q-46] Custom Global Keyboard Shortcuts & Screen Recorder Audio (`moolux-desk`)**
   - Add **Settings → Keyboard Shortcuts** allowing users to bind/edit custom global hotkeys (`Super+E`, `Super+B`, custom commands) persisted in `/etc/desk.conf`.
   - Extend Screen Recorder (`[Q-30]`) with optional microphone/system audio capture toggle.
+
+- [ ] **[Q-47] Panel Calendar & Timer, Do Not Disturb Mode & Virtual Workspaces (`moolux-desk`)**
+  - Clickable panel clock popup showing a monthly calendar and quick countdown timer/stopwatch.
+  - 1-click **Do Not Disturb (DND)** / Presentation toggle in Quick Settings & panel to suppress notification toasts during calls/presentations.
+  - Taskbar **Virtual Workspaces** (`1 | 2 | 3 | 4`) indicator with `Ctrl+Alt+Left/Right` and 3-finger touchpad swipe switching.
+
+- [ ] **[Q-48] WireGuard Mobile QR Export & Portable Persistent Live-USB (`moolux-net` & `moolux-os`)**
+  - Add `netctl wg export-qr` (and Settings → Network button) generating a client WireGuard `.conf` + scannable QR code for phones.
+  - Add `moolux live-usb /dev/sdX` creating a portable bootable USB drive with an automatic persistent `/data` partition on the same stick.
 ---
 
 ## Release Milestones (Execution Cut-Line)

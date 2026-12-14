@@ -20,10 +20,12 @@ mod mtp;
 mod pkg;
 mod power;
 mod print;
+mod sensors;
 mod share;
 mod slots;
 mod updater;
 mod usb;
+mod web;
 
 const USAGE: &str = "usage:
   moolux install DISK [--serial] [--from DIR|BUNDLE] [--yes]   ERASES the disk (unless --alongside)
@@ -75,6 +77,7 @@ fn main() {
             Some("check") => updater::check(&rest[1..]),
             Some("apply") => updater::apply(&rest[1..]),
             Some("source") => updater::source(&rest[1..]),
+            Some("auto") => updater::auto_cli(&rest[1..]),
             _ => slots::update(rest),
         },
         Some("pkg") => pkg::run(rest),
@@ -87,6 +90,7 @@ fn main() {
         Some("status") => slots::status(),
         Some("crypt-open") => dmcrypt::open_cli(rest),
         Some("mount-ext") => disk::mount_ext_cli(rest),
+        Some("mount-smb") => disk::mount_smb_cli(rest),
         Some("eject") => disk::eject_cli(rest),
         Some("suspend") => power::suspend(),
         Some("power") => power::power_cli(rest),
@@ -94,6 +98,8 @@ fn main() {
         Some("kbd-backlight") => power::kbd_backlight_cli(rest),
         Some("privacy") => power::privacy_cli(rest),
         Some("print") => print::run(rest),
+        Some("sensors") => sensors::run(rest),
+        Some("web") => web::run(rest),
         Some("share") => share::run(rest),
         Some("mtp") => mtp::run(rest),
         Some("metrics") => metrics::run(rest),

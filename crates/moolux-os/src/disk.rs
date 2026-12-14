@@ -100,6 +100,32 @@ pub fn eject_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+pub fn mount_smb_cli(args: &[String]) -> Result<(), String> {
+    if args.len() < 2 {
+        return Err("usage: moolux mount-smb //HOST/SHARE TARGET [user=...,pass=...]".into());
+    }
+    let share = &args[0];
+    let target = &args[1];
+    let host = share
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .filter(|h| !h.is_empty())
+        .ok_or("invalid SMB share path (expected //HOST/SHARE)")?;
+    use std::net::ToSocketAddrs;
+    let ip = format!("{}:445", host)
+        .to_socket_addrs()
+        .map_err(|e| format!("resolve {}: {}", host, e))?
+        .find(|a| a.is_ipv4())
+        .map(|a| a.ip().to_string())
+        .ok_or_else(|| format!("no IPv4 address for {}", host))?;
+    let extra = args.get(2).map(String::as_str).unwrap_or("guest");
+    let opts = format!("ip={},iocharset=utf8,{}", ip, extra);
+    mount_with_data(share, target, "cifs", 0, Some(&opts))?;
+    println!("mounted {} on {}", share, target);
+    Ok(())
+}
+
 /// A mounted filesystem that is released when dropped.
 pub struct Mounted(pub String);
 
