@@ -252,6 +252,15 @@
 - [ ] **[Q-42] Laptop `Fn` Polish (`KEY_MICMUTE` + LED, Keyboard Backlight, `CapsLock` OSD) & Two-Way Wi-Fi Drop (`moolux-desk` & `moolux-os`)**
   - Support `/sys/class/leds/*::kbd_backlight`, hardware `KEY_MICMUTE` toggle + mic-mute LED, and brief `CapsLock`/`NumLock` OSD pills.
   - Extend `moolux share --receive [DIR]` (and `desk files` *"Receive over Wi-Fi"*) with an HTTP upload page + QR code so phones can send files or text snippets straight to `~/Downloads`.
+
+- [ ] **[Q-43] Hardware Sensors, Wake-on-LAN & Scheduled Auto-Updates (`moolux-os` & `moolux-net`)**
+  - Add `moolux sensors` reading CPU/NVMe/GPU temperatures and fan RPM from `/sys/class/hwmon/*` & `/sys/class/thermal/*` (also feeding `desk tasks` thermal display).
+  - Add pure-Rust Wake-on-LAN (`netctl wol <MAC>`) sending UDP magic packets to wake LAN hosts.
+  - Add `moolux update auto on|off` for 24/7 NUC/router appliances to automatically download & stage verified A/B updates during off-peak hours (protected by automatic rollback).
+
+- [ ] **[Q-44] Per-App Volume Mixer & Wi-Fi Hotspot Mode (`moolux-sound`, `moolux-wifi` & `moolux-desk`)**
+  - Add per-application audio stream volume controls in `moolux-sound` and the desktop Volume popup (adjust browser/music/call volumes independently).
+  - Add `wifi hotspot <SSID> <PASSWORD>` AP mode (pure-Rust `nl80211` AP + LAN DHCP/NAT reuse) so a laptop or NUC can share its Ethernet connection over Wi-Fi.
 ---
 
 ## Release Milestones (Execution Cut-Line)
