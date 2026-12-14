@@ -261,6 +261,15 @@
 - [ ] **[Q-44] Per-App Volume Mixer & Wi-Fi Hotspot Mode (`moolux-sound`, `moolux-wifi` & `moolux-desk`)**
   - Add per-application audio stream volume controls in `moolux-sound` and the desktop Volume popup (adjust browser/music/call volumes independently).
   - Add `wifi hotspot <SSID> <PASSWORD>` AP mode (pure-Rust `nl80211` AP + LAN DHCP/NAT reuse) so a laptop or NUC can share its Ethernet connection over Wi-Fi.
+
+- [ ] **[Q-45] Lightweight Web Admin Dashboard (`moolux web`), SMB/CIFS Shares & Cloud Encrypted Backup (`moolux-os` & `moolux-desk`)**
+  - Add pure-Rust HTTP admin dashboard (`moolux web [--port 8080]`, OS-password authenticated) for headless NUC/router monitoring (CPU/RAM/sensors, `svcd`, DHCP leases, firewall, 1-click OTA update).
+  - Add `moolux mount-smb` (`cifs` kernel mount) and *"Connect to SMB Share (`smb://`)"* in `desk files` for Windows/NAS network folders.
+  - Add WebDAV and S3-compatible remote targets to `moolux backup` encrypted auto-backups.
+
+- [ ] **[Q-46] Custom Global Keyboard Shortcuts & Screen Recorder Audio (`moolux-desk`)**
+  - Add **Settings → Keyboard Shortcuts** allowing users to bind/edit custom global hotkeys (`Super+E`, `Super+B`, custom commands) persisted in `/etc/desk.conf`.
+  - Extend Screen Recorder (`[Q-30]`) with optional microphone/system audio capture toggle.
 ---
 
 ## Release Milestones (Execution Cut-Line)
