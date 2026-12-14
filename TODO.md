@@ -294,6 +294,10 @@
 - [ ] **[Q-52] Firefox Add-on, Native Wayland Browsers & Web Apps Manager (`moolux-desk`)**
   - Add **Firefox** alongside Chromium/Chrome in Software Store (`desk addon`) and launch browsers in native Wayland mode (`--ozone-platform=wayland` / `MOZ_ENABLE_WAYLAND=1`) with VA-API hardware video decode.
   - Add a Linux Mint-style **Web Apps Manager** (`desk webapp`) turning web apps (WhatsApp Web, Gmail, Meet, Teams, Notion) into standalone Start Menu & Taskbar apps (`--app=URL`).
+
+- [ ] **[Q-53] Browser Power Features: HTTPS-Only + DoH, Reader Mode, Password Vault, Tab Search & Page QR (`moolux-browser`)**
+  - *(Already done in `moolux-browser/src/privacy.rs`: `upgrade_https`, encrypted-at-rest `PasswordVault`, `extract_reader_html`, `search_tabs`, and `encode_qr_url`.)*
+  - Wire UI toggles/overlays into `moolux-browser/src/main.rs` (`F9` Reader Mode, `Ctrl+Shift+A` Tab Search, `Ctrl+Shift+Q` QR Share popup, and Password autofill prompt).
 ---
 
 ## Release Milestones (Execution Cut-Line)

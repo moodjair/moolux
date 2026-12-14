@@ -26,6 +26,8 @@ mod draw;
 mod library;
 mod logic;
 mod pages;
+#[allow(dead_code)]
+mod privacy;
 
 use logic::{Kind, Line, Suggestion};
 
