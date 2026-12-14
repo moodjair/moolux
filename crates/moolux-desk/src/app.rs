@@ -634,6 +634,8 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
     let mut pixels = Pixels::new(&shm, &qh, w, h)?;
     let mut dirty = true;
     // When the caret last changed.
+    crate::theme::follow_settings();
+    let mut looked = Instant::now();
     let mut blink = Instant::now();
     // The place under the pointer, to redraw when it changes; the shape last set, and the
     // serial it is set with.
@@ -712,6 +714,11 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
         }
         if fds[1].revents != 0 || app.tick().is_some() {
             dirty |= app.ready();
+        }
+        // A change of theme reaches open windows the next time something happens in them.
+        if looked.elapsed() >= Duration::from_secs(2) {
+            looked = Instant::now();
+            dirty |= crate::theme::follow_settings();
         }
         if std::mem::take(&mut s.refocused) {
             dirty = true;

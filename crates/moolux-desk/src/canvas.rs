@@ -23,6 +23,7 @@ pub struct Canvas<'a> {
 
 impl Canvas<'_> {
     pub fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, colour: u32) {
+        let colour = crate::theme::map(colour);
         let (x0, x1) = (x.clamp(0, self.w), (x + w).clamp(0, self.w));
         for row in y.clamp(0, self.h)..(y + h).clamp(0, self.h) {
             self.px[(row * self.w + x0) as usize..(row * self.w + x1) as usize].fill(colour);
@@ -178,7 +179,8 @@ impl Canvas<'_> {
     /// joined to the letter before it where Unicode has the pair as one character
     /// (decomposed "café" from a Mac), and left out where it has not. Characters the font
     /// has not (CJK, box drawing) are drawn as `mono` draws them.
-    pub fn text(&mut self, mut x: i32, y: i32, text: &str, fg: u32) {
+    pub fn text(&mut self, mut x: i32, y: i32, text: &str, colour: u32) {
+        let fg = crate::theme::map(colour);
         for c in composed(text) {
             match ui_glyph(c) {
                 Some(g) => {
@@ -198,7 +200,8 @@ impl Canvas<'_> {
 
     /// As `text`, every character in a cell of the same width: for columns lined up with
     /// spaces, logs and files being edited.
-    pub fn mono(&mut self, mut x: i32, y: i32, text: &str, fg: u32) {
+    pub fn mono(&mut self, mut x: i32, y: i32, text: &str, colour: u32) {
+        let fg = crate::theme::map(colour);
         for c in composed(text) {
             self.glyph(x, y, c, fg, false);
             x += char_width(c) as i32 * glyph_w();
@@ -319,6 +322,8 @@ impl Canvas<'_> {
         if r == 0 {
             return self.fill(x, y, w, h, colour);
         }
+        // `fill` maps its colour itself; the corners are blended here.
+        let corner = crate::theme::map(colour);
         self.fill(x, y + r, w, h - 2 * r, colour);
         self.fill(x + r, y, w - 2 * r, r, colour);
         self.fill(x + r, y + h - r, w - 2 * r, r, colour);
@@ -328,7 +333,7 @@ impl Canvas<'_> {
                 let (fx, fy) = (r as f32 - dx as f32 - 0.5, r as f32 - dy as f32 - 0.5);
                 let a = ((r as f32 + 0.5 - (fx * fx + fy * fy).sqrt()).clamp(0.0, 1.0) * 255.0) as u32;
                 for (px, py) in [(x + dx, y + dy), (x + w - 1 - dx, y + dy), (x + dx, y + h - 1 - dy), (x + w - 1 - dx, y + h - 1 - dy)] {
-                    self.blend(px, py, colour, a);
+                    self.blend(px, py, corner, a);
                 }
             }
         }
@@ -366,6 +371,40 @@ impl Canvas<'_> {
             self.shade(x, y + 1, 1, h - 2, a);
             self.shade(x + w - 1, y + 1, 1, h - 2, a);
         }
+    }
+}
+
+/// Soften a picture `w` pixels wide: a box of `r` pixels each way, run across then down,
+/// with a running sum, so the cost does not grow with `r`.
+pub fn blur(px: &mut [u32], w: usize, r: usize) {
+    if w == 0 || px.len() < w || r == 0 {
+        return;
+    }
+    let h = px.len() / w;
+    let mut line = Vec::new();
+    let mut pass = |px: &mut [u32], start: usize, step: usize, n: usize| {
+        line.clear();
+        line.extend((0..n).map(|i| px[start + i * step]));
+        let at = |i: isize| line[i.clamp(0, n as isize - 1) as usize];
+        let parts = |p: u32| [p >> 16 & 255, p >> 8 & 255, p & 255];
+        let mut sum = [0u32; 3];
+        for i in -(r as isize)..=r as isize {
+            sum.iter_mut().zip(parts(at(i))).for_each(|(s, p)| *s += p);
+        }
+        let span = 2 * r as u32 + 1;
+        for i in 0..n {
+            px[start + i * step] = sum[0] / span << 16 | sum[1] / span << 8 | sum[2] / span;
+            let (gone, come) = (parts(at(i as isize - r as isize)), parts(at(i as isize + r as isize + 1)));
+            for c in 0..3 {
+                sum[c] = sum[c] + come[c] - gone[c];
+            }
+        }
+    };
+    for y in 0..h {
+        pass(px, y * w, 1, w);
+    }
+    for x in 0..w {
+        pass(px, x, w, h);
     }
 }
 
@@ -414,5 +453,16 @@ mod tests {
         Canvas { px: &mut px, w: w as i32 + 8, h: 24 }.text(2, 4, "Ågjy…", 0xffffff);
         let lit: Vec<(usize, usize)> = px.iter().enumerate().filter(|(_, &p)| p != 0).map(|(i, _)| (i % (w + 8), i / (w + 8))).collect();
         assert!(!lit.is_empty() && lit.iter().all(|&(x, y)| (1..=w + 3).contains(&x) && (3..4 + GLYPH_H as usize + 1).contains(&y)), "{lit:?}");
+    }
+
+    #[test]
+    fn blurring_spreads_a_dot_and_leaves_a_plain_colour() {
+        let mut plain = vec![0x336699u32; 20 * 10];
+        blur(&mut plain, 20, 3);
+        assert!(plain.iter().all(|&p| p == 0x336699));
+        let mut dot = vec![0u32; 9 * 9];
+        dot[4 * 9 + 4] = 0xffffff;
+        blur(&mut dot, 9, 1);
+        assert!(dot[4 * 9 + 4] != 0 && dot[3 * 9 + 3] != 0 && dot[0] == 0 && dot[4 * 9 + 4] < 0xffffff);
     }
 }

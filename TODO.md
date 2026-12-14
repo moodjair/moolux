@@ -130,7 +130,7 @@
   - Render asynchronous cached PNG/JPEG **image thumbnails** (via `moolux-picture`) in `desk files` icon view so picture folders show real photo previews.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-21] Runtime Theme Engine, Auto Day/Night Schedule, Rounded Window Corners & Cached Frosted Glass (`moolux-desk`)**
+- [x] **[Q-21] Runtime Theme Engine, Auto Day/Night Schedule, Rounded Window Corners & Cached Frosted Glass (`moolux-desk`)**
   - Extract hardcoded colors in `crates/moolux-desk/src/ui.rs` into a runtime `Theme` palette (`MooLux Dark`, `MooLux Light`, `High Contrast`, plus Accent Colors: Mint, Blue, Purple, Teal, Amber) configurable live in Settings → Screen/Appearance, with configurable **Auto-Schedule** for both Night Light hours and automatic **Light (day) ↔ Dark (night)** theme switching.
   - Add rounded top window corners (`radius = 8px`), a subtle 1px highlight border around the active window, and deeper active vs. softer inactive drop shadows in `server.rs`.
   - Implement a fast 2-pass separable box blur helper in `crates/moolux-desk/src/canvas.rs` and cache the blurred wallpaper backdrop for the panel, floating dock, Start menu/App Grid, and lock screen (`session.rs`) so frosted glass looks crisp with near-zero per-frame CPU cost.

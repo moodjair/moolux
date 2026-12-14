@@ -366,7 +366,9 @@ def desktop():
             return tuple(pixels[at:at + 3])
 
         type_text('echo layout=modern > .desk.conf\n', 10)
-        check('modern layout: the bar moves to the top', top_bar('modern') == (47, 47, 47), '%s' % (top_bar('modern'),))
+        # The bar is frosted glass: its dark grey with a little of the wallpaper in it.
+        dark_bar = lambda shade: all(abs(v - 47) <= 9 for v in shade)
+        check('modern layout: the bar moves to the top', dark_bar(top_bar('modern')), '%s' % (top_bar('modern'),))
         type_text('rm -f /tmp/grid-ran\n', 2)
         key('meta_l', wait=3)
         screen('modern-grid')
@@ -379,8 +381,22 @@ def desktop():
         type_text('desk settings Screen &\n', 5)
         screen('modern-settings')
         key('alt-f4')
+        type_text('echo theme=light >> .desk.conf\n', 10)
+        light = top_bar('modern-light')
+        check('the light theme turns the bar pale', min(light) > 180, '%s' % (light,))
+        type_text('desk settings Screen &\n', 5)
+        screen('light-settings')
+        key('alt-f4')
         type_text('rm .desk.conf\n', 10)
-        check('and the classic layout comes back', top_bar('classic') != (47, 47, 47), '%s' % (top_bar('classic'),))
+        check('and the classic layout comes back', not dark_bar(top_bar('classic')), '%s' % (top_bar('classic'),))
+        def middle(name):
+            width, _, pixels = screen(name)
+            return pixels[width * 200 * 3:width * 440 * 3]
+        shown = middle('windows-shown')
+        key('meta_l-d', wait=3)
+        away = middle('windows-away')
+        key('meta_l-d', wait=3)
+        check('Super+D puts the windows away and brings them back', away != shown and middle('windows-back') == shown)
 
         for name in ('tasks', 'network', 'logs'):
             type_text('desk %s &\n' % name, 5)
@@ -434,7 +450,7 @@ def desktop():
         key('alt-f4', wait=2)
 
         click(40, 783)                      # menu
-        click(60, 800 - 34 - 28 // 2, 4)    # its last entry: log out
+        click(60, 800 - 34 - 28 * 2 - 28 // 2, 4)    # third from the end: log out
         out = vm.run('ps | grep -c "[d]esk term"')
         check('logging out closes the applications', out.split()[:1] == ['0'], out)
         screen('logout')
@@ -559,7 +575,7 @@ def dragging():
 
         def log_out():
             key('meta_l', wait=3)
-            click(56, 751, 9)
+            click(56, 751 - 2 * 28, 9)  # above Restart and Power off
 
         log_out()
         out = running('edit')

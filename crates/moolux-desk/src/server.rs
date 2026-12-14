@@ -90,6 +90,8 @@ const BELL_W: i32 = 30;
 /// Room at the right end of the panel for the network, the bell and the clock.
 const LINK_W: i32 = 116 + BELL_W;
 const SOUND_W: i32 = 56;
+/// The "show the desktop" strip at the end of the classic panel.
+const CORNER: i32 = 6;
 /// Rows of the panel's popups, tall enough for a finger.
 const POP_ROW: i32 = 32;
 const NET_W: i32 = 360;
@@ -820,6 +822,14 @@ impl State {
             self.leave(leave::Leave::LogOut);
             return;
         }
+        if args == ["restart"] {
+            self.leave(leave::Leave::Restart);
+            return;
+        }
+        if args == ["poweroff"] {
+            self.leave(leave::Leave::ShutDown);
+            return;
+        }
         if args == ["lock"] {
             self.lock_screen();
             return;
@@ -891,7 +901,11 @@ impl State {
     fn read_night_light(&mut self) {
         let home = self.session.as_ref().map(|s| s.user.home.clone());
         let value = |key| setting(home.as_deref(), key).unwrap_or_default();
-        let warm = light::night_filter(&value("nightlight="), &value("nightlight-strength="), light::minute_of(&self.clock));
+        let minute = light::minute_of(&self.clock);
+        if crate::theme::apply(&value("theme="), &value("accent="), &value("daylight="), minute) {
+            self.dirty = true;
+        }
+        let warm = light::night_filter_at(&value("nightlight="), &value("nightlight-strength="), minute, crate::theme::day(&value("daylight=")));
         if warm != self.warm {
             self.warm = warm;
             self.dirty = true;
@@ -1268,7 +1282,11 @@ impl State {
             return;
         }
         if self.on_bar(y) {
-            if x < self.start_w() {
+            // The strip in the corner shows the desktop.
+            if !self.is_modern() && x >= self.screen.0 - CORNER {
+                self.show_desktop();
+                self.dirty = true;
+            } else if x < self.start_w() {
                 self.open_menu();
             } else {
                 let w = self.screen.0;
@@ -1820,8 +1838,8 @@ impl State {
             let (x, y) = (win.x, win.y - TITLE_H);
             c.shadow(x, y, iw, ih + TITLE_H, if active { 14 } else { 8 });
             let bar = if active { 0x2b2b2b } else { 0x353535 };
-            c.round(x - 1, y - 1, iw + 2, ih + TITLE_H + 2, 7, ui::BORDER);
-            c.round(x, y, iw, TITLE_H + 8, 6, bar);
+            c.round(x - 1, y - 1, iw + 2, ih + TITLE_H + 2, 9, if active { 0x5a5a5a } else { ui::BORDER });
+            c.round(x, y, iw, TITLE_H + 8, 8, bar);
             c.fill(x, y + TITLE_H - 1, iw, 1, 0x232323);
             let buttons = if win.fixed { 2 } else { 3 };
             let room = ((iw - 2 * buttons * TITLE_H - 16) / glyph_w()).max(0) as usize;
@@ -1867,7 +1885,7 @@ impl State {
         }
         self.draw_popups(c);
         let (top, modern) = (self.bar_top(), self.is_modern());
-        c.fill(0, top, w, PANEL_H, 0x2f2f2f);
+        self.backdrop.glass(c, ui::Rect { x: 0, y: top, w, h: PANEL_H }, 0, 0x2f2f2f, 218);
         c.fill(0, if modern { PANEL_H - 1 } else { top }, w, 1, 0x454545);
         let on_menu = self.menu || (self.on_bar(self.pointer.1) && self.pointer.0 < self.start_w());
         if on_menu {
@@ -1899,11 +1917,22 @@ impl State {
                 } else if !win.minimized {
                     c.round(x, top + 4, task - 6, PANEL_H - 8, 4, 0x3a3a3a);
                 }
-                let title = ui::clip(&win.title, ((task - 20) / glyph_w()).max(0) as usize);
-                c.text(x + 8, top + 9, &title, if win.minimized { 0x8a8a8a } else { 0xdadada });
+                if task >= 60 {
+                    ui::icon(c, shell::window_icon(&win.title), x + 6, top + 8, 18);
+                }
+                let left = if task >= 60 { 28 } else { 8 };
+                let title = ui::clip(&win.title, ((task - left - 12) / glyph_w()).max(0) as usize);
+                c.text(x + left, top + 9, &title, if win.minimized { 0x8a8a8a } else { 0xdadada });
             }
         }
         let hover = |from: i32, to: i32| self.on_bar(self.pointer.1) && self.pointer.0 >= from && self.pointer.0 < to;
+        if !modern {
+            let lit = hover(w - CORNER, w);
+            c.fill(w - CORNER, top + 1, 1, PANEL_H - 1, 0x5a5a5a);
+            if lit {
+                c.fill(w - CORNER + 1, top + 1, CORNER - 1, PANEL_H - 1, 0x6a6a6a);
+            }
+        }
         let (clock, link) = (self.clock_x(), self.link_w());
         if hover(clock, clock + 50) {
             c.round(clock - 2, top + 4, 50, PANEL_H - 8, 4, 0x474747);

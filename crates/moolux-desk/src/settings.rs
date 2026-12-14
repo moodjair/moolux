@@ -59,6 +59,12 @@ pub fn save_setting(key: &str, value: &str) -> Result<(), String> {
     fs::write(&path, text).map_err(|e| e.to_string())
 }
 
+/// One of the user's settings, empty when not set.
+fn read_setting(key: &str) -> Option<String> {
+    let text = fs::read_to_string(format!("{}/.desk.conf", std::env::var("HOME").unwrap_or_default())).ok()?;
+    text.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == key).map(|p| p.1.to_string()))
+}
+
 /// Make a picture file the desktop's background; says what happened.
 pub fn set_background(path: &std::path::Path) -> String {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
@@ -80,6 +86,9 @@ enum Do {
     Keyboard(&'static str),
     Night(light::Schedule),
     Strength(u32),
+    Theme(&'static str),
+    Accent(&'static str),
+    Daylight(&'static str),
     Sound(&'static str),
     /// Choose a device: "output" or "input", and its number in the list (none: auto).
     SoundDevice(&'static str, Option<usize>),
@@ -514,7 +523,7 @@ impl Settings {
                 let pick = |on: bool| if on { ui::ACCENT } else { ui::BUTTON };
                 out.push((at(LIGHT_X, 72, LIGHT_W), Widget::Text("Night light (warmer colours)".into())));
                 let night = self.night.unwrap_or(light::Schedule::Off);
-                let schedules = [("Off", light::Schedule::Off, 50), ("Always", light::Schedule::Always, 66), ("19:00-07:00", light::Schedule::Evening, LIGHT_W - 128)];
+                let schedules = [("Off", light::Schedule::Off, 50), ("Always", light::Schedule::Always, 66), ("At night", light::Schedule::Evening, LIGHT_W - 128)];
                 let mut x = LIGHT_X;
                 for (label, schedule, w) in schedules {
                     button(&mut out, x, 92, w, label, Do::Night(schedule), pick(night == schedule));
@@ -523,6 +532,27 @@ impl Settings {
                 out.push((at(LIGHT_X, 126, LIGHT_W), Widget::Text("Strength".into())));
                 for (i, (label, strength)) in STRENGTHS.into_iter().enumerate() {
                     button(&mut out, LIGHT_X + i as i32 * 74, 146, 68, label, Do::Strength(strength), pick(self.strength == strength));
+                }
+                let look = |key: &str| read_setting(key).unwrap_or_default();
+                let (theme, accent, daylight) = (look("theme"), look("accent"), look("daylight"));
+                // Further right than the night light: the rows on the left reach past it.
+                let x0 = LIGHT_X + 34;
+                out.push((at(x0, 180, 180), Widget::Text("Theme".into())));
+                for (i, (name, label)) in crate::theme::THEMES.into_iter().enumerate() {
+                    let on = theme == name || theme.is_empty() && name == "dark";
+                    button(&mut out, x0 + (i % 2) as i32 * 94, 200 + (i / 2) as i32 * 28, 88, label, Do::Theme(name), pick(on));
+                }
+                out.push((at(x0, 260, 180), Widget::Text("Accent".into())));
+                for (i, (name, main, _)) in crate::theme::ACCENTS.into_iter().enumerate() {
+                    let on = accent == name || accent.is_empty() && i == 0;
+                    let mut label = name[..1].to_uppercase();
+                    label.push_str(if on { "*" } else { "" });
+                    button(&mut out, x0 + i as i32 * 37, 280, 33, &label, Do::Accent(name), main);
+                }
+                out.push((at(x0, 312, 180), Widget::Text("Day is".into())));
+                for (i, (label, ..)) in crate::theme::DAYS.into_iter().enumerate() {
+                    let on = daylight == label || daylight.is_empty() && i == 1;
+                    button(&mut out, x0, 332 + i as i32 * 24, 120, label, Do::Daylight(label), pick(on));
                 }
             }
             "Network" => {
@@ -752,6 +782,12 @@ impl Settings {
         out
     }
 
+    /// Save one choice about the desktop's looks and tell it.
+    fn look(&mut self, key: &str, value: &str) {
+        self.message = save_setting(key, value).and_then(|()| ipc::night_light_changed()).map_or_else(|e| e, |()| "saved".into());
+        crate::theme::follow_settings();
+    }
+
     fn report(&mut self, result: Result<String, String>, done: &str) {
         let said = match result {
             Ok(s) if s.is_empty() => done.to_string(),
@@ -818,6 +854,9 @@ impl Settings {
                 self.night = Some(schedule);
                 self.message = save_setting("nightlight", schedule.name()).and_then(|()| ipc::night_light_changed()).map_or_else(|e| e, |()| "night light saved".into());
             }
+            Do::Theme(name) => self.look("theme", name),
+            Do::Accent(name) => self.look("accent", name),
+            Do::Daylight(hours) => self.look("daylight", hours),
             Do::Strength(strength) => {
                 self.strength = strength;
                 self.message = save_setting("nightlight-strength", &strength.to_string()).and_then(|()| ipc::night_light_changed()).map_or_else(|e| e, |()| "night light saved".into());

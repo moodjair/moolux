@@ -70,6 +70,9 @@ impl State {
         if x >= self.bell_x() && x < self.clock_x() {
             return Some((area(self.bell_x(), self.clock_x()), "Notifications".into()));
         }
+        if !self.is_modern() && x >= w - super::CORNER {
+            return Some((area(w - super::CORNER, w), "Show desktop".into()));
+        }
         if x >= link - 6 && x < w {
             return Some((area(link - 6, link + 60), self.network_tip()));
         }

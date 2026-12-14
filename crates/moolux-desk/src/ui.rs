@@ -398,6 +398,83 @@ fn disc(c: &mut Canvas, cx: i32, cy: i32, r: i32, colour: impl Fn(i32, i32) -> u
 /// folder, home, computer, browser, term, trash, settings, edit, view, calc, store,
 /// tasks, network, logs, lock, logout, monitor, mc.
 pub fn icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
+    if s <= 0 || s > 128 {
+        return;
+    }
+    let picture = smooth_icon(kind, s);
+    for (i, &(colour, a)) in picture.iter().enumerate() {
+        let (px, py) = (x + i as i32 % s, y + i as i32 / s);
+        if a > 0 && px >= 0 && py >= 0 && px < c.w && py < c.h {
+            let at = (py * c.w + px) as usize;
+            // The colours are already weighted by their coverage.
+            let under = crate::canvas::mix(c.px[at], 0, a as u32);
+            c.px[at] = [16, 8, 0].into_iter().fold(0, |out, sh| out | ((under >> sh & 255) + (colour >> sh & 255)).min(255) << sh);
+        }
+    }
+}
+
+/// Pixels of an icon: the colour weighted by how much of the pixel is covered, and that.
+type Picture = std::rc::Rc<Vec<(u32, u8)>>;
+
+/// Places and documents are shapes of their own; programs sit on a tile.
+fn on_a_tile(kind: &str) -> bool {
+    matches!(kind, "computer" | "monitor" | "browser" | "term" | "settings" | "edit" | "view" | "calc" | "store" | "tasks" | "network" | "logs" | "osk" | "play" | "pdf" | "disks" | "install")
+}
+
+fn smooth_icon(kind: &str, s: i32) -> Picture {
+    const N: i32 = 4;
+    thread_local! {
+        static MADE: std::cell::RefCell<std::collections::HashMap<(String, i32, u32), Picture>> = Default::default();
+    }
+    // The theme changes some of an icon's greys.
+    let look = crate::theme::map(0x5a5a5a) ^ crate::theme::map(0x6f8f57).rotate_left(8);
+    MADE.with(|made| {
+        made.borrow_mut()
+            .entry((kind.to_string(), s, look))
+            .or_insert_with(|| {
+                let big = s * N;
+                // Drawn on black and on white: what differs is what shows through.
+                let drawn = |back: u32| {
+                    let mut px = vec![back; (big * big) as usize];
+                    let mut c = Canvas { px: &mut px, w: big, h: big };
+                    if on_a_tile(kind) {
+                        crate::theme::as_is(|| {
+                            let r = big / 5;
+                            c.round(0, 0, big, big, r, 0x6b7280);
+                            c.round(0, N, big, big - N, r, 0x2e333b);
+                            c.round(N, N * 2, big - 2 * N, big / 2, r, 0x3a404a);
+                        });
+                        // A program's picture keeps its own colours in every theme.
+                        let inner = big * 3 / 4;
+                        crate::theme::as_is(|| draw_icon(&mut c, kind, (big - inner) / 2, (big - inner) / 2, inner));
+                    } else {
+                        draw_icon(&mut c, kind, 0, 0, big);
+                    }
+                    px
+                };
+                let (dark, light) = (drawn(0), drawn(0xffffff));
+                let mut out = Vec::with_capacity((s * s) as usize);
+                for y in 0..s {
+                    for x in 0..s {
+                        let (mut sum, mut through) = ([0u32; 3], 0u32);
+                        for k in 0..N * N {
+                            let at = ((y * N + k / N) * big + x * N + k % N) as usize;
+                            for (c, sh) in [16, 8, 0].into_iter().enumerate() {
+                                sum[c] += dark[at] >> sh & 255;
+                            }
+                            through += (light[at] >> 8 & 255).saturating_sub(dark[at] >> 8 & 255);
+                        }
+                        let n = (N * N) as u32;
+                        out.push((sum[0] / n << 16 | sum[1] / n << 8 | sum[2] / n, 255 - (through / n).min(255) as u8));
+                    }
+                }
+                std::rc::Rc::new(out)
+            })
+            .clone()
+    })
+}
+
+fn draw_icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
     let p = |v: i32| v * s / 40;
     let folder = |c: &mut Canvas| {
         c.round(x + p(2), y + p(6), p(16), p(8), p(2), 0x6f8a5a);
@@ -405,6 +482,20 @@ pub fn icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
         c.fill(x + p(2), y + p(12), p(36), p(2), 0xa6be8d);
     };
     match kind {
+        "restart" | "poweroff" => {
+            c.circle(x + p(20), y + p(21), p(14), 0xbfc3c8);
+            c.circle(x + p(20), y + p(21), p(9), 0x2f2f2f);
+            // A break in the ring at the top: with a stroke for the power switch, with an
+            // arrow head for going round again.
+            c.fill(x + p(14), y + p(4), p(12), p(12), 0x2f2f2f);
+            if kind == "poweroff" {
+                c.fill(x + p(18), y + p(4), p(4), p(17), 0xd25454);
+            } else {
+                for k in 0..p(8) {
+                    c.fill(x + p(23), y + p(6) + k / 2, p(9) - k, 1, 0xbfc3c8);
+                }
+            }
+        }
         "folder" | "files" | "mc" => folder(c),
         "home" => {
             folder(c);

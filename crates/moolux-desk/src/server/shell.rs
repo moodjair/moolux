@@ -169,6 +169,7 @@ impl State {
         c.shadow(dock.x, dock.y, dock.w, dock.h, 10);
         c.round(dock.x - 1, dock.y - 1, dock.w + 2, dock.h + 2, 15, ui::BORDER);
         c.round(dock.x, dock.y, dock.w, dock.h, 14, 0x2f2f2f);
+        self.backdrop.glass(c, dock, 14, 0x2f2f2f, 218);
         let tasks = self.tasks().len();
         for (r, item) in self.dock_items() {
             if r.has(self.pointer.0, self.pointer.1) {

@@ -167,6 +167,15 @@ impl Warm {
 
 /// The filter to draw with, from the saved schedule and strength and the time of day;
 /// `None` when the night light is off now.
+pub fn night_filter_at(schedule: &str, strength: &str, minute: Option<u32>, (from, to): (u32, u32)) -> Option<Warm> {
+    // "At night" is outside the hours of daylight.
+    let night = minute.is_some_and(|m| m >= to || m < from);
+    match Schedule::parse(schedule) {
+        Schedule::Evening => night.then(|| night_filter("on", strength, minute)).flatten(),
+        _ => night_filter(schedule, strength, minute),
+    }
+}
+
 pub fn night_filter(schedule: &str, strength: &str, minute: Option<u32>) -> Option<Warm> {
     let schedule = Schedule::parse(schedule);
     // Without a clock, "evening" cannot be decided: better off than on all day.

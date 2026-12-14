@@ -40,6 +40,8 @@ impl Choice {
 pub struct Backdrop {
     key: Option<(Choice, i32, i32)>,
     px: Vec<u32>,
+    /// The same, blurred: what is seen through a panel.
+    frost: Vec<u32>,
     /// The helper at work on a picture; the built-in one is shown meanwhile.
     loading: Option<Receiver<Option<Vec<u32>>>>,
 }
@@ -55,6 +57,7 @@ impl Backdrop {
                 match result.ok().flatten() {
                     Some(px) => {
                         self.px = px;
+                        self.frost = frosted(&self.px, self.key.as_ref().map_or(0, |k| k.1));
                         true
                     }
                     None => false,
@@ -81,12 +84,37 @@ impl Backdrop {
                     built_in(c.w, c.h)
                 }
             };
+            self.frost = frosted(&self.px, key.1);
             self.key = Some(key);
         }
         if self.px.len() == c.px.len() {
             c.px.copy_from_slice(&self.px);
         }
     }
+
+    /// A pane of frosted glass over the wallpaper: the blurred picture under `colour` at
+    /// `alpha`. Without a wallpaper of this size the colour is laid on alone.
+    /// `round` leaves that much of each corner as it was.
+    pub fn glass(&self, c: &mut Canvas, r: crate::ui::Rect, round: i32, colour: u32, alpha: u32) {
+        let colour = crate::theme::map(colour);
+        let seen = self.frost.len() == c.px.len();
+        for y in r.y.max(0)..(r.y + r.h).min(c.h) {
+            for x in r.x.max(0)..(r.x + r.w).min(c.w) {
+                let (dx, dy) = ((round - (x - r.x).min(r.x + r.w - 1 - x)).max(0), (round - (y - r.y).min(r.y + r.h - 1 - y)).max(0));
+                if dx * dx + dy * dy > round * round {
+                    continue;
+                }
+                let at = (y * c.w + x) as usize;
+                c.px[at] = if seen { mix(self.frost[at], colour, alpha) } else { colour };
+            }
+        }
+    }
+}
+
+fn frosted(px: &[u32], w: i32) -> Vec<u32> {
+    let mut out = px.to_vec();
+    crate::canvas::blur(&mut out, w.max(0) as usize, 14);
+    out
 }
 
 /// Ask a helper of the user's for the picture's pixels.

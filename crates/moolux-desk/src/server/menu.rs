@@ -26,7 +26,7 @@ const GROUPS: [&str; 5] = ["Internet", "Office", "Programming", "Media", "System
 
 /// Menu entries: label, group (none for the two below the groups) and the arguments `desk`
 /// is started with.
-pub const MENU: [(&str, &str, &[&str]); 21] = [
+pub const MENU: [(&str, &str, &[&str]); 23] = [
     ("Web browser", "Internet", &["browser"]),
     // Only listed when their add-ons are installed.
     ("Chromium", "Internet", &["chromium"]),
@@ -50,6 +50,8 @@ pub const MENU: [(&str, &str, &[&str]); 21] = [
     ("Midnight Commander", "System", &["term", "mc"]),
     ("Lock screen", "", &["lock"]),
     ("Log out", "", &["logout"]),
+    ("Restart", "", &["restart"]),
+    ("Power off", "", &["poweroff"]),
 ];
 
 #[derive(Clone)]
@@ -82,6 +84,9 @@ struct Layout {
     top: i32,
 }
 
+/// What is at the foot of the menu, whatever group is shown.
+const FOOTER: [(&str, &str); 4] = [("Lock screen", "lock"), ("Log out", "logout"), ("Restart", "restart"), ("Power off", "poweroff")];
+
 fn icon(args: &[String]) -> &str {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {
@@ -92,6 +97,8 @@ fn icon(args: &[String]) -> &str {
         ["chrome", ..] => "chrome",
         ["app", _, ..] => args[1].as_str(),
         [] => "logout",
+        ["restart"] => "restart",
+        ["poweroff"] => "poweroff",
         _ => args[0].as_str(),
     }
 }
@@ -136,7 +143,7 @@ impl State {
         // As tall as the fullest group needs, so that choosing another one moves nothing.
         let fullest = GROUPS.iter().map(|g| all.iter().filter(|e| e.group == *g).count()).max().unwrap_or(0);
         let room = ((self.screen.1 - PANEL_H - HEAD) / ITEM_H).max(4) as usize;
-        let rows = fullest.max(groups.len() + 2).min(room);
+        let rows = fullest.max(groups.len() + FOOTER.len()).min(room);
         let page_size = if list.len() > rows { rows - 1 } else { rows };
         let pages = list.len().div_ceil(page_size).max(1);
         Layout { groups, list, rows, page_size, pages, top: self.screen.1 - PANEL_H - ITEM_H * rows as i32 }
@@ -212,10 +219,8 @@ impl State {
         }
         let row = ((y - l.top) / ITEM_H) as usize;
         if x < CAT_W {
-            if row + 1 == l.rows {
-                self.special("Log out");
-            } else if row + 2 == l.rows {
-                self.special("Lock screen");
+            if row + FOOTER.len() >= l.rows && row < l.rows {
+                self.special(FOOTER[row + FOOTER.len() - l.rows].0);
             } else if let Some(&g) = l.groups.get(row) {
                 self.search.clear();
                 (self.start_menu.group, self.start_menu.chosen, self.start_menu.page) = (g, 0, 0);
@@ -369,6 +374,7 @@ impl State {
         let (top, panel) = (l.top, self.screen.1 - PANEL_H);
         c.shadow(0, top - HEAD, MENU_W, panel - top + HEAD, 10);
         c.round(0, top - HEAD, MENU_W, panel - top + HEAD + 6, 6, 0x2f2f2f);
+        self.backdrop.glass(c, ui::Rect { x: 0, y: top - HEAD, w: MENU_W, h: panel - top + HEAD }, 6, 0x2f2f2f, 232);
         let who = self.session.as_ref().map_or("", |s| s.user.name.as_str());
         let hy = top - HEAD + 6;
         c.circle(18, hy + 11, 10, ui::ACCENT);
@@ -400,9 +406,9 @@ impl State {
             }
             c.text(12, y + text_y, group, 0xdadada);
         }
-        for (row, label, kind) in [(l.rows - 2, "Lock screen", "lock"), (l.rows - 1, "Log out", "logout")] {
-            let y = top + row as i32 * ITEM_H;
-            if row + 2 == l.rows {
+        for (k, (label, kind)) in FOOTER.into_iter().enumerate() {
+            let y = top + (l.rows - FOOTER.len() + k) as i32 * ITEM_H;
+            if k == 0 {
                 c.fill(8, y, CAT_W - 16, 1, 0x454545);
             }
             if over(0, CAT_W, y) {

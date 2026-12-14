@@ -104,7 +104,7 @@ impl State {
     }
 
     /// Put away every window of this workspace; again brings the same ones back.
-    fn show_desktop(&mut self) {
+    pub(super) fn show_desktop(&mut self) {
         let current = self.ext.desks.current;
         let shown: Vec<wl_surface::WlSurface> = self.windows.iter().filter(|w| w.desk == current && !w.minimized).map(|w| w.surface.clone()).collect();
         if shown.is_empty() {

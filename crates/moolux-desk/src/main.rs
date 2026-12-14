@@ -36,7 +36,7 @@ mod viewer;
 mod wallpaper;
 mod warnings;
 
-use moolux_desk::{app, canvas, clip, dialog, ipc, keys, rfb, ui};
+use moolux_desk::{app, canvas, clip, dialog, ipc, keys, rfb, theme, ui};
 
 use std::process::Command;
 

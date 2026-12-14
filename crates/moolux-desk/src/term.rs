@@ -150,45 +150,7 @@ impl App for Terminal {
     }
 
     fn draw(&mut self, c: &mut Canvas) {
-        c.fill(0, 0, c.w, c.h, BG);
-        ui::spot(ui::Rect { x: 0, y: 0, w: c.w, h: c.h }, ui::Cursor::Text);
-        let history = self.grid.history.len();
-        let first = history - self.back.min(history);
-        let track = ui::Rect { x: c.w - ui::SCROLL_W, y: 0, w: ui::SCROLL_W, h: c.h };
-        // Full screen programs draw the screen themselves: there is nothing to scroll.
-        self.bar = ui::Scrollbar { track, total: if self.grid.app_cursor { 0 } else { history + self.rows }, shown: self.rows, top: first };
-        for row in 0..self.rows {
-            for col in 0..self.cols {
-                let cell = self.grid.seen(col, row, self.back);
-                // The right half of a wide character was drawn with its left half.
-                if cell.c == RIGHT_HALF {
-                    continue;
-                }
-                let wide = col + 1 < self.cols && self.grid.seen(col + 1, row, self.back).c == RIGHT_HALF;
-                let cells = 1 + wide as i32;
-                let (x, y) = (PAD + col as i32 * glyph_w(), PAD + row as i32 * GLYPH_H);
-                let cursor = self.back == 0 && self.grid.cursor && (col, row) == (self.grid.x, self.grid.y);
-                // A block that blinks; only its outline when the keyboard is elsewhere.
-                let block = cursor && ui::focused() && ui::caret_lit();
-                let (mut fg, mut bg) = if block { (cell.bg, cell.fg) } else { (cell.fg, cell.bg) };
-                if self.selected(first + row, col) {
-                    (fg, bg) = (0xffffff, ui::SELECT);
-                }
-                if bg != BG {
-                    c.fill(x, y, cells * glyph_w(), GLYPH_H, bg);
-                }
-                if cell.c != ' ' {
-                    c.glyph_cells(x, y, cell.c, fg, cell.bold, cells);
-                }
-                if cursor && !ui::focused() {
-                    let w = cells * glyph_w();
-                    for (rx, ry, rw, rh) in [(x, y, w, 1), (x, y + GLYPH_H - 1, w, 1), (x, y, 1, GLYPH_H), (x + w - 1, y, 1, GLYPH_H)] {
-                        c.fill(rx, ry, rw, rh, cell.fg);
-                    }
-                }
-            }
-        }
-        self.bar.draw(c);
+        crate::theme::as_is(|| self.draw_cells(c))
     }
 
     fn key(&mut self, p: Press) {
@@ -283,6 +245,50 @@ impl App for Terminal {
 
     fn done(&self) -> bool {
         self.ended
+    }
+}
+
+impl Terminal {
+    fn draw_cells(&mut self, c: &mut Canvas) {
+        c.fill(0, 0, c.w, c.h, BG);
+        ui::spot(ui::Rect { x: 0, y: 0, w: c.w, h: c.h }, ui::Cursor::Text);
+        let history = self.grid.history.len();
+        let first = history - self.back.min(history);
+        let track = ui::Rect { x: c.w - ui::SCROLL_W, y: 0, w: ui::SCROLL_W, h: c.h };
+        // Full screen programs draw the screen themselves: there is nothing to scroll.
+        self.bar = ui::Scrollbar { track, total: if self.grid.app_cursor { 0 } else { history + self.rows }, shown: self.rows, top: first };
+        for row in 0..self.rows {
+            for col in 0..self.cols {
+                let cell = self.grid.seen(col, row, self.back);
+                // The right half of a wide character was drawn with its left half.
+                if cell.c == RIGHT_HALF {
+                    continue;
+                }
+                let wide = col + 1 < self.cols && self.grid.seen(col + 1, row, self.back).c == RIGHT_HALF;
+                let cells = 1 + wide as i32;
+                let (x, y) = (PAD + col as i32 * glyph_w(), PAD + row as i32 * GLYPH_H);
+                let cursor = self.back == 0 && self.grid.cursor && (col, row) == (self.grid.x, self.grid.y);
+                // A block that blinks; only its outline when the keyboard is elsewhere.
+                let block = cursor && ui::focused() && ui::caret_lit();
+                let (mut fg, mut bg) = if block { (cell.bg, cell.fg) } else { (cell.fg, cell.bg) };
+                if self.selected(first + row, col) {
+                    (fg, bg) = (0xffffff, ui::SELECT);
+                }
+                if bg != BG {
+                    c.fill(x, y, cells * glyph_w(), GLYPH_H, bg);
+                }
+                if cell.c != ' ' {
+                    c.glyph_cells(x, y, cell.c, fg, cell.bold, cells);
+                }
+                if cursor && !ui::focused() {
+                    let w = cells * glyph_w();
+                    for (rx, ry, rw, rh) in [(x, y, w, 1), (x, y + GLYPH_H - 1, w, 1), (x, y, 1, GLYPH_H), (x + w - 1, y, 1, GLYPH_H)] {
+                        c.fill(rx, ry, rw, rh, cell.fg);
+                    }
+                }
+            }
+        }
+        self.bar.draw(c);
     }
 }
 
