@@ -177,7 +177,7 @@
 
 - [ ] **[Q-28] Unified Quick Settings Grid, OSD Pill, Pin/Intellihide Dock, Window Exposé & Smart Window Placement (`moolux-desk`)**
   - Combine quick toggles (Wi-Fi, Bluetooth, Night Light, Dark/Light theme, Power Profile, Keep Awake, Do Not Disturb) plus Volume/Brightness sliders into one clean **Quick Settings** panel popup (`server.rs` / `panel.rs`), and render a floating bottom-center **OSD Pill** (~1.2 s auto-dismiss) when Volume, Mute, Brightness, or Caps Lock changes.
-  - Upgrade Dock/Taskbar (`server/shell.rs`): right-click **Pin to Dock / Unpin**, drag-to-reorder pinned icons, and **Intellihide / Auto-Hide Dock** (`dock_hide=never|intellihide|always`) for `modern` layout.
+  - Upgrade Dock/Taskbar (`server/shell.rs`): right-click **Pin to Dock / Unpin**, drag-to-reorder pinned icons, **Intellihide / Auto-Hide Dock** (`dock_hide=never|intellihide|always`) for `modern` layout, **right-click window context menu** on taskbar/dock buttons (`Minimize`, `Maximize/Restore`, `Move to Workspace 1–4`, `Close`, plus middle-click to close), **right-click desktop background menu** (`New Folder`, `Open Terminal Here`, `Change Wallpaper`, `Display Settings`), double-click titlebar to maximize/restore, and **True Fullscreen** (`xdg_toplevel::set_fullscreen` / `F11` hiding titlebar and panel cleanly for YouTube/VLC).
   - Add **Window Exposé / Overview** (`Super+Tab` or top-left hot corner showing live scaled thumbnails of open windows) and **Smart Window Placement** (cascade offset + remember last native app sizes in `~/.desk.conf`).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
@@ -200,7 +200,7 @@
   - *Verify:* `cargo test -p moolux-desk -p moolux-picture --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-32] External & Network Storage in `desk files`: `exFAT`/`NTFS` Auto-Mount, Android MTP, SFTP Drives & Wi-Fi QR Share (`moolux-desk` & `moolux-os`)**
-  - Extend USB auto-mount in `crates/moolux-desk/src/media.rs` (and `moolux-os/src/disk.rs`) to mount `exfat` and `ntfs3` volumes safely with UTF-8 filenames and user ownership alongside `vfat`/`ext4`.
+  - Extend USB auto-mount in `crates/moolux-desk/src/media.rs` (and `moolux-os/src/disk.rs`) to mount `exfat` and `ntfs3` volumes safely with UTF-8 filenames and user ownership alongside `vfat`/`ext4`, and add a clickable **[⏏ Eject]** button in the `desk files` sidebar & panel USB indicator (`sync` + `umount` + *"Safe to remove USB drive"* notification).
   - Add pure-Rust USB **MTP** device access (via `/dev/bus/usb/*` bulk ioctls) so connected Android phones appear in the `desk files` sidebar.
   - Add **"Connect to Server" (`sftp://user@host[:port]/path`)** in `desk files` (reusing MooLux's pure-Rust SFTP client) and right-click **"Share on Wi-Fi (QR Code)"** (ephemeral LAN HTTP server + scannable pure-Rust QR popup for wireless phone downloads).
   - *Verify:* `cargo test -p moolux-desk -p moolux-os --target x86_64-unknown-linux-musl`.
@@ -208,7 +208,7 @@
 - [ ] **[Q-33] Networking Suite: System-Wide mDNS (`.local`), Captive Portal Detection & Built-in WireGuard VPN (`moolux-net`, `moolux-wifi` & `moolux-desk`)**
   - Add pure-Rust multicast DNS (`224.0.0.251:5353`) in `moolux-net` announcing `<hostname>.local` and resolving `*.local` names across LAN/WiFi (and allow hot-plugged USB Ethernet/tethering `usb*`/`eth*` interfaces to enable DHCP easily in `netctl` / Settings).
   - Detect public Wi-Fi **captive portals** via a lightweight non-blocking HTTP probe after DHCP lease, posting a clickable **"Sign in to Wi-Fi network"** notification that opens the portal URL in the browser.
-  - Add pure-Rust **WireGuard** Netlink management (`wg up|down|status` reading `/etc/wireguard/*.conf`) in `moolux-net` + **Import `.conf`** & **VPN On/Off** toggle in Settings → Network and Quick Settings.
+  - Add pure-Rust **WireGuard** Netlink management (`wg up|down|status` reading `/etc/wireguard/*.conf`) in `moolux-net` + **Import `.conf`** & **VPN On/Off** toggle in Settings → Network and Quick Settings, plus GUI **DHCP / Static IP / Gateway / Custom DNS** (`1.1.1.1`, `8.8.8.8`) fields in Settings → Network (`network.rs` / `settings.rs`).
   - *Verify:* `cargo test -p moolux-net -p moolux-wifi -p moolux-desk --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-34] Tidy GRUB Boot Menu, Ventoy Compatibility, Quiet Pure-Rust Boot Splash & Rescue Mode (`moolux-os`, `moolux-init` & `make-iso.sh`)**
@@ -230,6 +230,7 @@
   - In `scripts/build-initramfs.sh` (single pass): generate standard `/etc/os-release` (`NAME="MooLux"`, `ID=moolux`, `VERSION_ID` from `VERSION`, `PRETTY_NAME="MooLux <VERSION>"`; update `neofetch`/About), pre-configure `/etc/update.conf` to `source=https://github.com/moodjair/moolux/releases/download/latest`, and switch initramfs compression from `gzip -9` to `zstd` if Alpine's kernel supports `CONFIG_RD_ZSTD=y` (clean fallback to `gzip -9`).
   - In `crates/moolux-os/src/updater.rs`: print live terminal progress (`downloading 45% (25/55 MiB)` → `verifying` → `writing slot`) during `moolux update apply` when stdout/stderr is a TTY, and support the `--reboot` flag on `moolux update apply [--reboot] [SOURCE]` (consistent with `moolux update BUNDLE --reboot`).
   - Add a lightweight daily background update check (zero traffic when offline or `source=off`) posting a non-intrusive **"MooLux Update Available"** notification + panel badge linking directly to **Settings → Update** (`Check` / `Install` / `Restart`).
+  - Add automatic `/var/log/*.log` size cap & rotation (cap at ~2 MiB → rotate to `*.1` in `moolux-init`/`svcd`) plus repeated identical error rate-limiting (`"repeated N times"`) in `bt daemon` / `wifi daemon` so `MOOPERSIST` can never fill up from noisy logs.
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` and QEMU boot test (`python3 tests/qemu.py`).
 
 - [ ] **[Q-38] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
