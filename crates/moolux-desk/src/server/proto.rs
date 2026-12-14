@@ -69,6 +69,7 @@ pub struct Extra {
     pub image_inbox: Arc<Mutex<Option<Vec<u8>>>>,
     pub primary: super::primary::Primary,
     pub quick: super::quick::Quick,
+    pub search: super::search::Search,
     pub activation: super::activation::Activation,
     /// Kept here, beside the clipboard, so that the compositor's state needs no new fields:
     /// the workspaces, the clipboard history and a drag in progress.

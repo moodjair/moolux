@@ -181,7 +181,7 @@
   - Add **Window Exposé / Overview** (`Super+Tab` or top-left hot corner showing live scaled thumbnails of open windows) and **Smart Window Placement** (cascade offset + remember last native app sizes in `~/.desk.conf`).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-29] Shared Floating Search Popups: Quick Launcher (`Super+Space`), Clipboard History (`Super+V`) & Emoji/Symbol Picker (`Super+.`) (`moolux-desk`)**
+- [x] **[Q-29] Shared Floating Search Popups: Quick Launcher (`Super+Space`), Clipboard History (`Super+V`) & Emoji/Symbol Picker (`Super+.`) (`moolux-desk`)**
   - Build one reusable centered floating searchable popup widget in `crates/moolux-desk/src/server/` powering:
     - **Quick Launcher (`Super+Space` / `Alt+Space`)**: instant fuzzy app search, inline math (`= 25000*12`), recent files, and quick system actions (`lock`, `sleep`, `reboot`, `poweroff`).
     - **Clipboard History (`Super+V`)**: backed by `server/cliphist.rs` to re-copy/paste prior clipboard entries.

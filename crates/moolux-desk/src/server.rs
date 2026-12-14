@@ -26,6 +26,7 @@ mod desktop;
 mod dnd;
 mod primary;
 mod quick;
+mod search;
 mod activation;
 mod proto;
 pub(crate) mod remote;
@@ -92,6 +93,8 @@ enum Popup {
     Task(u32, i32),
     /// Quick settings, with the volume and whether muted.
     Quick(u32, bool),
+    /// The search box in the middle of the screen.
+    Search,
 }
 const QUICK_W: i32 = 34;
 /// The bell of the notifications, left of the clock.
@@ -605,6 +608,7 @@ impl State {
             Popup::Clips => return self.clips_rect(),
             Popup::Task(_, x) => return self.task_menu_rect(x),
             Popup::Quick(..) => return self.quick_rect(),
+            Popup::Search => return self.search_rect(),
             Popup::Power => {
                 let (mw, mh) = (220, POWER_MENU.len() as i32 * ITEM_H + 8);
                 ui::Rect { x: (w - mw) / 2, y: (self.screen.1 - mh) / 2, w: mw, h: mh }
@@ -615,7 +619,7 @@ impl State {
         }
         // Under the top bar: what belongs to the clock in the middle, the rest at the right.
         match p {
-            Popup::Power | Popup::Task(..) | Popup::Quick(..) => classic,
+            Popup::Power | Popup::Task(..) | Popup::Quick(..) | Popup::Search => classic,
             Popup::Desktop(..) => ui::Rect { y: classic.y.max(PANEL_H), ..classic },
             Popup::Calendar(..) | Popup::Notes => ui::Rect { x: (w - classic.w) / 2, y: PANEL_H + 6, ..classic },
             _ => ui::Rect { y: PANEL_H + 6, ..classic },
@@ -716,6 +720,7 @@ impl State {
             Popup::Clips => self.clips_click(x, y),
             Popup::Task(id, _) => self.task_menu_click(id, r, y),
             Popup::Quick(..) => self.quick_click(p, x, y),
+            Popup::Search => self.search_click(r, y),
             Popup::Power => {
                 let item = POWER_MENU.get(((y - r.y - 4).max(0) / ITEM_H) as usize);
                 self.popup = None;
@@ -1636,6 +1641,21 @@ impl State {
                 self.launch(&[app]);
                 return;
             }
+            // Super+Space or Alt+Space: find a program; Super+.: a symbol.
+            if code == 57 && self.mods & 72 != 0 {
+                self.toggle_search(false);
+                return;
+            }
+            if code == 52 && self.mods & 64 != 0 {
+                self.toggle_search(true);
+                return;
+            }
+            if self.popup == Some(Popup::Search) {
+                let typed = String::from_utf8_lossy(&bytes_for(code, self.mods, self.locked, false)).into_owned();
+                if self.search_key(code, &typed) {
+                    return;
+                }
+            }
             // Super+Tab: all windows at once. Super+A: quick settings.
             if code == 15 && self.mods & 64 != 0 {
                 self.toggle_overview();
@@ -2255,6 +2275,7 @@ impl State {
             Popup::Clips => self.draw_clips(c, r),
             Popup::Task(id, _) => self.draw_task_menu(c, id, r),
             Popup::Quick(level, muted) => self.draw_quick(c, (level, muted), r),
+            Popup::Search => self.draw_search(c, r),
             Popup::Power => {
                 c.round(r.x, r.y, r.w, r.h, 6, ui::BACK);
                 for (i, label) in POWER_MENU.into_iter().enumerate() {

@@ -107,6 +107,11 @@ fn icon(args: &[String]) -> &str {
     }
 }
 
+/// Every program the menu lists, by name, with what starts it.
+pub(super) fn programs(home: &str) -> Vec<(String, Vec<String>)> {
+    entries(home).into_iter().map(|e| (e.label, e.args)).collect()
+}
+
 /// What the menu lists now: the programs of the system and the add-ons installed, and what
 /// ArtCraft Launcher put in the user's own menu.
 fn entries(home: &str) -> Vec<Entry> {

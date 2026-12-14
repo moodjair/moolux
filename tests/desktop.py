@@ -30,7 +30,7 @@ SHOTS = os.environ.get('DESK_SHOTS', WORK)
 SOCKET = WORK + '/monitor.sock'
 KEYS = {' ': 'spc', '.': 'dot', '/': 'slash', '\n': 'ret', '-': 'minus', '>': 'shift-dot',
         ':': 'shift-semicolon', '_': 'shift-minus', '&': 'shift-7', '=': 'equal', '"': 'shift-apostrophe',
-        '$': 'shift-4', '!': 'shift-1', '(': 'shift-9', ')': 'shift-0', '[': 'bracket_left', ']': 'bracket_right', '\\': 'backslash'}
+        '$': 'shift-4', '!': 'shift-1', '(': 'shift-9', ')': 'shift-0', '[': 'bracket_left', ']': 'bracket_right', '*': 'shift-8', '\\': 'backslash'}
 
 
 def png(width, height, rgb):
@@ -434,6 +434,20 @@ def desktop():
         key('esc', wait=2)
         click(820, 766, 2, button=2)
         screen('window-menu')
+        key('esc', wait=2)
+        # The search box: a sum, then a program started by typing part of its name.
+        key('meta_l-spc', wait=2)
+        type_text('6*7', 2)
+        screen('search-sum')
+        key('esc', wait=2)
+        key('meta_l-spc', wait=2)
+        type_text('calcul\n', 6)
+        expect(vm, 'the search box starts a program',
+               "cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -q 'exe cal[c]' && echo found-\"\"ok", 'found-ok')
+        screen('search-calc')
+        key('alt-f4', wait=2)
+        key('meta_l-dot', wait=2)
+        screen('symbols')
         key('esc', wait=2)
         type_text('desk settings Touchpad &\n', 5)
         screen('touchpad-settings')

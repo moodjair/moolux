@@ -163,6 +163,11 @@ impl State {
     /// the text goes into the shared file, and the focused application is offered it.
     pub(super) fn use_clip(&mut self, k: usize) {
         let Some(text) = self.ext.clips.items.get(k).cloned() else { return };
+        self.copy_text(&text);
+    }
+
+    /// Put a text on the clipboard, as the desktop.
+    pub(super) fn copy_text(&mut self, text: &str) {
         let Some((path, uid, gid)) = self.clip_path() else { return };
         if let Some((source, _)) = self.ext.selection.take() {
             if source.is_alive() {
@@ -173,7 +178,7 @@ impl State {
         if super::proto::write_clip(&path, text.as_bytes(), uid, gid).is_ok() {
             self.ext.clips.seen = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
         }
-        self.ext.clips.add(&text);
+        self.ext.clips.add(text);
         self.offer_selection();
         self.popup = None;
         self.dirty = true;
