@@ -21,6 +21,7 @@ mod menu;
 mod osk;
 mod cliphist;
 mod cursors;
+mod desktop;
 mod dnd;
 mod primary;
 mod proto;
@@ -235,6 +236,10 @@ struct State {
     /// Where the next release of a dragged window would snap it: 0 left, 1 top, 2 right.
     snap: Option<u8>,
     clicked_icon: Option<(usize, Instant)>,
+    /// What is in `~/Desktop`: names, and whether each is a folder.
+    desktop_files: Vec<(String, bool)>,
+    /// Drops on the desktop still being copied, with what was dragged.
+    drop_jobs: Vec<(Child, wayland_server::protocol::wl_data_source::WlDataSource)>,
     media: Media,
     /// What the panel says about the network, and the WiFi signal when known.
     link: panel::Link,
@@ -734,11 +739,6 @@ impl State {
 
     fn tasks_left(&self) -> i32 {
         BUTTON_W + 8 + QUICK.len() as i32 * QUICK_W + 6
-    }
-
-    fn icon_at(&self, x: i32, y: i32) -> Option<usize> {
-        let (col, row) = ((x - 16) / ICON_W, (y - 16) / ICON_H);
-        (x >= 16 && y >= 16 && col == 0 && (row as usize) < ICONS.len()).then_some(row as usize)
     }
 
     /// The active window's button puts it away; any other brings it up.
@@ -1259,10 +1259,11 @@ impl State {
                 return;
             }
             // A double click on a desktop icon starts it.
-            if let Some(k) = self.icon_at(x, y).filter(|_| !self.is_modern()) {
+            if let Some(k) = self.icon_at(x, y) {
                 if self.clicked_icon.is_some_and(|(j, t)| j == k && t.elapsed().as_millis() < 600) {
                     self.clicked_icon = None;
-                    self.launch(ICONS[k].1);
+                    let open = self.desktop_items().swap_remove(k).open;
+                    self.launch(&open.iter().map(String::as_str).collect::<Vec<_>>());
                 } else {
                     self.clicked_icon = Some((k, Instant::now()));
                 }
@@ -1660,10 +1661,9 @@ impl State {
             self.draw_pointer(c);
             return;
         }
-        // The modern desktop is left clear.
-        let icons = if self.is_modern() { &[][..] } else { &ICONS[..] };
-        for (k, (label, _, kind)) in icons.iter().enumerate() {
-            let (x, y) = (16, 16 + k as i32 * ICON_H);
+        for (k, item) in self.desktop_items().iter().enumerate() {
+            let (x, y) = self.icon_place(k);
+            let (label, kind) = (item.label.as_str(), item.kind);
             if self.clicked_icon.is_some_and(|(j, _)| j == k) {
                 c.round(x + 4, y, ICON_W - 8, ICON_H - 6, 6, 0x4a5a40);
             }
@@ -2055,7 +2055,7 @@ impl State {
 
     /// Whether a click at this point of the desktop's own furniture does something.
     fn over_button(&self, x: i32, y: i32) -> bool {
-        if self.greeting() || self.drag.is_some() || self.resize.is_some() {
+        if self.greeting() || self.drag.is_some() || self.resize.is_some() || self.dragging() {
             return false;
         }
         if let Some(p) = self.popup {
@@ -2534,6 +2534,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         notes: Vec::new(),
         snap: None,
         clicked_icon: None,
+        desktop_files: Vec::new(),
+        drop_jobs: Vec::new(),
         media: Media::default(),
         link: panel::Link::Offline,
         signal: None,
@@ -2613,6 +2615,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         if scanned.elapsed().as_secs() >= 2 {
             scanned = Instant::now();
             input::scan(&mut devices);
+            state.scan_desktop();
         }
         for e in events.drain(..) {
             state.last_input = Instant::now();
@@ -2675,6 +2678,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         state.pointers.retain(|p| p.is_alive());
         state.keyboards.retain(|k| k.is_alive());
         state.children.retain_mut(|c| matches!(c.try_wait(), Ok(None)));
+        state.finish_drops();
         // The network popup's scan ends on its own time; the loop wakes at least each second.
         if state.backdrop.poll() {
             state.dirty = true;

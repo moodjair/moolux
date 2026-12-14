@@ -213,6 +213,17 @@ impl PdfViewer {
 }
 
 impl App for PdfViewer {
+    fn drag_over(&mut self, _x: i32, _y: i32, mimes: &[String]) -> Option<String> {
+        moolux_desk::uri::accept(mimes)
+    }
+
+    fn dropped(&mut self, _x: i32, _y: i32, _mime: &str, data: &[u8], _moving: bool) {
+        let Some(path) = moolux_desk::uri::first_file(data).filter(|p| p.to_str().is_some_and(is_pdf)) else { return };
+        let size = self.size;
+        *self = PdfViewer::new(path.to_str());
+        self.size = size;
+    }
+
     fn size(&self) -> (i32, i32) {
         (760, 640)
     }

@@ -17,6 +17,7 @@ use crate::ui::{self, Rect};
 use crate::{clip, find, ipc};
 
 mod drag;
+pub use drag::drop_helper;
 
 const TOOL_H: i32 = 44;
 const TAB_H: i32 = 28;
@@ -394,6 +395,16 @@ pub fn new_folder_in_home() -> Result<(), String> {
     let home = PathBuf::from(std::env::var("HOME").map_err(|_| "no home folder".to_string())?);
     let to = free_name(&home, "New Folder");
     fs::create_dir(&to).map_err(|e| format!("{}: {}", to.display(), e))
+}
+
+/// The application a file of this name is opened with: the editor when unsure.
+pub fn program_for(name: &str) -> &'static str {
+    match kind_of(name, false) {
+        Kind::Picture => "view",
+        _ if crate::play::is_audio(name) || crate::play::is_video(name) => "play",
+        _ if crate::pdf::is_pdf(name) => "pdf",
+        _ => "edit",
+    }
 }
 
 /// Names the Files app can unpack (what is inside is then told by its first bytes).
@@ -1280,7 +1291,10 @@ impl Files {
             return self.sort_by(s);
         }
         let Some(i) = self.at(x, y) else {
-            self.chosen.clear();
+            if self.mods & 4 == 0 {
+                self.chosen.clear();
+            }
+            self.lasso_press(x, y);
             return;
         };
         let cursor = self.tab().cursor;
@@ -1395,11 +1409,11 @@ impl App for Files {
 
     fn tick(&self) -> Option<std::time::Duration> {
         // Often while a search brings in hits, so that they show as they are found.
-        Some(std::time::Duration::from_millis(if self.looking { 100 } else { 2000 }))
+        Some(std::time::Duration::from_millis(if self.drag.scroll != 0 { 80 } else if self.looking { 100 } else { 2000 }))
     }
 
     fn ready(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.edge_scroll();
         if let Some(f) = self.finder.as_mut() {
             let hits = f.take();
             let running = f.running();

@@ -437,6 +437,22 @@ impl Player {
 }
 
 impl App for Player {
+    fn drag_over(&mut self, _x: i32, _y: i32, mimes: &[String]) -> Option<String> {
+        moolux_desk::uri::accept(mimes)
+    }
+
+    fn dropped(&mut self, _x: i32, _y: i32, _mime: &str, data: &[u8], _moving: bool) {
+        let Some(path) = moolux_desk::uri::first_file(data) else { return };
+        if !path.to_str().is_some_and(is_audio) {
+            self.message = "Only MP3, OGG, FLAC and WAV play here.".into();
+            return;
+        }
+        (self.files, self.at) = around(&path);
+        if !self.files.is_empty() {
+            self.start(self.at);
+        }
+    }
+
     fn size(&self) -> (i32, i32) {
         (W, H)
     }

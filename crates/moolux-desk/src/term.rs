@@ -102,6 +102,15 @@ impl Terminal {
 }
 
 impl App for Terminal {
+    fn drag_over(&mut self, _x: i32, _y: i32, mimes: &[String]) -> Option<String> {
+        moolux_desk::uri::accept(mimes)
+    }
+
+    fn dropped(&mut self, _x: i32, _y: i32, _mime: &str, data: &[u8], _moving: bool) {
+        let words = moolux_desk::uri::shell_words(data);
+        self.send(words.as_bytes());
+    }
+
     fn size(&self) -> (i32, i32) {
         (COLS as i32 * glyph_w() + 2 * PAD, ROWS as i32 * GLYPH_H + 2 * PAD)
     }

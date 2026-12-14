@@ -57,7 +57,7 @@
   - Enhance `ui::button` (and titlebar `[–]` `[□]` `[×]` buttons in `server.rs`, highlighting `[×]` in `ui::WARN` red on hover) with subtle hover-lighten and pressed-darken visual feedback.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-08] Rich Drag-and-Drop (`~/Desktop`, Rubber-Band Lasso, Drop-to-Open in Apps, Auto-Scroll & NoDrop Badge) (`moolux-desk`)**
+- [x] **[Q-08] Rich Drag-and-Drop (`~/Desktop`, Rubber-Band Lasso, Drop-to-Open in Apps, Auto-Scroll & NoDrop Badge) (`moolux-desk`)**
   - Show real `~/Desktop` files/folders alongside system desktop icons in `server.rs`, accept file drops onto the desktop background (copy/move into `~/Desktop`) and onto the desktop `Trash` / `Editor` icons, and show a red `NoDrop` badge in `server/dnd.rs` (`draw_drag`) when hovering a target that rejects the drop.
   - Add click-drag **rubber-band / lasso rectangle selection** on empty space in `files.rs` plus auto-scrolling when dragging near the top/bottom edge of `files.rs`.
   - Implement `App::drag_over` & `App::dropped` (`text/uri-list`) in `editor.rs` (open dropped file), `term.rs` (paste shell-quoted dropped file/folder paths into PTY), `play.rs` (play dropped audio), `pdf.rs` (open dropped PDF), and `viewer.rs` (open dropped image).

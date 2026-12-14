@@ -453,6 +453,62 @@ def desktop():
     check('media player: its tone reaches the card', heard_tone(heard, 1000))
 
 
+def dragging():
+    """Files dragged out of the file manager onto the desktop."""
+    def goto(x, y):
+        monitor(SOCKET, *['mouse_move -120 -120'] * 14)
+        time.sleep(0.3)
+        while x or y:
+            dx, dy = min(x, 60), min(y, 60)
+            monitor(SOCKET, 'mouse_move %d %d' % (dx, dy))
+            x, y = x - dx, y - dy
+        time.sleep(0.5)
+
+    def drag(x0, y0, x1, y1, shot):
+        goto(x0, y0)
+        monitor(SOCKET, 'mouse_button 1')
+        time.sleep(0.5)
+        dx, dy = x1 - x0, y1 - y0
+        while dx or dy:
+            a, b = max(-60, min(dx, 60)), max(-60, min(dy, 60))
+            monitor(SOCKET, 'mouse_move %d %d' % (a, b))
+            dx, dy = dx - a, dy - b
+            time.sleep(0.2)
+        time.sleep(1.5)
+        screen(shot)
+        monitor(SOCKET, 'mouse_button 0')
+        time.sleep(4)
+
+    vm = machine(INITRD, 'console=tty0 console=ttyS0')
+    try:
+        vm.term.read(90, until=r'# ', idle=6)
+        vm.send('\r')
+        vm.run('adduser --admin budi')
+        vm.send('passwd budi\r', until=r'New password')
+        vm.send('rahasia123\r', until=r'Retype')
+        vm.send('rahasia123\r')
+        home = '/data/home/budi'
+        vm.run('mkdir -p %s; echo isi > %s/seret.txt; chown -R 1000:1000 %s' % (home, home, home))
+        vm.send('desk --boot 2>/tmp/desk.log &\r')
+        until(vm, 'ls /run/desk', 'modes', 60)
+        time.sleep(3)
+        key('tab')
+        type_text('rahasia123\n', 8)
+        click(84 + 8 + 15, 783, 8)  # files on the panel
+        # From empty space up over the folders and the file, then a click to let them go.
+        drag(900, 400, 250, 110, 'lasso')
+        goto(700, 400)
+        monitor(SOCKET, 'mouse_button 1', 'mouse_button 0')
+        time.sleep(1)
+        drag(287, 228, 1150, 400, 'drag-to-desktop')  # seret.txt, the seventh item
+        expect(vm, 'a file dragged onto the desktop is copied there', 'ls %s/Desktop' % home, 'seret.txt')
+        out = vm.run('ls %s; cat /tmp/desk.log' % home)
+        check('the original stays and nothing went wrong', 'seret.txt' in out and 'desk:' not in out, out)
+        screen('desktop-icon')
+    finally:
+        vm.kill()
+
+
 def autostart():
     """With only an open root account the desktop edition boots straight into the desktop."""
     vm = machine(INITRD, 'console=ttyS0 console=tty0')
@@ -473,6 +529,7 @@ def autostart():
 if __name__ == '__main__':
     try:
         autostart()
+        dragging()
         desktop()
     finally:
         shutil.rmtree(WORK, ignore_errors=True)

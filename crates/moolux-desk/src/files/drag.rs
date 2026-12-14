@@ -4,9 +4,11 @@
 //! file lists are copied into the folder under the pointer (a folder icon, a place at the
 //! side, else the folder shown); with Shift they are moved; onto Trash they are trashed.
 
+use std::collections::BTreeSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use moolux_desk::uri;
+use moolux_desk::{ipc, uri};
 
 use super::{paste, trash, Files, Kind, Side, SIDE, SIDE_ROW, STATUS_H};
 use crate::canvas::Canvas;
@@ -23,6 +25,49 @@ pub struct DragState {
     out: Option<Vec<(String, Vec<u8>)>>,
     /// Where a drop would go now, to light it.
     at: Option<Rect>,
+    lasso: Option<Lasso>,
+    /// -1 or 1 while a drag is at the top or bottom edge of the files: they scroll.
+    pub(super) scroll: i64,
+}
+
+/// A rectangle being drawn over empty space to choose what it touches.
+struct Lasso {
+    /// Where it began, with the height scrolled past added, and where the pointer is.
+    from: (i32, i32),
+    at: (i32, i32),
+    /// What was chosen before and stays so (Ctrl).
+    kept: BTreeSet<usize>,
+}
+
+/// How near the top or bottom of the files a drag scrolls them.
+const EDGE: i32 = 24;
+
+/// Do what a drop on the desktop asks with the list of files on standard input. Run by the
+/// desktop as the user.
+pub fn drop_helper(args: &[String]) -> Result<(), String> {
+    let usage = "usage: desk drop-files copy|move|trash|edit [FOLDER]";
+    let mut text = String::new();
+    std::io::stdin().take(1 << 20).read_to_string(&mut text).map_err(|e| e.to_string())?;
+    let paths = uri::decode(&text);
+    let op = args.first().map(String::as_str).ok_or(usage)?;
+    let failed = match op {
+        "copy" | "move" => {
+            let into = PathBuf::from(args.get(1).filter(|d| !d.is_empty()).ok_or(usage)?);
+            std::fs::create_dir_all(&into).map_err(|e| e.to_string())?;
+            drop_files(&paths, &into, op == "move").1
+        }
+        "trash" => {
+            let home = PathBuf::from(std::env::var("HOME").map_err(|_| "no home folder")?);
+            let bin = home.join(".Trash");
+            paths.iter().filter(|p| !p.starts_with(&bin)).filter_map(|p| trash(&home, p).err().map(|e| e.to_string())).last()
+        }
+        "edit" => match paths.iter().find(|p| p.is_file()) {
+            Some(p) => ipc::open(&["edit", &p.to_string_lossy()]).err(),
+            None => Some("only a file can be opened in the editor".into()),
+        },
+        _ => return Err(usage.into()),
+    };
+    failed.map_or(Ok(()), Err)
 }
 
 /// Copy (or move) dropped paths into a folder. Items already in that folder, and a folder
@@ -49,11 +94,76 @@ impl Files {
         self.drag.from = self.at(x, y).filter(|i| self.chosen.contains(i)).map(|_| (x, y));
     }
 
+    fn scrolled(&self) -> i32 {
+        self.tab().top as i32 * self.cell_size().1
+    }
+
+    /// A press on empty space begins the lasso.
+    pub(super) fn lasso_press(&mut self, x: i32, y: i32) {
+        self.drag.lasso = Some(Lasso { from: (x, y + self.scrolled()), at: (x, y), kept: self.chosen.clone() });
+    }
+
+    /// The lasso as a rectangle of the window, and what it touches chosen.
+    fn lasso_rect(&self) -> Option<Rect> {
+        let l = self.drag.lasso.as_ref()?;
+        let (fx, fy) = (l.from.0, l.from.1 - self.scrolled());
+        Some(Rect { x: fx.min(l.at.0), y: fy.min(l.at.1), w: (fx - l.at.0).abs() + 1, h: (fy - l.at.1).abs() + 1 })
+    }
+
+    fn lasso_choose(&mut self) {
+        let Some(r) = self.lasso_rect() else { return };
+        let (w, h) = self.cell_size();
+        let columns = self.columns();
+        let (top, scrolled) = (self.content_top(), self.scrolled());
+        // Icons have room around them which does not count.
+        let inset = if w < h * 4 { 6 } else { 1 };
+        let touched = (0..self.entries.len()).filter(|i| {
+            let (x, y) = (SIDE + (i % columns) as i32 * w + inset, top + (i / columns) as i32 * h - scrolled + inset);
+            x < r.x + r.w && r.x < x + w - 2 * inset && y < r.y + r.h && r.y < y + h - 2 * inset
+        });
+        let mut chosen: BTreeSet<usize> = touched.collect();
+        if let Some(l) = &self.drag.lasso {
+            chosen.extend(&l.kept);
+        }
+        self.chosen = chosen;
+    }
+
+    fn edge_of(&self, y: i32) -> i64 {
+        if y < self.content_top() + EDGE {
+            -1
+        } else if y > self.size.1 - STATUS_H - EDGE {
+            1
+        } else {
+            0
+        }
+    }
+
+    /// One step of the scrolling a drag at an edge asks for; true when something moved.
+    pub(super) fn edge_scroll(&mut self) -> bool {
+        let rows = self.entries.len().div_ceil(self.columns());
+        let most = rows.saturating_sub(self.rows_shown()) as i64;
+        let step = self.drag.scroll;
+        let tab = self.tab_mut();
+        let to = (tab.top as i64 + step).clamp(0, most) as usize;
+        if step == 0 || to == tab.top {
+            return false;
+        }
+        tab.top = to;
+        self.lasso_choose();
+        true
+    }
+
     pub(super) fn drag_release(&mut self) {
-        self.drag.from = None;
+        (self.drag.from, self.drag.lasso, self.drag.scroll) = (None, None, 0);
     }
 
     pub(super) fn drag_motion(&mut self, x: i32, y: i32) {
+        let edge = self.edge_of(y);
+        if let Some(l) = self.drag.lasso.as_mut() {
+            l.at = (x, y);
+            self.drag.scroll = edge;
+            return self.lasso_choose();
+        }
         let Some((fx, fy)) = self.drag.from else { return };
         if (x - fx).abs() < START && (y - fy).abs() < START {
             return;
@@ -99,15 +209,16 @@ impl Files {
     pub(super) fn drop_over(&mut self, x: i32, y: i32, mimes: &[String]) -> Option<String> {
         let target = mimes.iter().any(|m| m == uri::URI_LIST).then(|| self.drop_target(x, y)).flatten();
         self.drag.at = target.as_ref().map(|t| t.1);
+        self.drag.scroll = if x >= SIDE && target.is_some() { self.edge_of(y) } else { 0 };
         target.map(|_| uri::URI_LIST.to_string())
     }
 
     pub(super) fn drop_left(&mut self) {
-        self.drag.at = None;
+        (self.drag.at, self.drag.scroll) = (None, 0);
     }
 
     pub(super) fn drop_in(&mut self, x: i32, y: i32, data: &[u8], moving: bool) {
-        self.drag.at = None;
+        (self.drag.at, self.drag.scroll) = (None, 0);
         let Some((into, _)) = self.drop_target(x, y) else { return };
         let paths = uri::decode(&String::from_utf8_lossy(data));
         if paths.is_empty() {
@@ -144,7 +255,11 @@ impl Files {
 
     /// A frame around where a drop would go.
     pub(super) fn draw_drop(&self, c: &mut Canvas) {
-        let Some(r) = self.drag.at else { return };
+        let lasso = self.lasso_rect().map(|r| {
+            let y = r.y.max(self.content_top());
+            Rect { x: r.x.max(SIDE), y, w: r.x + r.w - r.x.max(SIDE), h: (r.y + r.h).min(self.size.1 - STATUS_H) - y }
+        });
+        let Some(r) = self.drag.at.or(lasso.filter(|r| r.w > 3 && r.h > 3)) else { return };
         for (x, y, w, h) in [(r.x, r.y, r.w, 2), (r.x, r.y + r.h - 2, r.w, 2), (r.x, r.y, 2, r.h), (r.x + r.w - 2, r.y, 2, r.h)] {
             c.fill(x, y, w, h, ui::ACCENT);
         }

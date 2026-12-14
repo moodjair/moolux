@@ -388,6 +388,24 @@ impl Editor {
 }
 
 impl App for Editor {
+    fn drag_over(&mut self, _x: i32, _y: i32, mimes: &[String]) -> Option<String> {
+        moolux_desk::uri::accept(mimes)
+    }
+
+    fn dropped(&mut self, _x: i32, _y: i32, _mime: &str, data: &[u8], _moving: bool) {
+        let Some(path) = moolux_desk::uri::first_file(data).and_then(|p| p.to_str().map(String::from)) else { return };
+        // Unsaved work is never replaced: the file then gets a window of its own.
+        if self.changed || self.dialog.is_some() {
+            if let Err(e) = moolux_desk::ipc::open(&["edit", &path]) {
+                self.message = e;
+            }
+            return;
+        }
+        let (cols, rows) = (self.cols, self.rows);
+        *self = Editor::new(Some(&path));
+        (self.cols, self.rows) = (cols, rows);
+    }
+
     fn size(&self) -> (i32, i32) {
         (COLS as i32 * glyph_w() + 16, BAR_H + ROWS as i32 * GLYPH_H + 32)
     }

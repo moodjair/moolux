@@ -49,6 +49,27 @@ pub fn decode(text: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// For a window that opens files: the type to take from a drag, if it offers files.
+pub fn accept(mimes: &[String]) -> Option<String> {
+    mimes.iter().find(|m| *m == URI_LIST).cloned()
+}
+
+/// The first dropped thing that is an ordinary file.
+pub fn first_file(data: &[u8]) -> Option<PathBuf> {
+    decode(&String::from_utf8_lossy(data)).into_iter().find(|p| p.is_file())
+}
+
+/// Dropped paths as words for a shell, each quoted. A name with control characters is left
+/// out: typed into a terminal, they act on the line itself.
+pub fn shell_words(data: &[u8]) -> String {
+    decode(&String::from_utf8_lossy(data))
+        .iter()
+        .filter_map(|p| p.to_str())
+        .filter(|p| !p.chars().any(char::is_control))
+        .map(|p| format!("'{}' ", p.replace('\'', "'\\''")))
+        .collect()
+}
+
 fn unescape(s: &str) -> Option<Vec<u8>> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -69,6 +90,13 @@ fn unescape(s: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropped_paths_are_quoted_for_the_shell() {
+        let list = encode(&[PathBuf::from("/tmp/a b"), PathBuf::from("/tmp/it's;rm -rf"), PathBuf::from("/tmp/bad\x03name")]);
+        assert_eq!(shell_words(list.as_bytes()), "'/tmp/a b' '/tmp/it'\\''s;rm -rf' ");
+        assert_eq!(accept(&["text/plain".to_string()]), None);
+    }
 
     #[test]
     fn spaces_and_utf8_are_escaped() {

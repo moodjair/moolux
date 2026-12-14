@@ -20,7 +20,9 @@ use wayland_server::backend::ClientId;
 use wayland_server::protocol::wl_surface;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
-use super::{State, BUTTON_W, PANEL_H, QUICK, QUICK_W};
+use super::{State, BUTTON_W, QUICK, QUICK_W};
+#[cfg(test)]
+use super::PANEL_H;
 use crate::canvas::{glyph_w, Canvas, GLYPH_H};
 use crate::keys;
 use crate::ui::{self, Rect};

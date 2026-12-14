@@ -5,7 +5,7 @@
 //! release it gets `drop` and reads the data straight from the source through a pipe.
 //! Shift asks for a move and Ctrl for a copy, as in Nemo.
 
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, FromRawFd, OwnedFd};
 use std::sync::Mutex;
 
 use wayland_server::backend::ClientId;
@@ -13,9 +13,11 @@ use wayland_server::protocol::wl_data_device_manager::DndAction;
 use wayland_server::protocol::{wl_data_offer, wl_data_source, wl_surface};
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource, WEnum};
 
+use super::desktop::Onto;
 use super::{frame, State, SurfaceData};
 use crate::canvas::Canvas;
 use crate::ui;
+use moolux_desk::uri::URI_LIST;
 
 pub const COPY: u32 = 1;
 pub const MOVE: u32 = 2;
@@ -30,6 +32,8 @@ pub struct Drag {
     /// The surface that was told `enter`, and the offer it was given.
     target: Option<wl_surface::WlSurface>,
     offer: Option<wl_data_offer::WlDataOffer>,
+    /// Over the bare desktop: where a drop would go, and as which action.
+    desk: Option<(Onto, u32)>,
 }
 
 #[derive(Default)]
@@ -129,7 +133,7 @@ impl State {
             }
         }
         self.pointer_left();
-        self.ext.dnd.drag = Some(Drag { source, origin, icon, target: None, offer: None });
+        self.ext.dnd.drag = Some(Drag { source, origin, icon, target: None, offer: None, desk: None });
         self.drag_motion();
     }
 
@@ -157,10 +161,97 @@ impl State {
                 self.drag_leave();
                 self.drag_enter(s, (x - ox) as f64, (y - oy) as f64);
             }
-            None => self.drag_leave(),
+            None => {
+                if target.is_some() {
+                    self.drag_leave();
+                }
+                self.drag_over_desktop(x, y);
+            }
         }
         self.update_action();
         self.dirty = true;
+    }
+
+    /// No window under the pointer: the bare desktop and its icons take files.
+    fn drag_over_desktop(&mut self, x: i32, y: i32) {
+        let bare = !self.on_shell(x, y) && !self.menu && self.popup.is_none() && self.window_at(x, y).is_none();
+        let onto = bare.then(|| self.onto_at(x, y)).flatten();
+        let Some(drag) = self.ext.dnd.drag.as_ref() else { return };
+        let Some(source) = drag.source.clone() else { return };
+        let files = source.data::<Mutex<Vec<String>>>().and_then(|m| m.lock().ok().map(|m| m.iter().any(|t| t == URI_LIST))).unwrap_or(false);
+        let allowed = self.ext.dnd.source_actions(&source);
+        let desk = onto.filter(|_| files).and_then(|onto| {
+            let action = match onto {
+                Onto::Folder(_) => choose_action(allowed, COPY | MOVE, COPY, self.mods),
+                Onto::Trash => allowed & MOVE,
+                Onto::Editor => allowed & COPY,
+            };
+            (action != 0).then_some((onto, action))
+        });
+        if desk == drag.desk {
+            return;
+        }
+        source.target(desk.as_ref().map(|_| URI_LIST.to_string()));
+        if source.version() >= 3 {
+            source.action(DndAction::from_bits_truncate(desk.as_ref().map_or(0, |d| d.1)));
+        }
+        if let Some(drag) = self.ext.dnd.drag.as_mut() {
+            drag.desk = desk;
+        }
+    }
+
+    /// Files let go over the desktop: a helper running as the user reads their list and
+    /// acts on it, so that the desktop itself neither waits for it nor touches files.
+    fn drop_on_desktop(&mut self, source: wl_data_source::WlDataSource, onto: Onto, action: u32) {
+        let (op, into) = match &onto {
+            Onto::Folder(dir) => (if action == MOVE { "move" } else { "copy" }, dir.to_string_lossy().into_owned()),
+            Onto::Trash => ("trash", String::new()),
+            Onto::Editor => ("edit", String::new()),
+        };
+        let mut ends = [0; 2];
+        // SAFETY: room for the two descriptors pipe2 makes.
+        let made = unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) } == 0;
+        let child = made.then(|| {
+            // SAFETY: both were just made and are owned by nobody else.
+            let (read, write) = unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
+            let child = self.session.as_ref().and_then(|s| s.command(&["drop-files", op, &into]).stdin(read).spawn().ok());
+            if child.is_some() {
+                source.send(URI_LIST.to_string(), write.as_fd());
+            }
+            child
+        });
+        match child.flatten() {
+            Some(child) => {
+                if source.version() >= 3 {
+                    source.dnd_drop_performed();
+                }
+                self.drop_jobs.push((child, source));
+            }
+            None => source.cancelled(),
+        }
+    }
+
+    /// Tell the source of a drop on the desktop when its files are where they go.
+    pub(super) fn finish_drops(&mut self) {
+        let mut i = 0;
+        while i < self.drop_jobs.len() {
+            let Ok(Some(status)) = self.drop_jobs[i].0.try_wait() else {
+                i += 1;
+                continue;
+            };
+            let (_, source) = self.drop_jobs.swap_remove(i);
+            if source.is_alive() && source.version() >= 3 {
+                if status.success() {
+                    source.dnd_finished();
+                } else {
+                    source.cancelled();
+                }
+            }
+            if !status.success() {
+                self.notify("Not everything dropped could be copied or moved".into());
+            }
+            self.scan_desktop();
+        }
     }
 
     fn drag_enter(&mut self, surface: wl_surface::WlSurface, sx: f64, sy: f64) {
@@ -203,7 +294,7 @@ impl State {
                 d.leave();
             }
         }
-        drag.offer = None;
+        (drag.offer, drag.desk) = (None, None);
         if let Some(s) = drag.source.as_ref().filter(|s| s.is_alive()) {
             s.target(None);
         }
@@ -232,7 +323,12 @@ impl State {
     /// The button was let go: drop if the window under it takes what is offered.
     pub(super) fn drop_drag(&mut self) {
         self.drag_motion();
-        let Some(drag) = self.ext.dnd.drag.take() else { return };
+        let Some(mut drag) = self.ext.dnd.drag.take() else { return };
+        if let (Some((onto, action)), Some(source)) = (drag.desk.take(), drag.source.clone().filter(|s| s.is_alive())) {
+            self.drop_on_desktop(source, onto, action);
+            self.dirty = true;
+            return self.pointer_moved();
+        }
         let taken = match (&drag.offer, &drag.source) {
             (Some(o), Some(_)) => o.data::<DragOffer>().and_then(|d| d.state.lock().ok().map(|s| s.accepted.is_some() && (o.version() < 3 || s.action != 0))).unwrap_or(false),
             (None, None) => drag.target.is_some(),
@@ -290,8 +386,12 @@ impl State {
                 }
             }
         }
-        let action = drag.offer.as_ref().and_then(|o| o.data::<DragOffer>()).and_then(|d| d.state.lock().ok().map(|s| if s.accepted.is_some() { s.action } else { 0 })).unwrap_or(0);
-        let (x, y) = (px + 14, py + 16);
+        let offered = drag.offer.as_ref().and_then(|o| o.data::<DragOffer>()).and_then(|d| d.state.lock().ok().map(|s| if s.accepted.is_some() { s.action } else { 0 }));
+        let action = drag.desk.as_ref().map(|d| d.1).or(offered).unwrap_or(0);
+        // A drag inside one application has no offer: its window says what it takes.
+        let inside = drag.source.is_none() && drag.target.is_some();
+        // Kept on the screen at its right and bottom edges.
+        let (x, y) = ((px + 14).min(c.w - 27), (py + 16).min(c.h - 29));
         c.fill(x - 1, y - 1, 20, 24, ui::BORDER);
         c.fill(x, y, 18, 22, 0xeeeeec);
         for line in [6, 10, 14] {
@@ -311,7 +411,14 @@ impl State {
                     c.fill(bx + 1 - k, by - 1 - k, 2, 2 * k + 2, 0xffffff);
                 }
             }
-            _ => {}
+            _ if inside => {}
+            // Nothing here takes it.
+            _ => {
+                c.circle(bx, by, 7, 0xd9534f);
+                for k in -3..=3 {
+                    c.fill(bx + k - 1, by + k - 1, 2, 2, 0xffffff);
+                }
+            }
         }
     }
 }
