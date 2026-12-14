@@ -234,6 +234,15 @@
 
 - [ ] **[Q-38] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
   - Once `[Q-01]`–`[Q-37]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
+
+- [ ] **[Q-39] Daily-Driver Hardware Polish: Night Light (DRM Gamma LUT), Battery Conservation Mode (80%) & Camera/Mic Privacy Indicator (`moolux-desk` & `moolux-os`)**
+  - Add zero-CPU **Night Light / Blue-Light Filter** via `DRM_IOCTL_MODE_SETGAMMA` (warm 3500K–4500K LUT + sunset/manual toggle in Quick Settings & Settings → Display).
+  - Add **Battery Conservation Mode** (`moolux battery limit 80` writing `/sys/class/power_supply/BAT*/charge_control_end_threshold` for Lenovo/ThinkPad/IdeaPad & supported laptops + Settings → Power toggle).
+  - Add panel **Camera & Mic Privacy Indicator** (small green/orange dot when `/dev/video*` or ALSA capture is active) plus `rfkill` Airplane Mode / hardware kill-switch indicator.
+
+- [ ] **[Q-40] Wireless Printing (Pure-Rust IPP Everywhere / AirPrint) & 1-Click Firewall Profiles (`Home` vs `Public Wi-Fi`) (`moolux-net`, `moolux-os` & `moolux-desk`)**
+  - Add a pure-Rust **IPP Everywhere / AirPrint** client (`moolux print`) discovering LAN printers via mDNS (`_ipp._tcp.local`) and sending PDFs over HTTP POST without CUPS, with a Settings → Printers UI.
+  - Add 1-click **Firewall Profiles** (`Home/Office` allowing LAN SSH/mDNS/share vs `Public Wi-Fi` blocking all incoming connections) in `netctl firewall profile <home|public>` and Quick Settings / Settings → Network.
 ---
 
 ## Release Milestones (Execution Cut-Line)
