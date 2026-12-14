@@ -285,6 +285,15 @@
   - **Undo / Redo (`Ctrl+Z` / `Ctrl+Y`)** for rename, move, and Trash actions.
   - Inline **archive browsing/preview** (`.zip`, `.tar.gz`, `.tar.xz`, `.tar.zst`) with *"Extract Here"* and *"Compress to..."* context actions.
   - **Show Hidden Files (`Ctrl+H`)**, multi-file **Batch Rename (`F2`)**, and a sidebar **Recent Files** view.
+
+- [ ] **[Q-51] MooLux Browser UX & Privacy Upgrade (`moolux-browser`)**
+  - Built-in pure-Rust **Ad & Tracker Blocker** (domain blocklist filter + blocked-count shield badge in the address bar).
+  - **Find-in-Page (`Ctrl+F`)**, **Bookmark Bar**, **Page Zoom (`Ctrl++`/`-`/`0`)**, **Download Manager** popup, **Session Restore**, and **Private/Incognito** window mode.
+  - 1-click **"Open in Chromium / Firefox"** handoff button in the address bar for heavy WebRTC/DRM sites.
+
+- [ ] **[Q-52] Firefox Add-on, Native Wayland Browsers & Web Apps Manager (`moolux-desk`)**
+  - Add **Firefox** alongside Chromium/Chrome in Software Store (`desk addon`) and launch browsers in native Wayland mode (`--ozone-platform=wayland` / `MOZ_ENABLE_WAYLAND=1`) with VA-API hardware video decode.
+  - Add a Linux Mint-style **Web Apps Manager** (`desk webapp`) turning web apps (WhatsApp Web, Gmail, Meet, Teams, Notion) into standalone Start Menu & Taskbar apps (`--app=URL`).
 ---
 
 ## Release Milestones (Execution Cut-Line)

@@ -21,6 +21,7 @@ use servo::{
 };
 use url::Url;
 
+mod adblock;
 mod draw;
 mod library;
 mod logic;
@@ -160,6 +161,8 @@ impl WebViewDelegate for Delegate {
         if request.url.host_str() == Some(logic::INTERNAL_HOST) {
             self.seen.actions.borrow_mut().push(request.url.clone());
             self.shared.changed.set(true);
+            request.deny();
+        } else if adblock::is_blocked_host(request.url.host_str()) {
             request.deny();
         } else if library::is_download(&request.url) && library::download(request.url.as_str()) {
             self.seen.actions.borrow_mut().push(Url::parse(&format!("https://{}/started?u={}", logic::INTERNAL_HOST, url_escape(request.url.as_str()))).expect("an address"));
