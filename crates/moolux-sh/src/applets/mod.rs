@@ -47,7 +47,7 @@ pub const APPLETS: &[&str] = &[
     "md5sum", "sha1sum", "sha512sum",
     "hexdump", "xxd", "od", "strings",
     "tree", "tac", "rev", "nl", "fold", "paste", "join", "split",
-    "dig",
+    "dig", "xdg-open",
 ];
 
 pub fn is_applet(name: &str) -> bool {

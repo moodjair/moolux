@@ -1,4 +1,6 @@
-//! PNG and JPEG pictures, for `fbview` on the console and the desktop's image viewer.
+//! PNG, JPEG and GIF pictures, for `fbview` on the console and the desktop's image viewer.
+
+mod gif;
 
 use std::fs::File;
 use std::io::Read;
@@ -16,7 +18,7 @@ const MAX_PIXELS: usize = 40_000_000;
 
 pub fn is_image(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    [".png", ".jpg", ".jpeg"].iter().any(|e| lower.ends_with(e))
+    [".png", ".jpg", ".jpeg", ".gif"].iter().any(|e| lower.ends_with(e))
 }
 
 /// Pixels as 8-bit RGB.
@@ -78,7 +80,10 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<Picture, String> {
         }
         return Ok(Picture { width, height, rgb });
     }
-    Err("not a PNG or JPEG picture".into())
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return gif::decode_gif(bytes);
+    }
+    Err("not a PNG, JPEG or GIF picture".into())
 }
 
 /// The picture fitted into `width` x `height` (never enlarged beyond 4x), bilinear.

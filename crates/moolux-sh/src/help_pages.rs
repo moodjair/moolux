@@ -544,6 +544,8 @@ split [-l N | -b N] [FILE [PREFIX]]
 Merge lines (paste), join on a key (join), or split into chunks (split)."),
     ("dig", "dig [@SERVER] [+short] NAME [A|AAAA|MX|TXT|NS|CNAME|PTR]
 Query DNS records directly over UDP."),
+    ("xdg-open", "xdg-open URL_OR_FILE
+Open a URL or file in the matching MooLux desktop application."),
 ];
 
 /// The page for a command name (or any of its other names).
