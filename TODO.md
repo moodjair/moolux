@@ -68,7 +68,7 @@
   - Allocate two `DumbBuffer` framebuffers in `Output` for tear-free double-buffered presentation and track a bounding damage rectangle (`dirty_rect: Option<Rect>`) in `server.rs` so small updates (like a blinking caret or clock tick) only composite and copy the changed region instead of the entire 1080p/4K screen.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/desktop.py` (if GUI ISO/VM available).
 
-- [ ] **[Q-10] Draggable Scrollbars, Window Snap Ghost Preview & Panel/Dock Tooltips (`moolux-desk`)**
+- [x] **[Q-10] Draggable Scrollbars, Window Snap Ghost Preview & Panel/Dock Tooltips (`moolux-desk`)**
   - Add interactive vertical scrollbars with clickable track and draggable thumb to `editor.rs`, `term.rs`, and `files.rs`.
   - Draw a translucent accented **snap preview rectangle** in `server.rs` while dragging a window into the left/right/top snap zones (`self.snap.is_some()`), and show a small hover tooltip after ~600 ms over panel/dock icons (app name, WiFi SSID/signal, volume %, battery %).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.

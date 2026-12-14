@@ -43,6 +43,9 @@ pub struct Editor {
     /// The words being typed to search for, and the last searched for.
     finding: Option<String>,
     sought: String,
+    /// The scrollbar as last drawn, and where its thumb is held.
+    bar: ui::Scrollbar,
+    grab: Option<i32>,
 }
 
 const BUTTONS: [&str; 5] = ["Open", "Save", "Save as", "New", "Print"];
@@ -53,7 +56,7 @@ fn buttons() -> Vec<Rect> {
 
 impl Editor {
     pub fn new(path: Option<&str>) -> Editor {
-        let mut e = Editor { path: path.unwrap_or("").into(), lines: vec![Vec::new()], at: (0, 0), top: 0, left: 0, changed: false, dialog: None, message: "Ctrl+O opens, Ctrl+S saves, Ctrl+P prints".into(), close_warned: false, locked: false, cols: COLS, rows: ROWS, mark: None, dragging: false, undo: Vec::new(), redo: Vec::new(), doubled: None, typing: false, finding: None, sought: String::new() };
+        let mut e = Editor { path: path.unwrap_or("").into(), lines: vec![Vec::new()], at: (0, 0), top: 0, left: 0, changed: false, dialog: None, message: "Ctrl+O opens, Ctrl+S saves, Ctrl+P prints".into(), close_warned: false, locked: false, cols: COLS, rows: ROWS, mark: None, dragging: false, undo: Vec::new(), redo: Vec::new(), doubled: None, typing: false, finding: None, sought: String::new(), bar: Default::default(), grab: None };
         if let Some(p) = path {
             match fs::metadata(p) {
                 Ok(m) if !m.is_file() || m.len() > LIMIT => (e.locked, e.message) = (true, "not a text file, or over 2 MiB".into()),
@@ -473,6 +476,9 @@ impl App for Editor {
             c.fill(8 + x, BAR_H + 4 + y * GLYPH_H, 2, GLYPH_H, colour);
         }
         let bottom = c.h - 24;
+        let track = Rect { x: c.w - ui::SCROLL_W, y: BAR_H, w: ui::SCROLL_W, h: bottom - BAR_H };
+        self.bar = ui::Scrollbar { track, total: self.lines.len(), shown: self.rows, top: self.top };
+        self.bar.draw(c);
         c.fill(0, bottom, c.w, 24, ui::BAR);
         let status = match &self.finding {
             Some(words) => format!("Find: {}_   (Enter, Esc; Ctrl+G next)", words),
@@ -534,6 +540,8 @@ impl App for Editor {
                 _ if self.changed => self.message = "save first".into(),
                 _ => *self = Editor::new(None),
             }
+        } else if let Some(grab) = self.bar.press(x, y) {
+            (self.grab, self.top) = (Some(grab), self.bar.top_at(y, grab));
         } else if y >= BAR_H + 4 {
             self.point(x, y);
             (self.mark, self.dragging, self.typing) = (Some(self.at), true, false);
@@ -552,13 +560,16 @@ impl App for Editor {
     }
 
     fn motion(&mut self, x: i32, y: i32) {
+        if let Some(grab) = self.grab {
+            self.top = self.bar.top_at(y, grab);
+        }
         if self.dragging && self.dialog.is_none() {
             self.point(x, y);
         }
     }
 
     fn release(&mut self, _: i32, _: i32) {
-        self.dragging = false;
+        (self.dragging, self.grab) = (false, None);
     }
 
     fn scroll(&mut self, steps: i32) {

@@ -52,6 +52,9 @@ fn start(command: Option<&str>) -> std::io::Result<(File, std::process::Child)> 
 }
 
 struct Terminal {
+    /// The scrollbar as last drawn, and where its thumb is held.
+    bar: ui::Scrollbar,
+    grab: Option<i32>,
     master: File,
     grid: Grid,
     parser: vte::Parser,
@@ -101,6 +104,15 @@ impl Terminal {
     }
 }
 
+impl Terminal {
+    /// The scrollbar's thumb, held, is at `y`.
+    fn scroll_to(&mut self, y: i32) {
+        if let Some(grab) = self.grab {
+            self.back = self.grid.history.len().saturating_sub(self.bar.top_at(y, grab));
+        }
+    }
+}
+
 impl App for Terminal {
     fn drag_over(&mut self, _x: i32, _y: i32, mimes: &[String]) -> Option<String> {
         moolux_desk::uri::accept(mimes)
@@ -112,7 +124,7 @@ impl App for Terminal {
     }
 
     fn size(&self) -> (i32, i32) {
-        (COLS as i32 * glyph_w() + 2 * PAD, ROWS as i32 * GLYPH_H + 2 * PAD)
+        (COLS as i32 * glyph_w() + 2 * PAD + ui::SCROLL_W, ROWS as i32 * GLYPH_H + 2 * PAD)
     }
 
     fn resizable(&self) -> bool {
@@ -120,7 +132,7 @@ impl App for Terminal {
     }
 
     fn resize(&mut self, w: i32, h: i32) {
-        (self.cols, self.rows) = ((((w - 2 * PAD) / glyph_w()).max(10)) as usize, (((h - 2 * PAD) / GLYPH_H).max(3)) as usize);
+        (self.cols, self.rows) = ((((w - 2 * PAD - ui::SCROLL_W) / glyph_w()).max(10)) as usize, (((h - 2 * PAD) / GLYPH_H).max(3)) as usize);
         self.grid.resize(self.cols, self.rows);
         (self.back, self.select) = (0, None);
         let size = libc::winsize { ws_row: self.rows as u16, ws_col: self.cols as u16, ws_xpixel: 0, ws_ypixel: 0 };
@@ -140,7 +152,11 @@ impl App for Terminal {
     fn draw(&mut self, c: &mut Canvas) {
         c.fill(0, 0, c.w, c.h, BG);
         ui::spot(ui::Rect { x: 0, y: 0, w: c.w, h: c.h }, ui::Cursor::Text);
-        let first = self.grid.history.len() - self.back.min(self.grid.history.len());
+        let history = self.grid.history.len();
+        let first = history - self.back.min(history);
+        let track = ui::Rect { x: c.w - ui::SCROLL_W, y: 0, w: ui::SCROLL_W, h: c.h };
+        // Full screen programs draw the screen themselves: there is nothing to scroll.
+        self.bar = ui::Scrollbar { track, total: if self.grid.app_cursor { 0 } else { history + self.rows }, shown: self.rows, top: first };
         for row in 0..self.rows {
             for col in 0..self.cols {
                 let cell = self.grid.seen(col, row, self.back);
@@ -172,6 +188,7 @@ impl App for Terminal {
                 }
             }
         }
+        self.bar.draw(c);
     }
 
     fn key(&mut self, p: Press) {
@@ -191,6 +208,10 @@ impl App for Terminal {
     }
 
     fn click(&mut self, x: i32, y: i32, double: bool) {
+        if let Some(grab) = self.bar.press(x, y) {
+            self.grab = Some(grab);
+            return self.scroll_to(y);
+        }
         let at = self.cell_at(x, y);
         self.select = Some((at, at));
         self.selecting = true;
@@ -203,6 +224,9 @@ impl App for Terminal {
     }
 
     fn motion(&mut self, x: i32, y: i32) {
+        if self.grab.is_some() {
+            return self.scroll_to(y);
+        }
         if self.selecting {
             let at = self.cell_at(x, y);
             if let Some((_, to)) = &mut self.select {
@@ -212,6 +236,7 @@ impl App for Terminal {
     }
 
     fn release(&mut self, _: i32, _: i32) {
+        self.grab = None;
         if std::mem::take(&mut self.selecting) {
             clip::copy(&self.selected_text());
         }
@@ -263,7 +288,7 @@ impl App for Terminal {
 
 pub fn run(command: Option<&str>) -> Result<(), String> {
     let (master, mut child) = start(command).map_err(|x| format!("cannot start the shell: {}", x))?;
-    let mut t = Terminal { master, grid: Grid::new(COLS, ROWS), parser: vte::Parser::new(), title: command.unwrap_or("Terminal").into(), ended: false, cols: COLS, rows: ROWS, back: 0, select: None, selecting: false };
+    let mut t = Terminal { master, grid: Grid::new(COLS, ROWS), parser: vte::Parser::new(), title: command.unwrap_or("Terminal").into(), ended: false, cols: COLS, rows: ROWS, back: 0, select: None, selecting: false, bar: Default::default(), grab: None };
     let result = app::run(&mut t);
     // Closing the window hangs up on the program.
     drop(t);

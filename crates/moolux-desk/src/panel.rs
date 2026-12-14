@@ -428,6 +428,12 @@ impl WifiView {
 }
 
 /// The network icon's state and the WiFi signal, read from /sys and the daemon's status.
+/// The name of the WiFi network joined, if one is.
+pub fn wifi_name() -> Option<String> {
+    let status = fs::read_to_string(WIFI_STATUS).unwrap_or_default();
+    connected_to(&status).map(|(name, _)| name.to_string())
+}
+
 pub fn link() -> (Link, Option<i32>) {
     let (mut wifi, mut wired) = (false, false);
     for e in fs::read_dir("/sys/class/net").into_iter().flatten().flatten() {

@@ -281,6 +281,58 @@ fn shaded(r: Rect, colour: u32) -> u32 {
     }
 }
 
+/// How wide a scrollbar is.
+pub const SCROLL_W: i32 = 10;
+
+/// A vertical scrollbar: `shown` of `total` lines, from line `top`.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Scrollbar {
+    pub track: Rect,
+    pub total: usize,
+    pub shown: usize,
+    pub top: usize,
+}
+
+impl Scrollbar {
+    /// The last line that can be the first one shown.
+    fn most(&self) -> usize {
+        self.total.saturating_sub(self.shown)
+    }
+
+    /// The part to take hold of; none when everything is shown.
+    pub fn thumb(&self) -> Option<Rect> {
+        let (most, t) = (self.most(), self.track);
+        if most == 0 || t.h <= 0 {
+            return None;
+        }
+        let h = ((t.h as usize * self.shown / self.total) as i32).max(24).min(t.h);
+        let y = t.y + ((t.h - h) as usize * self.top.min(most) / most) as i32;
+        Some(Rect { x: t.x, y, w: t.w, h })
+    }
+
+    /// A press on the bar: where on the thumb it was taken (the middle of it for a press
+    /// elsewhere on the track, which jumps there). None when the press is not for the bar.
+    pub fn press(&self, x: i32, y: i32) -> Option<i32> {
+        let thumb = self.thumb().filter(|_| self.track.has(x, y))?;
+        Some(if thumb.has(x, y) { y - thumb.y } else { thumb.h / 2 })
+    }
+
+    /// The first line shown when the thumb, held `grab` below its top, is at `y`.
+    pub fn top_at(&self, y: i32, grab: i32) -> usize {
+        let Some(thumb) = self.thumb() else { return 0 };
+        let span = (self.track.h - thumb.h).max(1);
+        ((y - grab - self.track.y).clamp(0, span) as usize * self.most() + span as usize / 2) / span as usize
+    }
+
+    pub fn draw(&self, c: &mut Canvas) {
+        let Some(thumb) = self.thumb() else { return };
+        let t = self.track;
+        c.fill(t.x, t.y, t.w, t.h, 0x262626);
+        c.round(thumb.x + 2, thumb.y + 1, thumb.w - 4, thumb.h - 2, 3, shaded(thumb, 0x6a6a6a));
+        spot(t, Cursor::Arrow);
+    }
+}
+
 pub fn button(c: &mut Canvas, r: Rect, label: &str, colour: u32) {
     let colour = shaded(r, colour);
     spot(r, Cursor::Hand);
@@ -597,6 +649,23 @@ pub fn icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
 #[cfg(test)]
 mod input_tests {
     use super::*;
+
+    #[test]
+    fn a_scrollbar_thumb_follows_the_lines() {
+        let mut bar = Scrollbar { track: Rect { x: 90, y: 10, w: SCROLL_W, h: 200 }, total: 100, shown: 25, top: 0 };
+        assert_eq!(bar.thumb().map(|t| (t.y, t.h)), Some((10, 50)));
+        // Held where it was taken, and dragged to the end and past it.
+        let grab = bar.press(95, 20).unwrap();
+        assert_eq!((grab, bar.top_at(20, grab)), (10, 0));
+        assert_eq!(bar.top_at(170, grab), 75);
+        assert_eq!(bar.top_at(900, grab), 75);
+        bar.top = 75;
+        assert_eq!(bar.thumb().map(|t| t.y), Some(160));
+        // A press on the track jumps there; everything shown leaves nothing to take.
+        assert_eq!((bar.press(95, 30), bar.press(50, 30)), (Some(25), None));
+        bar.total = 20;
+        assert!(bar.thumb().is_none() && bar.press(95, 30).is_none());
+    }
 
     #[test]
     fn buttons_shade_and_change_the_pointer() {

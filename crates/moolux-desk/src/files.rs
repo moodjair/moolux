@@ -181,6 +181,9 @@ struct Popup {
 
 pub struct Files {
     home: PathBuf,
+    /// The scrollbar as last drawn, and where its thumb is held.
+    bar: ui::Scrollbar,
+    grab: Option<i32>,
     tabs: Vec<Tab>,
     active: usize,
     /// Everything in the folder, and what is shown of it (hidden files and the search
@@ -544,6 +547,8 @@ impl Files {
             active: 0,
             all: Vec::new(),
             entries: Vec::new(),
+            bar: Default::default(),
+            grab: None,
             chosen: BTreeSet::new(),
             view: View::Icons,
             zoom: 2,
@@ -1703,6 +1708,10 @@ impl App for Files {
         c.fill(tx, sy + 12, tw, 2, ui::BUTTON);
         let knob = tx + (self.zoom - 1) * (tw - 8) / 3;
         c.fill(knob, sy + 7, 8, 12, ui::TEXT);
+        let rows = self.entries.len().div_ceil(self.columns());
+        let track = Rect { x: w - ui::SCROLL_W, y: self.content_top(), w: ui::SCROLL_W, h: h - STATUS_H - self.content_top() };
+        self.bar = ui::Scrollbar { track, total: rows, shown: self.rows_shown(), top: self.tab().top };
+        self.bar.draw(c);
         // Menus and dialogs on top.
         if let (Some(r), Some(p)) = (self.popup_rect(), &self.popup) {
             c.fill(r.x - 1, r.y - 1, r.w + 2, r.h + 2, ui::BUTTON);
@@ -1740,10 +1749,16 @@ impl App for Files {
     }
 
     fn motion(&mut self, x: i32, y: i32) {
+        if let Some(grab) = self.grab {
+            let top = self.bar.top_at(y, grab);
+            self.tab_mut().top = top;
+            return;
+        }
         self.drag_motion(x, y);
     }
 
     fn release(&mut self, _x: i32, _y: i32) {
+        self.grab = None;
         self.drag_release();
     }
 
@@ -1883,6 +1898,12 @@ impl App for Files {
             if let Some(d) = chosen {
                 self.act(d);
             }
+            return;
+        }
+        if let Some(grab) = self.bar.press(x, y) {
+            self.grab = Some(grab);
+            let top = self.bar.top_at(y, grab);
+            self.tab_mut().top = top;
             return;
         }
         let typing_search = matches!(self.typing, Typing::Search);

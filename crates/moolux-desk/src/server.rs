@@ -28,6 +28,7 @@ mod proto;
 pub(crate) mod remote;
 mod shell;
 mod touch;
+mod tips;
 mod workspace;
 
 use crate::canvas::{glyph_w, Canvas, GLYPH_H};
@@ -253,6 +254,8 @@ struct State {
     left_down: bool,
     /// The pointer is on the cursor plane of the screen, not in the picture.
     hw_cursor: bool,
+    /// What the pointer rests on in the panel or the dock.
+    tip: Option<tips::Tip>,
     /// When the caret of the open menu's search field last changed.
     blink: Instant,
     /// A finger or button is dragging the volume slider; when the level was last sent.
@@ -479,6 +482,17 @@ impl State {
         };
         self.ask_size(i, width, height);
         self.dirty = true;
+    }
+
+    /// The part of the screen a window snapped to a side takes, title bar and all.
+    fn snap_area(&self, side: u8) -> ui::Rect {
+        let (y, half) = (self.min_y() - TITLE_H, self.screen.0 / 2);
+        let (x, w) = match side {
+            0 => (0, half),
+            2 => (half, half),
+            _ => (0, self.screen.0),
+        };
+        ui::Rect { x, y, w, h: self.floor() - y }
     }
 
     /// Half of the screen at a side, or all of it at the top.
@@ -1103,6 +1117,9 @@ impl State {
         if code == 0x110 {
             self.left_down = down;
         }
+        if down {
+            self.tip_dismiss();
+        }
         // The indicator of a remote viewer takes the click that disconnects it.
         if code == 0x110 && self.remote_banner_click(x, y, down) {
             return;
@@ -1645,6 +1662,7 @@ impl State {
             _ => 1000,
         };
         let wait = if self.menu { wait.min(ui::BLINK.as_millis() as i32) } else { wait };
+        let wait = self.tip_wait().map_or(wait, |t| t.min(wait));
         self.osk_wait().map_or(wait, |k| k.min(wait)).min(self.desk_wait_ms())
     }
 
@@ -1680,6 +1698,10 @@ impl State {
             let (iw, ih) = Self::size_of(&win.surface);
             if iw == 0 {
                 continue;
+            }
+            // Under the window being dragged to an edge: where letting go would put it.
+            if let Some(side) = self.snap.filter(|_| !win.fixed && self.drag.as_ref().is_some_and(|d| d.0 == win.surface)) {
+                tint(c, self.snap_area(side), ui::ACCENT, 80);
             }
             let active = self.focus.as_ref() == Some(&win.surface);
             let (x, y) = (win.x, win.y - TITLE_H);
@@ -1857,6 +1879,7 @@ impl State {
         }
         self.draw_desk_label(c);
         self.draw_notes(c);
+        self.draw_tip(c);
         self.draw_drag(c);
         self.draw_remote(c);
         self.draw_software_pointer(c);
@@ -2147,6 +2170,20 @@ impl State {
 
     fn send_frames(&mut self) {
         self.all_frames();
+    }
+}
+
+/// Lay a colour over part of the picture, `alpha` of 256.
+fn tint(c: &mut Canvas, r: ui::Rect, colour: u32, alpha: u32) {
+    let (w, h) = (c.w, c.h);
+    let (x0, x1) = (r.x.clamp(0, w), (r.x + r.w).clamp(0, w));
+    for y in r.y.clamp(0, h)..(r.y + r.h).clamp(0, h) {
+        let edge = y == r.y || y == r.y + r.h - 1;
+        for x in x0..x1 {
+            let at = (y * w + x) as usize;
+            let rim = edge || x == r.x || x == r.x + r.w - 1;
+            c.px[at] = crate::canvas::mix(c.px[at], colour, if rim { 220 } else { alpha });
+        }
     }
 }
 
@@ -2601,6 +2638,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         modern: false,
         left_down: false,
         hw_cursor: false,
+        tip: None,
         blink: Instant::now(),
         sliding: false,
         slid: Instant::now(),
@@ -2772,6 +2810,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             // Also turns the evening schedule on and off as the clock passes its hours.
             state.read_night_light();
         }
+        state.tip_tick();
         // The pointer goes on the cursor plane unless someone watches from afar, who would
         // not see it there.
         let side = output.pointer_side().filter(|_| !remote.connected());
