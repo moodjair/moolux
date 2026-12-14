@@ -495,8 +495,23 @@ fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
     }
 }
 
+/// /media is a mount of its own that shares what is mounted on it: a program with a view
+/// of the file system of its own (the browsers) sees a stick plugged in later, and an eject
+/// takes it away there too.
+fn share_media() {
+    let _ = fs::create_dir_all("/media");
+    for (source, flags) in [(c"/media".as_ptr(), libc::MS_BIND), (std::ptr::null(), libc::MS_SHARED)] {
+        // SAFETY: constant strings; no data argument.
+        if unsafe { libc::mount(source, c"/media".as_ptr(), std::ptr::null(), flags, std::ptr::null()) } != 0 {
+            eprintln!("[init] /media: {}", std::io::Error::last_os_error());
+            return;
+        }
+    }
+}
+
 fn main() {
     mount_filesystems();
+    share_media();
     // The kernel never kills PID 1 for memory; say so explicitly all the same (once /proc
     // is mounted, or there is nowhere to say it).
     set_oom_score(c"-1000");

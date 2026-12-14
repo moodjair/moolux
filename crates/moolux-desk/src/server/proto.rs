@@ -85,6 +85,14 @@ pub struct Positioner {
     adjust: u32,
 }
 
+/// Put the clipboard file there for the user, without following a link they made of it.
+pub(super) fn write_clip(path: &str, text: &[u8], uid: u32, gid: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path)?;
+    file.write_all(text)?;
+    std::os::unix::fs::fchown(&file, Some(uid), Some(gid))
+}
+
 pub enum OfferFrom {
     Source(wl_data_source::WlDataSource),
     File(String),
@@ -351,8 +359,7 @@ impl State {
                         // Held while writing, so that the history does not take this write
                         // for one of the desktop's own applications copying.
                         if let Ok(mut b) = bridged.lock() {
-                            if !text.is_empty() && std::fs::write(&path, &text).is_ok() {
-                                let _ = std::os::unix::fs::chown(&path, Some(uid), Some(gid));
+                            if !text.is_empty() && write_clip(&path, &text, uid, gid).is_ok() {
                                 *b = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
                             }
                         }

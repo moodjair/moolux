@@ -127,6 +127,8 @@ def basic():
     try:
         if not check('boots to a shell', vm.wait_boot(), vm.log):
             return
+        out = vm.run('grep " /media " /proc/self/mountinfo')
+        check('/media shares its mounts', 'shared:' in out, out)
         out = vm.run('lsblk')
         check('lsblk shows the disk', 'vda' in out and 'disk' in out and '8M' in out, out)
         out = vm.run('blkid /dev/vda')

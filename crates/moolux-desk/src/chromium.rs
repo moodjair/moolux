@@ -123,6 +123,15 @@ pub(crate) fn user_folder(path: &str, uid: u32, gid: u32) -> Result<(), String> 
     Ok(())
 }
 
+/// Bind a file or folder of the user's onto `to`. It is opened with the user's rights, so
+/// that a link put in its place cannot make root show them something they could not open.
+pub(crate) fn bind_own(from: &str, to: &str, uid: u32, gid: u32) -> Result<(), String> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let held = as_user(uid, gid, || std::fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH).open(from)).map_err(|e| format!("{}: {}", from, e))?;
+    mount(&format!("/proc/self/fd/{}", held.as_raw_fd()), to, "none", libc::MS_BIND)
+}
+
 pub(crate) fn dir(path: &str) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|e| format!("{}: {}", path, e))
 }
@@ -172,7 +181,9 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
     if unsafe { libc::unshare(libc::CLONE_NEWNS) } != 0 {
         return Err(std::io::Error::last_os_error().to_string());
     }
-    mount("none", "/", "none", libc::MS_REC | libc::MS_PRIVATE)?;
+    // Nothing mounted here shows outside, but a USB stick plugged in or taken out outside
+    // does here (/media is a shared mount).
+    mount("none", "/", "none", libc::MS_REC | libc::MS_SLAVE)?;
     mount(ROOT, ROOT, "none", libc::MS_BIND)?;
     let at = |p: &str| format!("{}{}", ROOT, p);
     for d in ["/dev", "/proc", "/sys"] {
@@ -187,8 +198,23 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
     let home = at(HOME);
     let inside_downloads = format!("{}/Downloads", home);
     dir(&inside_downloads)?;
-    mount(&downloads, &inside_downloads, "none", libc::MS_BIND)?;
+    bind_own(&downloads, &inside_downloads, uid, gid)?;
     own(&home, uid, gid)?;
+    // The user's other folders and the USB sticks, to open files from and save into. Not
+    // for a root session, whose browser is nobody.
+    if session_uid != 0 {
+        let mine = std::env::var("HOME").map_err(|_| "no HOME".to_string())?;
+        for folder in ["Documents", "Pictures", "Desktop"] {
+            let (from, to) = (format!("{}/{}", mine, folder), format!("{}/{}", home, folder));
+            if let Err(e) = user_folder(&from, uid, gid).and_then(|()| dir(&to)).and_then(|()| bind_own(&from, &to, uid, gid)) {
+                eprintln!("desk: {}: {}", command, e);
+            }
+        }
+        if Path::new("/media").is_dir() {
+            dir(&at("/media"))?;
+            mount("/media", &at("/media"), "none", libc::MS_BIND | libc::MS_REC)?;
+        }
+    }
     mount(&profile, &at("/profile"), "none", libc::MS_BIND)?;
     // The machine's names, accounts and time zone (the bundle has empty files for them).
     for file in ["/etc/resolv.conf", "/etc/hosts", "/etc/passwd", "/etc/localtime"] {

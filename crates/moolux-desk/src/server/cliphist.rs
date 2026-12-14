@@ -170,8 +170,7 @@ impl State {
             }
         }
         self.ext.image = None;
-        if std::fs::write(&path, &text).is_ok() {
-            let _ = std::os::unix::fs::chown(&path, Some(uid), Some(gid));
+        if super::proto::write_clip(&path, text.as_bytes(), uid, gid).is_ok() {
             self.ext.clips.seen = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
         }
         self.ext.clips.add(&text);

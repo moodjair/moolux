@@ -58,7 +58,7 @@ pub const APPS: [App; 8] = [
         about: "ArtCraft's installer for PdfCraft, WordCraft and the others (from GitHub)",
         group: "Office",
         need: 600,
-        packages: &["artcraft-launcher", "libegl1", "libegl-mesa0", "libgl1", "libgl1-mesa-dri", "libwayland-egl1", "libwayland-cursor0", "libxkbcommon-x11-0"],
+        packages: &["artcraft-launcher", "libegl1", "libegl-mesa0", "libgl1", "libgl1-mesa-dri", "libwayland-egl1", "libwayland-cursor0", "libxkbcommon-x11-0", "ca-certificates"],
         source: Source::ArtCraft,
         program: "/usr/bin/artcraft-launcher",
         args: &[],
@@ -100,7 +100,7 @@ pub const APPS: [App; 8] = [
         group: "Media",
         need: 1200,
         // VLC 3's interface only starts on X11, so it gets an X server of its own like OnlyOffice.
-        packages: &["vlc", "vlc-plugin-qt", "vlc-plugin-video-output", "libgl1-mesa-dri", "xwayland", "openbox"],
+        packages: &["vlc", "vlc-plugin-qt", "vlc-plugin-video-output", "libgl1-mesa-dri", "xwayland", "openbox", "xclip"],
         source: Source::Debian,
         program: "/usr/local/bin/moolux-x11",
         args: &["vlc"],
@@ -113,7 +113,7 @@ pub const APPS: [App; 8] = [
         about: "Office documents, from onlyoffice.com (AGPL). About 1.8 GB",
         group: "Office",
         need: 2800,
-        packages: &["onlyoffice-desktopeditors", "xwayland", "openbox", "libcups2"],
+        packages: &["onlyoffice-desktopeditors", "xwayland", "openbox", "libcups2", "xclip"],
         // Ascensio System, E09C A29F 6E17 8040 EF22 B409 8320 CA65 CB2D E8E5.
         source: Source::Repository { line: "https://download.onlyoffice.com/repo/debian squeeze main", key: include_str!("../../../scripts/keys/onlyoffice.asc") },
         program: "/usr/local/bin/moolux-x11",
@@ -142,7 +142,7 @@ pub const APPS: [App; 8] = [
         group: "Internet",
         need: 900,
         // Java Swing draws on X11, so it gets an X server of its own like VLC.
-        packages: &["default-jre", "xwayland", "openbox"],
+        packages: &["default-jre", "xwayland", "openbox", "xclip"],
         source: Source::Archive {
             version: "0.8.0-beta2",
             url: "https://github.com/tn5250j/tn5250j/releases/download/0.8.0-beta2/tn5250j-0.8.0-beta2.tgz",
@@ -200,12 +200,39 @@ cat > /tmp/openbox-rc.xml <<'EOF'
   </applications>
 </openbox_config>
 EOF
-Xwayland :$n -nolisten tcp -geometry 1200x700 &
-x=$!
+start() {
+    Xwayland :$n -nolisten tcp -geometry 1200x700 "$@" &
+    x=$!
+    i=0
+    while [ ! -S /tmp/.X11-unix/X$n ] && kill -0 $x 2>/dev/null && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done
+}
+# With -decorate the screen inside follows the window's size; the desktop still draws the
+# title bar. An X server without it (or one that fails with it) keeps the fixed size.
+if Xwayland -help 2>&1 | grep -q -- -decorate; then
+    start -decorate
+    kill -0 $x 2>/dev/null || start
+else
+    start
+fi
 export DISPLAY=:$n QT_QPA_PLATFORM=xcb
-i=0
-while [ ! -S /tmp/.X11-unix/X$n ] && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done
 openbox --config-file /tmp/openbox-rc.xml &
+# Text copied inside goes to the desktop's clipboard file, and what is copied outside
+# comes in.
+shared=/run/moolux-clipboard
+if [ -f $shared ] && command -v xclip >/dev/null; then
+    d=$(mktemp -d)
+    : >$d/last
+    while kill -0 $x 2>/dev/null; do
+        if xclip -o -selection clipboard >$d/in 2>/dev/null && [ -s $d/in ] && ! cmp -s $d/in $d/last; then
+            cp $d/in $d/last
+            cat $d/in >$shared
+        elif [ -s $shared ] && ! cmp -s $shared $d/last; then
+            cp $shared $d/last
+            xclip -i -selection clipboard <$d/last >/dev/null 2>&1
+        fi
+        sleep 0.5
+    done &
+fi
 "$@"
 kill $x
 "#;
@@ -645,7 +672,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if unsafe { libc::unshare(libc::CLONE_NEWNS) } != 0 {
         return Err(std::io::Error::last_os_error().to_string());
     }
-    mount("none", "/", "none", libc::MS_REC | libc::MS_PRIVATE)?;
+    // As for the browsers: USB sticks plugged in or out later are seen (chromium.rs).
+    mount("none", "/", "none", libc::MS_REC | libc::MS_SLAVE)?;
     mount(MERGED, MERGED, "none", libc::MS_BIND)?;
     let at = |p: &str| format!("{}{}", MERGED, p);
     for d in ["/dev", "/proc", "/sys"] {
@@ -682,6 +710,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
     groups.push_str(&format!("audio:x:{}:\n", audio));
     fs::write(at("/run/group"), groups).map_err(|e| e.to_string())?;
     mount(&at("/run/group"), &at("/etc/group"), "none", libc::MS_BIND)?;
+    // The programs on their own X server copy and paste through the desktop's clipboard
+    // file, which their helper watches (see X11).
+    if session_uid != 0 && app.program.ends_with("/moolux-x11") {
+        let file = format!("{}/desk-clipboard", std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/run".into()));
+        let made = crate::chromium::as_user(uid, gid, || fs::OpenOptions::new().append(true).create(true).mode(0o600).open(&file).map(drop));
+        let shared = made.map_err(|e| format!("{}: {}", file, e)).and_then(|()| {
+            fs::File::create(at("/run/moolux-clipboard")).map_err(|e| e.to_string())?;
+            crate::chromium::bind_own(&file, &at("/run/moolux-clipboard"), uid, gid)
+        });
+        if let Err(e) = shared {
+            eprintln!("desk: {}: no clipboard: {}", app.name, e);
+        }
+    }
     // Printing: the programs' libcups finds a server at this socket (see print/cups.rs).
     let downloads = if session_uid == 0 { home.clone() } else { format!("{}/Downloads", home) };
     if session_uid != 0 {
