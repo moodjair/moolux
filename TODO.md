@@ -100,7 +100,7 @@
   - Before logging out, restarting, or shutting down from `desk`, send `xdg_toplevel::close()` to open windows and allow a short grace period / warning if an app (`editor.rs` with `changed == true`) declines immediate close due to unsaved changes.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-16] Master LTS Driver & Firmware Matrix (`scripts/fetch-kernel.sh`)**
+- [x] **[Q-16] Master LTS Driver & Firmware Matrix (`scripts/fetch-kernel.sh`)**
   - Consolidate all hardware kernel modules and firmware slices in a single pass of `scripts/fetch-kernel.sh` so future tickets never re-edit it:
     - **GPUs & Display:** expand `linux-firmware-i915` (`icl_dmc*`, `tgl_dmc*`, `adlp_dmc*`, `adls_dmc*`, `dg2_dmc*`, `mtl_dmc*`), add Intel `xe` (Core Ultra / Lunar Lake), and AMD `amdgpu` (essential `linux-firmware-amdgpu` display/GMC/PSP blobs within LTS size budget).
     - **WiFi & Audio:** Intel AX210/AX211 (`ty-a0-gf-a0-*`, `so-a0-gf-a0-*`, `ma-b0-gf-a0-*` + `.pnvm`), Intel WiFi 7 (`BE200` / `iwlmld`), MediaTek (`mt7921e`, `mt7921u`, `mt7925e`), Qualcomm (`ath10k_pci`, `ath11k_pci`, `ath12k`), Realtek PCIe (`rtw89_8852ae`, `rtw89_8852be`, `rtw89_8852ce`, `rtw88_8821ce`, `rtw88_8822ce`), Intel SOF audio (`snd_sof_pci_intel_*`), USB audio/mic (`snd_usb_audio`), and webcams (`uvcvideo`, `videobuf2_v4l2`, `videobuf2_vmalloc`).

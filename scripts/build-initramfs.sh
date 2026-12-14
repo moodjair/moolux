@@ -223,6 +223,18 @@ if [ -d "$MODULES_DIR" ]; then
         mkdir -p "$ROOTFS_DIR/lib/firmware"
         cp -a "$FIRMWARE_DIR/." "$ROOTFS_DIR/lib/firmware/"
     fi
+    if [ "$EDITION" = gui ]; then
+        if [ -d "$FIRMWARE_DIR-desktop" ]; then
+            mkdir -p "$ROOTFS_DIR/lib/firmware"
+            cp -a "$FIRMWARE_DIR-desktop/." "$ROOTFS_DIR/lib/firmware/"
+        fi
+    elif [ -f "$MODULES_DIR/desktop.list" ]; then
+        # The desktop's own drivers, and their lines in the lists, stay out of the text-only image.
+        M="$ROOTFS_DIR/lib/modules"
+        while read -r name; do rm -f "$M/$name.ko.gz"; done < "$MODULES_DIR/desktop.list"
+        awk 'FILENAME == ARGV[1] { out[$1 ":"] = 1; out[$1] = 1; next } !($1 in out)' "$MODULES_DIR/desktop.list" "$MODULES_DIR/modules.dep" > "$M/modules.dep"
+        awk 'FILENAME == ARGV[1] { out[$1] = 1; next } !($NF in out)' "$MODULES_DIR/desktop.list" "$MODULES_DIR/modules.alias" > "$M/modules.alias"
+    fi
 fi
 
 mkdir -p "$(dirname "$OUTPUT")"

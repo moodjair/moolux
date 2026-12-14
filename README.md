@@ -63,6 +63,8 @@ Needs `grub-pc-bin`, `grub-efi-amd64-bin`, `xorriso` and `mtools` on the build h
 
 Graphics: `i915` (Intel) and `nouveau` (NVIDIA, shipped without firmware files) set the screen's own resolution; other cards draw into the picture the bootloader set up (on BIOS 1024x768). If the screen stays black after the menu, choose **safe graphics** (the `nomodeset` boot option).
 
+The **desktop edition** on the `lts` kernel also carries the newer drivers with their firmware: AMD (`amdgpu`) and recent Intel (`i915`, `xe`) graphics, Intel/MediaTek/Qualcomm/Realtek PCIe WiFi (AX210, BE200, MT7921/7925, QCA6174, WCN6855/7850, RTL8852xE), Intel SOF sound and laptop platform drivers. The text-only edition leaves these out so that it still starts in little memory (its image stays near 40 MB; the desktop's is about 145 MB). Both have USB Ethernet and phone tethering, SD card readers, disk encryption and WireGuard modules. None of the new drivers has been tried on the hardware itself yet.
+
 ---
 
 ## Drivers and memory

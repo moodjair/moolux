@@ -7,6 +7,8 @@ set -eu
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 FLAVOR="${KERNEL_FLAVOR:-virt}"
 MIRROR="https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64"
+# Sound firmware (SOF) is in the community repository, signed with the same key.
+COMMUNITY="https://dl-cdn.alpinelinux.org/alpine/latest-stable/community/x86_64"
 case "$FLAVOR" in
     virt) OUT="$ROOT_DIR/build" ;;
     lts) OUT="$ROOT_DIR/build/lts" ;;
@@ -33,7 +35,23 @@ WANTED="virtio_pci virtio_net virtio_blk virtio_scsi
     snd_hda_codec_via snd_hda_codec_analog snd_hda_codec_cirrus snd_hda_codec_hdmi snd_hda_codec_atihdmi
     snd_hda_codec_intelhdmi snd_hda_codec_nvhdmi snd_usb_audio virtio_snd snd_aloop
     bluetooth btusb btintel btrtl btbcm btmtk rfcomm hidp uhid
-    hid_playstation hid_sony hid_nintendo hid_microsoft"
+    hid_playstation hid_sony hid_nintendo hid_microsoft
+    r8152 r8153_ecm ax88179_178a asix cdc_ether cdc_ncm cdc_eem rndis_host usbnet ipheth
+    mmc_block sdhci_pci sdhci_acpi rtsx_pci rtsx_pci_sdmmc rtsx_usb rtsx_usb_sdmmc
+    loop dm_mod dm_crypt aes_generic aesni_intel xts sha256_generic wireguard iTCO_wdt sp5100_tco"
+
+# Drivers only the desktop edition carries, with their firmware: newer graphics, sound and
+# WiFi, and laptop parts. With them the image needs a few hundred MB more memory to start,
+# which a small server or virtual machine does not have.
+DESKTOP="xe amdgpu
+    iwlmld mt7921e mt7921u mt7925e ath10k_pci ath11k_pci ath12k
+    rtw89_8852ae rtw89_8852be rtw89_8852ce rtw88_8821ce rtw88_8822ce
+    ideapad_laptop thinkpad_acpi lenovo_ymc asus_nb_wmi dell_laptop hp_wmi intel_hid soc_button_array
+    wacom hid_sensor_hub hid_sensor_accel_3d intel_ish_ipc amd_sfh
+    snd_sof_pci_intel_apl snd_sof_pci_intel_cnl snd_sof_pci_intel_icl snd_sof_pci_intel_tgl
+    snd_sof_pci_intel_mtl snd_sof_pci_intel_lnl snd_sof_pci_intel_ptl
+    snd_soc_skl_hda_dsp snd_soc_sof_sdw snd_soc_dmic snd_soc_hdac_hda snd_soc_rt711 snd_soc_rt711_sdca
+    snd_soc_rt715_sdca snd_soc_rt1316_sdw snd_soc_rt1318_sdw"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -57,7 +75,8 @@ tar -xzf "$WORK/$PKG" -O boot/vmlinuz-$FLAVOR > "$OUT/bzImage" 2>/dev/null
 tar -xzf "$WORK/$PKG" -O "lib/modules/$KVER/modules.dep" > "$WORK/modules.dep" 2>/dev/null
 
 # Dependencies first, each module once.
-awk -v wanted="$WANTED" '
+closure() {
+awk -v wanted="$1" '
     function norm(path,   n) { n = path; sub(/.*\//, "", n); sub(/\.ko.*/, "", n); gsub(/-/, "_", n); return n }
     function emit(m,   i, n, list) {
         if (m in seen) return
@@ -68,7 +87,10 @@ awk -v wanted="$WANTED" '
     }
     { m = $1; sub(/:$/, "", m); deps[m] = $0; sub(/^[^:]*: */, "", deps[m]); byname[norm(m)] = m }
     END { n = split(wanted, w); for (i = 1; i <= n; i++) if (w[i] in byname) emit(byname[w[i]]) }
-' "$WORK/modules.dep" > "$WORK/order"
+' "$WORK/modules.dep"
+}
+closure "$WANTED" > "$WORK/base"
+closure "$WANTED $DESKTOP" > "$WORK/order"
 
 sed "s|^|lib/modules/$KVER/|" "$WORK/order" > "$WORK/files"
 tar -xzf "$WORK/$PKG" -C "$WORK" -T "$WORK/files" 2>/dev/null
@@ -92,8 +114,10 @@ tar -xzf "$WORK/$PKG" -O "lib/modules/$KVER/modules.alias" 2>/dev/null > "$WORK/
 awk 'FNR == NR { shipped[$2] = 1; next } $1 == "alias" && ($NF in shipped)' \
     "$WORK/names" "$WORK/modules.alias" > "$OUT/modules/modules.alias"
 index="$(wc -l < "$WORK/names")"
+# The modules the text-only edition leaves out (build-initramfs.sh).
+awk 'FNR == NR { base[$1] = 1; next } !($1 in base) { print $2 }' "$WORK/base" "$WORK/names" > "$OUT/modules/desktop.list"
 
-rm -rf "$OUT/firmware" "$OUT/test-modules"
+rm -rf "$OUT/firmware" "$OUT/firmware-desktop" "$OUT/test-modules"
 if grep -q 'cfg80211' "$WORK/order"; then
     # Firmware for the wireless adapters, and the signed list of legal radio channels.
     # Intel: the newest file this kernel can use for each common chip, 7th gen and up.
@@ -120,6 +144,65 @@ if grep -q 'cfg80211' "$WORK/order"; then
     mkdir -p "$OUT/firmware"
     cp -a "$WORK/fw/lib/firmware/." "$OUT/firmware/"
     echo "[kernel] Wireless firmware: $(du -sh "$OUT/firmware" | cut -f1)"
+
+    # For the desktop edition. Graphics firmware is taken whole: a driver that loads and
+    # then misses one file leaves the screen black, which is worse than the plain
+    # framebuffer it replaced.
+    intel=""
+    for chip in ty-a0-gf-a0-89 so-a0-gf-a0-89 so-a0-gf4-a0-89 so-a0-hr-b0-89 so-a0-jf-b0-77 \
+        ma-b0-gf-a0-89 ma-b0-gf4-a0-89 ma-b0-hr-b0-89 gl-c0-fm-c0-c107 bz-b0-fm-c0-c107; do
+        intel="$intel lib/firmware/*iwlwifi-$chip.ucode.zst"
+    done
+    # The platform settings these also ask for.
+    for chip in ty-a0-gf-a0 so-a0-gf-a0 so-a0-gf4-a0 ma-b0-gf-a0 ma-b0-gf4-a0 gl-c0-fm-c0 bz-b0-fm-c0; do
+        intel="$intel lib/firmware/*iwlwifi-$chip.pnvm.zst"
+    done
+    mkdir -p "$WORK/desktop"
+    for entry in "linux-firmware-rtw89:lib/firmware/rtw89/*" \
+        "linux-firmware-rtw88:lib/firmware/rtw88/rtw8821c* lib/firmware/rtw88/rtw8822[bc]*" \
+        "linux-firmware-intel:$intel" \
+        "linux-firmware-mediatek:lib/firmware/mediatek/*MT7961* lib/firmware/mediatek/*MT7922* lib/firmware/mediatek/mt7925/*" \
+        "linux-firmware-ath10k:lib/firmware/ath10k/QCA6174/* lib/firmware/ath10k/QCA9377/* lib/firmware/ath10k/QCA988X/*" \
+        "linux-firmware-ath11k:lib/firmware/ath11k/WCN6855/* lib/firmware/ath11k/QCA2066/*" \
+        "linux-firmware-ath12k:lib/firmware/ath12k/WCN7850/*" \
+        "linux-firmware-i915:lib/firmware/i915/*" \
+        "linux-firmware-xe:lib/firmware/xe/*" \
+        "linux-firmware-amdgpu:lib/firmware/amdgpu/*"; do
+        name="${entry%%:*}"
+        patterns="${entry#*:}"
+        if [ ! -f "$WORK/$name.apk" ]; then
+            version="$(python3 "$VERIFY" index "$WORK/APKINDEX.tar.gz" "$name")"
+            curl -fsSL "$MIRROR/$name-$version.apk" -o "$WORK/$name.apk"
+            python3 "$VERIFY" package "$WORK/APKINDEX.tar.gz" "$name" "$WORK/$name.apk"
+        fi
+        set -f
+        tar -xzf "$WORK/$name.apk" -C "$WORK/desktop" --wildcards $patterns 2>/dev/null
+        set +f
+    done
+    # Sound (SOF): the signed production builds and their topologies, without the developer
+    # builds and debug files. Packed, as they would otherwise take 40 MB of memory.
+    curl -fsSL "$COMMUNITY/APKINDEX.tar.gz" -o "$WORK/community.tar.gz"
+    version="$(python3 "$VERIFY" index "$WORK/community.tar.gz" sof-firmware)"
+    curl -fsSL "$COMMUNITY/sof-firmware-$version.apk" -o "$WORK/sof-firmware.apk"
+    python3 "$VERIFY" package "$WORK/community.tar.gz" sof-firmware "$WORK/sof-firmware.apk"
+    mkdir -p "$WORK/sof"
+    tar -xzf "$WORK/sof-firmware.apk" -C "$WORK/sof" --exclude='*/community' --exclude='*/community/*' \
+        --exclude='*.ldc' --exclude='*/sof-ipc4-lib/*' --exclude='*.llext' lib/firmware 2>/dev/null
+    if command -v zstd >/dev/null 2>&1; then
+        find "$WORK/sof" -type f -exec zstd -q -19 --rm {} +
+        # A link to a packed file is renamed with it; a link to a folder stays.
+        find "$WORK/sof" -type l | while read -r link; do
+            [ -d "$link" ] && continue
+            ln -s "$(readlink "$link").zst" "$link.zst"
+            rm "$link"
+        done
+    fi
+    cp -a "$WORK/sof/lib/firmware/." "$WORK/desktop/lib/firmware/"
+    # A link whose target was not taken would only fail later, at load time.
+    find "$WORK/desktop" -xtype l -delete
+    mkdir -p "$OUT/firmware-desktop"
+    cp -a "$WORK/desktop/lib/firmware/." "$OUT/firmware-desktop/"
+    echo "[kernel] Desktop firmware: $(du -sh "$OUT/firmware-desktop" | cut -f1)"
     # A simulated radio for the tests only; never part of the system image.
     hwsim="$(grep '/mac80211_hwsim\.ko' "$WORK/modules.dep" | head -n 1 | cut -d: -f1)"
     if [ -n "$hwsim" ]; then
@@ -162,6 +245,15 @@ if grep -q 'btusb' "$WORK/order"; then
     mkdir -p "$OUT/firmware"
     cp -a "$WORK/btfw/lib/firmware/." "$OUT/firmware/"
     echo "[kernel] Bluetooth firmware: $(du -sh "$WORK/btfw" | cut -f1)"
+    # AX210, AX211 and newer, for the desktop edition.
+    if [ -f "$WORK/linux-firmware-intel.apk" ] && [ -d "$OUT/firmware-desktop" ]; then
+        set -f
+        tar -xzf "$WORK/linux-firmware-intel.apk" -C "$OUT/firmware-desktop" --strip-components=2 --wildcards \
+            'lib/firmware/intel/ibt-0040-*' 'lib/firmware/intel/ibt-0041-*' 'lib/firmware/intel/ibt-0093-*' \
+            'lib/firmware/intel/ibt-1040-*' 'lib/firmware/intel/ibt-0180-*' 2>/dev/null
+        set +f
+        find "$OUT/firmware-desktop" -xtype l -delete
+    fi
 fi
 
 echo "[kernel] Done: $OUT/bzImage ($(du -h "$OUT/bzImage" | cut -f1)), $index modules ($(du -sh "$OUT/modules" | cut -f1))"
