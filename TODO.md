@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-27]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-33]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -141,8 +141,41 @@
   - Add lightweight pure-Rust multicast DNS (`224.0.0.251:5353`) support in `moolux-net`: announce `<hostname>.local` on active LAN/WiFi interfaces and resolve `*.local` names in MooLux networking tools / local DNS stub so machines on the LAN can reach `moolux.local` (and MooLux can reach `nas.local`, `printer.local`, etc.) without manual IP lookup.
   - *Verify:* `cargo test -p moolux-net --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-27] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
-  - Once `[Q-01]`–`[Q-26]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
+- [ ] **[Q-27] Fix Laptop I2C Precision Touchpad Detection & Multi-Touch Gestures (`moolux-desk`)**
+  - Fix `is_touch()` in `crates/moolux-desk/src/input.rs` (line 84): only treat devices with `INPUT_PROP_DIRECT` (bit 1) — or `EV_ABS` without `INPUT_PROP_POINTER` (bit 0) and without `BTN_TOOL_FINGER` — as direct touchscreens; classify `INPUT_PROP_POINTER` + `EV_ABS`/`BTN_TOUCH` devices (such as modern laptop I2C precision touchpads) as **Touchpads** emitting relative pointer deltas (`dx`/`dy`) instead of absolute screen jumps.
+  - Implement multi-touch touchpad ergonomics (`ABS_MT_SLOT` / `BTN_TOOL_DOUBLETAP` + **Settings → Screen / Input** toggles): 1-finger tap-to-click, 2-finger tap right-click, smooth 2-finger vertical/horizontal scrolling, natural scrolling toggle, pointer speed/acceleration, and disable-while-typing (DWT) palm rejection.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (with unit tests for touchscreen vs. I2C precision touchpad `input_event` streams).
+
+- [ ] **[Q-28] 2-in-1 Convertible Laptop Support: Tablet Mode (`SW_TABLET_MODE`), Screen Rotation, Stylus Pen & Lid Switch (`moolux-desk` & `fetch-kernel.sh`)**
+  - Add laptop/convertible platform, stylus, and accelerometer modules to `WANTED` in `scripts/fetch-kernel.sh`: `ideapad_laptop`, `thinkpad_acpi`, `lenovo_ymc`, `asus_nb_wmi`, `dell_laptop`, `hp_wmi`, `intel_hid`, `soc_button_array`, `wacom`, `hid_sensor_hub`, `hid_sensor_accel_3d`, `intel_ish_ipc`, and `amd_sfh`.
+  - Support screen rotation (`0°`, `90°`, `180°`, `270°` manual selector in Settings + optional accelerometer auto-rotate in tablet mode) in `crates/moolux-desk/src/output.rs` and `server.rs` with matching touch/stylus coordinate transformation.
+  - Handle `EV_SW` `SW_TABLET_MODE` (auto-enable tablet-friendly mode & on-screen keyboard readiness when folded 360°), `SW_LID` (lock screen + suspend-to-RAM when laptop lid closes; auto-suspend on critical battery <5%), and active stylus (`BTN_TOOL_PEN` / `BTN_STYLUS` with touch palm rejection while pen is in proximity).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-29] Universal PC & Laptop Driver Matrix: AMD `amdgpu`, Intel `xe`, Laptop PCIe WiFi (MediaTek/Qualcomm/Realtek/WiFi 7) & SD Card Readers (`scripts/fetch-kernel.sh`)**
+  - Expand `WANTED` and firmware extraction in `scripts/fetch-kernel.sh` so MooLux boots cleanly across general consumer laptops and desktops:
+    - **GPUs:** `amdgpu` (with essential `linux-firmware-amdgpu` display/GMC/PSP blobs within a tracked LTS size budget) and Intel `xe` (Core Ultra / Lunar Lake).
+    - **Laptop PCIe WiFi:** MediaTek (`mt7921e`, `mt7921u`, `mt7925e`), Qualcomm (`ath10k_pci`, `ath11k_pci`, `ath12k`), Realtek PCIe (`rtw89_8852ae`, `rtw89_8852be`, `rtw89_8852ce`, `rtw88_8821ce`, `rtw88_8822ce`), and Intel WiFi 7 (`BE200` / `iwlmld`) + matching firmware slices.
+    - **SD / microSD Card Readers:** `mmc_block`, `sdhci_pci`, `sdhci_acpi`, `rtsx_pci`, `rtsx_pci_sdmmc`, `rtsx_usb`, `rtsx_usb_sdmmc`.
+  - *Verify:* `KERNEL_FLAVOR=lts ./scripts/fetch-kernel.sh` and verify module dependency resolution and initramfs size.
+
+- [ ] **[Q-30] Safe Dual-Boot Installer ("Install Alongside Windows / Existing OS") (`moolux-os` & `moolux-desk`)**
+  - Extend `moolux install` (`crates/moolux-os/src/install.rs`) and the desktop Guided Installer (`crates/moolux-desk/src/installer.rs`) with an **"Install to Free Space / Selected Partition (Keep Existing OS)"** mode alongside full-disk erase:
+    - Reuse an existing EFI System Partition safely (installing MooLux GRUB under `EFI/moolux/grubx64.efi` without overwriting `EFI/Microsoft/Boot/bootmgfw.efi`), create MooLux boot/data partitions in unallocated GPT space (or use user-selected target partitions), and auto-add a **"Windows Boot Manager"** chainload entry to `grub.cfg` when `EFI/Microsoft/Boot/bootmgfw.efi` is detected.
+  - *Verify:* `cargo test -p moolux-os -p moolux-desk --target x86_64-unknown-linux-musl` and QEMU GPT dual-boot layout test.
+
+- [ ] **[Q-31] Multi-Monitor (Extend / Mirror), First-Boot Welcome Wizard (OOBE) & Bahasa Indonesia / English UI (`moolux-desk`)**
+  - Extend `crates/moolux-desk/src/output.rs` and `server.rs` to detect multiple connected DRM outputs (laptop internal panel + external HDMI/USB-C DP), hotplug events, and **Mirror** / **Extend** display layouts configurable in Settings → Screen.
+  - Add a friendly **First-Boot Welcome Wizard** (`desk welcome`, shown once on first live/installed boot) guiding everyday users through **Language (Bahasa Indonesia / English)**, Keyboard layout, WiFi, Desktop Layout (Classic Cinnamon vs. Modern GNOME), Theme (Dark/Light), and *"Try MooLux"* vs. *"Install MooLux"*, backed by a lightweight `i18n` string table (`lang=id|en`).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-32] Android USB MTP File Transfer in `desk files`, `LICENSE` Compliance & Public Landing `README.md`**
+  - Add pure-Rust USB **MTP** device access (via `/dev/bus/usb/*` libusb-free USB bulk ioctls) so connected Android phones appear in the `desk files` sidebar for browsing, copying, and importing photos/files.
+  - Add root `LICENSE` + `THIRD_PARTY_LICENSES.md` (documenting MooLux userspace license alongside GPLv2 Linux kernel, GPLv3 GRUB, and redistributable firmware notices) and reorganize `README.md` into a clean public landing page (splitting deep technical manuals into `docs/`).
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-33] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - Once `[Q-01]`–`[Q-32]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 ---
 
