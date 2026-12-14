@@ -195,6 +195,74 @@ pub fn kbd_backlight_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+pub fn privacy_cli(args: &[String]) -> Result<(), String> {
+    let json = args.iter().any(|a| a == "--json");
+    let mut mic_active = false;
+    if let Ok(cards) = fs::read_dir("/proc/asound") {
+        for card in cards.flatten() {
+            if !card.file_name().to_string_lossy().starts_with("card") {
+                continue;
+            }
+            if let Ok(subs) = fs::read_dir(card.path()) {
+                for pcm in subs.flatten() {
+                    let pname = pcm.file_name().to_string_lossy().into_owned();
+                    if !(pname.starts_with("pcm") && pname.ends_with('c')) {
+                        continue;
+                    }
+                    if let Ok(sub_dirs) = fs::read_dir(pcm.path()) {
+                        for sub in sub_dirs.flatten() {
+                            if let Ok(st) = fs::read_to_string(sub.path().join("status")) {
+                                if st.contains("RUNNING") {
+                                    mic_active = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut cameras = 0usize;
+    if let Ok(rd) = fs::read_dir("/dev") {
+        cameras = rd
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("video"))
+            .count();
+    }
+
+    let mut rfkill = Vec::new();
+    if let Ok(rd) = fs::read_dir("/sys/class/rfkill") {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let kind = fs::read_to_string(p.join("type")).unwrap_or_default();
+            let soft = fs::read_to_string(p.join("soft")).unwrap_or_default();
+            let hard = fs::read_to_string(p.join("hard")).unwrap_or_default();
+            rfkill.push((
+                kind.trim().to_string(),
+                soft.trim() == "1",
+                hard.trim() == "1",
+            ));
+        }
+    }
+
+    if json {
+        println!(
+            "{{\"mic_active\":{},\"cameras\":{},\"rfkill_blocked\":{}}}",
+            mic_active,
+            cameras,
+            rfkill.iter().any(|r| r.1 || r.2)
+        );
+    } else {
+        println!("mic capture : {}", if mic_active { "ACTIVE" } else { "idle" });
+        println!("cameras     : {} (/dev/video*)", cameras);
+        for (kind, soft, hard) in &rfkill {
+            println!("rfkill {:<9}: soft={} hard={}", kind, soft, hard);
+        }
+    }
+    Ok(())
+}
+
 pub fn map_power_profile(mode: &str) -> Result<(&'static str, &'static str, &'static str), String> {
     match mode {
         "performance" | "perf" => Ok(("performance", "performance", "performance")),

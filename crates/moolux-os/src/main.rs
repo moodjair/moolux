@@ -19,6 +19,7 @@ mod metrics;
 mod mtp;
 mod pkg;
 mod power;
+mod print;
 mod share;
 mod slots;
 mod updater;
@@ -91,6 +92,8 @@ fn main() {
         Some("power") => power::power_cli(rest),
         Some("battery") => power::battery_cli(rest),
         Some("kbd-backlight") => power::kbd_backlight_cli(rest),
+        Some("privacy") => power::privacy_cli(rest),
+        Some("print") => print::run(rest),
         Some("share") => share::run(rest),
         Some("mtp") => mtp::run(rest),
         Some("metrics") => metrics::run(rest),
