@@ -68,6 +68,7 @@ pub struct Extra {
     pub image: Option<(Arc<Vec<u8>>, SystemTime)>,
     pub image_inbox: Arc<Mutex<Option<Vec<u8>>>>,
     pub primary: super::primary::Primary,
+    pub activation: super::activation::Activation,
     /// Kept here, beside the clipboard, so that the compositor's state needs no new fields:
     /// the workspaces, the clipboard history and a drag in progress.
     pub desks: super::workspace::Desks,
@@ -633,6 +634,7 @@ pub fn globals(dh: &DisplayHandle) {
     dh.create_global::<State, zxdg_decoration_manager_v1::ZxdgDecorationManagerV1, _>(1, ());
     dh.create_global::<State, wp_cursor_shape_manager_v1::WpCursorShapeManagerV1, _>(1, ());
     super::primary::global(dh);
+    super::activation::global(dh);
     super::kdedeco::global(dh);
 }
 

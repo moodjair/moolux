@@ -25,6 +25,7 @@ mod cursors;
 mod desktop;
 mod dnd;
 mod primary;
+mod activation;
 mod proto;
 pub(crate) mod remote;
 mod shell;
@@ -271,6 +272,8 @@ struct State {
     /// A program asked for and not on screen yet: its name, since when, and how many
     /// windows there were.
     starting: Option<(String, Instant, usize)>,
+    /// Keep Awake, switched on by hand.
+    awake: bool,
     frames_due: bool,
     framed: Instant,
     /// The volume or brightness shown for a moment.
@@ -853,6 +856,11 @@ impl State {
             self.leave(leave::Leave::LogOut);
             return;
         }
+        if args == ["keepawake"] {
+            self.awake = !self.awake;
+            self.notify(if self.awake { "Keep awake is on: the screen will not lock or go dark by itself" } else { "Keep awake is off" }.into());
+            return;
+        }
         if args == ["restart"] {
             self.leave(leave::Leave::Restart);
             return;
@@ -1062,6 +1070,7 @@ impl State {
         crate::session::give_sound(0, 0);
         moolux_users::sessions::end(std::process::id());
         self.session = None;
+        self.awake = false;
         self.screen_locked = false;
         self.notes.clear();
         // The next one to log in does not read this user's messages.
@@ -1969,6 +1978,9 @@ impl State {
                 let title = ui::clip(&win.title, ((task - left - 12) / glyph_w()).max(0) as usize);
                 c.text(x + left, top + 9, &title, if win.minimized { 0x8a8a8a } else { 0xdadada });
             }
+        }
+        if self.awake {
+            c.circle(self.bell_x() - 8, top + PANEL_H / 2, 4, ui::NOTE);
         }
         let hover = |from: i32, to: i32| self.on_bar(self.pointer.1) && self.pointer.0 >= from && self.pointer.0 < to;
         if !modern {
@@ -2947,6 +2959,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         scene: 0,
         fade: None,
         starting: None,
+        awake: false,
         frames_due: false,
         framed: Instant::now(),
         osd: None,
@@ -3064,6 +3077,11 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             for d in &mut devices {
                 d.show_locks(state.locked);
             }
+        }
+        // While something asks to stay awake, the quiet time does not build up. A screen
+        // locked by hand still goes dark.
+        if !state.screen_locked && state.kept_awake() {
+            state.last_input = Instant::now();
         }
         if let (Some(minutes), false) = (lock_after, state.screen_locked) {
             // Once per quiet spell: without a password there is nothing to lock.

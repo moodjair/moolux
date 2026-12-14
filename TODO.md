@@ -152,7 +152,7 @@
   - Persist the last resized window dimensions (`term_size=WxH` in `~/.desk.conf`, clamped cleanly to screen bounds) and font zoom (`term_zoom=`) so closing and reopening Terminal restores the user's preferred size instead of resetting to `80×25`.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (with unit tests for tab lifecycle, cwd helper, size/zoom persistence, and scrollback search).
 
-- [ ] **[Q-24] Wayland Protocols (`zwp_idle_inhibit_manager_v1` & `xdg_activation_v1`) + Keep-Awake Toggle (`moolux-desk`)**
+- [x] **[Q-24] Wayland Protocols (`zwp_idle_inhibit_manager_v1` & `xdg_activation_v1`) + Keep-Awake Toggle (`moolux-desk`)**
   - Implement `zwp_idle_inhibit_manager_v1` / `zwp_idle_inhibitor_v1` in `crates/moolux-desk/src/server/proto.rs` and `server.rs` so video players (Chromium, Firefox, VLC) and presentations automatically prevent idle screen lock and DPMS blanking while active, plus a manual **Keep Awake (Caffeine)** toggle.
   - Implement `xdg_activation_v1` in `server/proto.rs` and `server.rs` so clicking links from Terminal/VS Code/Antigravity or invoking an already-open single-instance app raises and focuses the target window automatically.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
