@@ -25,6 +25,7 @@ mod cursors;
 mod desktop;
 mod dnd;
 mod primary;
+mod quick;
 mod activation;
 mod proto;
 pub(crate) mod remote;
@@ -87,6 +88,10 @@ enum Popup {
     Clips,
     /// What the power button offers.
     Power,
+    /// The menu of a window's button: its toplevel, and where it was clicked.
+    Task(u32, i32),
+    /// Quick settings, with the volume and whether muted.
+    Quick(u32, bool),
 }
 const QUICK_W: i32 = 34;
 /// The bell of the notifications, left of the clock.
@@ -123,6 +128,8 @@ struct Window {
     minimized: bool,
     /// Where it was before being maximized.
     restore: Option<(i32, i32, i32, i32)>,
+    /// Where it was before filling the screen.
+    full: Option<(i32, i32, i32, i32)>,
     /// The application asked for one size only.
     fixed: bool,
     /// The workspace it is on.
@@ -400,6 +407,10 @@ impl State {
 
     /// The topmost window at a point and whether the point is on its title bar.
     fn window_at(&self, x: i32, y: i32) -> Option<(usize, bool)> {
+        // A window filling the screen is under every point of it.
+        if let Some(i) = self.fullscreen() {
+            return Some((i, false));
+        }
         self.windows.iter().enumerate().rev().find_map(|(i, w)| {
             let (ww, wh) = Self::size_of(&w.surface);
             (!w.minimized && w.desk == self.ext.desks.current && ww > 0 && x >= w.x && x < w.x + ww && y >= w.y - TITLE_H && y < w.y + wh).then_some((i, y < w.y))
@@ -409,7 +420,7 @@ impl State {
     /// The window whose edges a point takes hold of, and which edges. Windows above hide
     /// the ones below; fixed and maximized windows have no edges.
     fn edge_hit(&self, x: i32, y: i32) -> Option<(usize, u8)> {
-        if self.greeting() || self.menu || self.selecting.is_some() || self.popup.is_some() || !self.ext.popups.is_empty() || self.on_shell(x, y) {
+        if self.greeting() || self.menu || self.selecting.is_some() || self.popup.is_some() || !self.ext.popups.is_empty() || self.on_shell(x, y) || self.fullscreen().is_some() || self.ext.quick.overview {
             return None;
         }
         let band = if self.touch { touch::TOUCH_BAND } else { touch::BAND };
@@ -488,7 +499,7 @@ impl State {
     }
 
     fn toggle_maximized(&mut self, i: usize) {
-        if self.windows[i].fixed {
+        if self.windows[i].fixed || self.windows[i].full.is_some() {
             return;
         }
         // A resize that just ended must not pull the window back afterwards.
@@ -592,6 +603,8 @@ impl State {
                 ui::Rect { x: (w - NOTE_W - 6).max(0), y: (top - h - 6).max(0), w: NOTE_W.min(w), h }
             }
             Popup::Clips => return self.clips_rect(),
+            Popup::Task(_, x) => return self.task_menu_rect(x),
+            Popup::Quick(..) => return self.quick_rect(),
             Popup::Power => {
                 let (mw, mh) = (220, POWER_MENU.len() as i32 * ITEM_H + 8);
                 ui::Rect { x: (w - mw) / 2, y: (self.screen.1 - mh) / 2, w: mw, h: mh }
@@ -602,7 +615,7 @@ impl State {
         }
         // Under the top bar: what belongs to the clock in the middle, the rest at the right.
         match p {
-            Popup::Power => classic,
+            Popup::Power | Popup::Task(..) | Popup::Quick(..) => classic,
             Popup::Desktop(..) => ui::Rect { y: classic.y.max(PANEL_H), ..classic },
             Popup::Calendar(..) | Popup::Notes => ui::Rect { x: (w - classic.w) / 2, y: PANEL_H + 6, ..classic },
             _ => ui::Rect { y: PANEL_H + 6, ..classic },
@@ -701,6 +714,8 @@ impl State {
                 }
             }
             Popup::Clips => self.clips_click(x, y),
+            Popup::Task(id, _) => self.task_menu_click(id, r, y),
+            Popup::Quick(..) => self.quick_click(p, x, y),
             Popup::Power => {
                 let item = POWER_MENU.get(((y - r.y - 4).max(0) / ITEM_H) as usize);
                 self.popup = None;
@@ -877,6 +892,10 @@ impl State {
             self.leave(leave::Leave::LogOut);
             return;
         }
+        if args == ["quick"] {
+            self.open_quick();
+            return;
+        }
         if args == ["suspend"] {
             self.suspend();
             return;
@@ -995,6 +1014,7 @@ impl State {
         self.pointer = (self.pointer.0.min(screen.0 - 1), self.pointer.1.min(screen.1 - 1));
         let (min_y, floor) = (self.min_y(), self.floor());
         for i in 0..self.windows.len() {
+            self.set_fullscreen(i, false);
             let w = &mut self.windows[i];
             (w.x, w.y) = (w.x.clamp(0, (screen.0 - 80).max(0)), w.y.clamp(min_y, (floor - 40).max(min_y)));
             if w.restore.take().is_some() {
@@ -1352,6 +1372,27 @@ impl State {
             }
             closed = Some(std::mem::discriminant(&p));
         }
+        if self.ext.quick.overview {
+            self.overview_click(x, y);
+            return;
+        }
+        // A window's button: the right one opens its menu, the middle one closes it.
+        if code != 0x110 && !self.menu {
+            if let Some(i) = self.window_button_at(x, y) {
+                match code {
+                    0x111 => self.open_task_menu(i, x),
+                    0x112 => self.windows[i].toplevel.close(),
+                    _ => {}
+                }
+                return;
+            }
+            // The speaker's right button: quick settings.
+            let w = self.screen.0;
+            if code == 0x111 && self.on_bar(y) && x >= w - self.link_w() - SOUND_W - 6 && x < w - self.link_w() - 6 && self.fullscreen().is_none() {
+                self.open_quick();
+                return;
+            }
+        }
         // An application's own menus (xdg popups) close on a click outside them.
         if self.client_popup_click() {
             return;
@@ -1365,7 +1406,7 @@ impl State {
                 return;
             }
         }
-        if self.is_modern() && self.dock().0.has(x, y) {
+        if self.dock_visible() && self.dock().0.has(x, y) {
             if code == 0x110 {
                 self.dock_click(x);
             }
@@ -1568,6 +1609,7 @@ impl State {
             self.mods |= bit;
             if code == 58 {
                 self.locked ^= 2;
+                self.show_osd(Osd::Caps(self.locked & 2 != 0));
             }
             if code == 69 {
                 self.locked ^= 16;
@@ -1592,6 +1634,20 @@ impl State {
                 // Super alone opened the menu as it went down.
                 (self.menu, self.popup, self.dirty) = (false, None, true);
                 self.launch(&[app]);
+                return;
+            }
+            // Super+Tab: all windows at once. Super+A: quick settings.
+            if code == 15 && self.mods & 64 != 0 {
+                self.toggle_overview();
+                return;
+            }
+            if code == 30 && self.mods & 64 != 0 {
+                self.menu = false;
+                self.open_quick();
+                return;
+            }
+            if code == 1 && self.close_overview() {
+                self.dirty = true;
                 return;
             }
             // Workspaces, window placing, and the clipboard history.
@@ -2113,9 +2169,11 @@ impl State {
         }
         c.fill(sx + 13, top + 12, 2, 10, 0xdadada);
         c.fill(sx + 17, top + 9, 2, 16, 0xdadada);
-        if modern {
+        if self.dock_visible() {
             self.draw_dock(c);
         }
+        self.draw_fullscreen(c);
+        self.draw_overview(c);
         self.draw_osk(c);
         if self.menu {
             self.draw_menu(c);
@@ -2195,6 +2253,8 @@ impl State {
             Popup::Network => self.draw_network(c, r),
             Popup::Notes => self.draw_history(c, r),
             Popup::Clips => self.draw_clips(c, r),
+            Popup::Task(id, _) => self.draw_task_menu(c, id, r),
+            Popup::Quick(level, muted) => self.draw_quick(c, (level, muted), r),
             Popup::Power => {
                 c.round(r.x, r.y, r.w, r.h, 6, ui::BACK);
                 for (i, label) in POWER_MENU.into_iter().enumerate() {
@@ -2436,7 +2496,7 @@ impl State {
     /// over a window or the bare desktop, with nothing following it.
     fn pointer_alone(&self) -> bool {
         let (x, y) = self.pointer;
-        !(self.greeting() || self.menu || self.popup.is_some() || self.dragging() || self.drag.is_some() || self.resize.is_some() || self.sliding || self.press.is_some() || self.selecting.is_some())
+        !(self.greeting() || self.ext.quick.overview || self.menu || self.popup.is_some() || self.dragging() || self.drag.is_some() || self.resize.is_some() || self.sliding || self.press.is_some() || self.selecting.is_some())
             && !self.on_shell(x, y)
             && !self.osk_covers(x, y)
             && !self.window_at(x, y).is_some_and(|w| w.1)
@@ -2444,6 +2504,10 @@ impl State {
 
     /// The pointer moved: the picture is drawn again only when something in it follows.
     fn moved(&mut self, from_alone: bool, was_dirty: bool) {
+        self.dock_peek();
+        if self.ext.quick.overview {
+            self.dirty = true;
+        }
         self.pointer_moved();
         if self.hw_cursor && from_alone && !was_dirty && self.pointer_alone() {
             self.dirty = false;
@@ -2471,7 +2535,7 @@ impl State {
 
     /// The topmost window that hides everything below the panel, by its place in the list.
     fn cover(&self) -> Option<usize> {
-        if self.drag.is_some() || self.resize.is_some() || self.ext.desks.switching.is_some() {
+        if self.drag.is_some() || self.resize.is_some() || self.ext.desks.switching.is_some() || self.ext.quick.overview {
             return None;
         }
         let bottom = if self.is_modern() { self.screen.1 } else { self.bar_top() };
@@ -2517,6 +2581,7 @@ const OSD_TIME: std::time::Duration = std::time::Duration::from_millis(1200);
 enum Osd {
     Volume(u32, bool),
     Brightness(u32),
+    Caps(bool),
 }
 
 /// What the volume keys (mute 113, quieter 114, louder 115) make of a level. Turning it
@@ -2535,6 +2600,7 @@ fn osd_text(osd: Osd) -> (&'static str, u32, String) {
         Osd::Volume(_, true) => ("Volume", 0, "Muted".into()),
         Osd::Volume(level, false) => ("Volume", level, format!("{}%", level)),
         Osd::Brightness(level) => ("Brightness", level, format!("{}%", level)),
+        Osd::Caps(on) => ("Caps Lock", if on { 100 } else { 0 }, if on { "On" } else { "Off" }.into()),
     }
 }
 
@@ -2882,7 +2948,7 @@ impl Dispatch<xdg_surface::XdgSurface, wl_surface::WlSurface> for State {
                 // Size 0x0: the client chooses its own.
                 toplevel.configure(0, 0, Vec::new());
                 xdg.configure(state.serial());
-                state.windows.push(Window { toplevel, xdg: xdg.clone(), surface: surface.clone(), title: "Window".into(), x: 60 + step * 32, y: 60 + step * 28, minimized: false, restore: None, fixed: false, desk: state.ext.desks.current });
+                state.windows.push(Window { toplevel, xdg: xdg.clone(), surface: surface.clone(), title: "Window".into(), x: 60 + step * 32, y: 60 + step * 28, minimized: false, restore: None, full: None, fixed: false, desk: state.ext.desks.current });
             }
             xdg_surface::Request::GetPopup { id, parent, positioner } => {
                 state.get_popup(xdg, surface, id, parent, &positioner, init);
@@ -2907,7 +2973,13 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
             }
             xdg_toplevel::Request::Move { .. } => state.client_move(toplevel, None),
             xdg_toplevel::Request::Resize { edges, .. } => state.client_move(toplevel, Some(u32::from(edges) as u8 & 15)),
-            xdg_toplevel::Request::SetMaximized | xdg_toplevel::Request::SetFullscreen { .. } => {
+            xdg_toplevel::Request::SetFullscreen { .. } | xdg_toplevel::Request::UnsetFullscreen => {
+                let on = matches!(request, xdg_toplevel::Request::SetFullscreen { .. });
+                if let Some(i) = state.windows.iter().position(|w| &w.toplevel == toplevel) {
+                    state.set_fullscreen(i, on);
+                }
+            }
+            xdg_toplevel::Request::SetMaximized => {
                 if let Some(i) = state.windows.iter().position(|w| &w.toplevel == toplevel) {
                     // Asking for what it already is changes nothing (it would be undone).
                     if state.windows[i].restore.is_none() {
@@ -2915,7 +2987,7 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
                     }
                 }
             }
-            xdg_toplevel::Request::UnsetMaximized | xdg_toplevel::Request::UnsetFullscreen => {
+            xdg_toplevel::Request::UnsetMaximized => {
                 if let Some(i) = state.windows.iter().position(|w| &w.toplevel == toplevel) {
                     if state.windows[i].restore.is_some() {
                         state.toggle_maximized(i);
@@ -2945,6 +3017,7 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
             state.focus = None;
             state.focus_on(next);
         }
+        state.overview_check();
         state.drag = None;
         state.resize = None;
         state.held = false;
@@ -3261,6 +3334,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             let value = |key| setting(home.as_deref(), key).unwrap_or_default();
             crate::keys::set_layout(&value("keyboard="));
             state.set_layout(&value("layout="));
+            state.ext.quick.hide = quick::DockHide::parse(&value("dock_hide="));
             // Older settings say 1 or 2 for the scale.
             let scale: u32 = value("scale=").trim().parse().map_or(100, |v| if v <= 4 { v * 100 } else { v });
             let resized = output.configure(&value("mode="), scale, value("rotate=").trim().parse().unwrap_or(0));

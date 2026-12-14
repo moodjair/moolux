@@ -51,7 +51,7 @@ def type_text(text, wait=1.5):
     key(*[KEYS.get(c, 'shift-' + c.lower() if c.isupper() else c) for c in text], wait=wait)
 
 
-def click(x, y, wait=1.5):
+def click(x, y, wait=1.5, button=1):
     # Relative mouse: into the corner, then out to the place.
     monitor(SOCKET, *['mouse_move -120 -120'] * 14)
     time.sleep(0.3)
@@ -60,7 +60,7 @@ def click(x, y, wait=1.5):
         monitor(SOCKET, 'mouse_move %d %d' % (dx, dy))
         x, y = x - dx, y - dy
     time.sleep(0.5)
-    monitor(SOCKET, 'mouse_button 1', 'mouse_button 0')
+    monitor(SOCKET, 'mouse_button %d' % button, 'mouse_button 0')
     time.sleep(wait)
 
 
@@ -420,6 +420,21 @@ def desktop():
         check('the power button asks what to do', before != asked)
         key('esc', wait=2)
         check('and Esc puts the question away', middle_of('power-gone') != asked)
+        # Full screen, all windows at once, quick settings and a window's own menu.
+        before = glass('windowed', 640, 14)
+        key('f11', wait=3)
+        check('F11 fills the screen with the terminal', glass('fullscreen', 640, 14) != before)
+        key('f11', wait=3)
+        check('and gives it back', glass('windowed-again', 640, 14) == before)
+        key('meta_l-tab', wait=2)
+        screen('overview')
+        key('esc', wait=2)
+        key('meta_l-a', wait=2)
+        screen('quick-settings')
+        key('esc', wait=2)
+        click(820, 766, 2, button=2)
+        screen('window-menu')
+        key('esc', wait=2)
         type_text('desk settings Touchpad &\n', 5)
         screen('touchpad-settings')
         key('alt-f4')

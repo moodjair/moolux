@@ -640,6 +640,7 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
     // When the caret last changed.
     crate::theme::follow_settings();
     let mut looked = Instant::now();
+    let mut full = false;
     let mut blink = Instant::now();
     // The place under the pointer, to redraw when it changes; the shape last set, and the
     // serial it is set with.
@@ -736,6 +737,16 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
             blink = Instant::now();
         }
         for press in std::mem::take(&mut s.keys) {
+            // F11 fills the screen with the window, and gives it back.
+            if press.code == 87 && press.mods & 77 == 0 {
+                full = !full;
+                if full {
+                    top.set_fullscreen(None);
+                } else {
+                    top.unset_fullscreen();
+                }
+                continue;
+            }
             app.key(press);
             dirty = true;
         }

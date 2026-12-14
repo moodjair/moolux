@@ -26,7 +26,7 @@ const GROUPS: [&str; 5] = ["Internet", "Office", "Programming", "Media", "System
 
 /// Menu entries: label, group (none for the two below the groups) and the arguments `desk`
 /// is started with.
-pub const MENU: [(&str, &str, &[&str]); 25] = [
+pub const MENU: [(&str, &str, &[&str]); 26] = [
     ("Web browser", "Internet", &["browser"]),
     // Only listed when their add-ons are installed.
     ("Chromium", "Internet", &["chromium"]),
@@ -50,6 +50,7 @@ pub const MENU: [(&str, &str, &[&str]); 25] = [
     ("Midnight Commander", "System", &["term", "mc"]),
     ("Keep awake", "System", &["keepawake"]),
     ("Suspend", "System", &["suspend"]),
+    ("Quick settings", "System", &["quick"]),
     ("Lock screen", "", &["lock"]),
     ("Log out", "", &["logout"]),
     ("Restart", "", &["restart"]),
@@ -100,7 +101,7 @@ fn icon(args: &[String]) -> &str {
         ["app", _, ..] => args[1].as_str(),
         [] => "logout",
         ["restart"] => "restart",
-        ["keepawake"] | ["suspend"] => "monitor",
+        ["keepawake"] | ["suspend"] | ["quick"] => "monitor",
         ["poweroff"] => "poweroff",
         _ => args[0].as_str(),
     }

@@ -175,7 +175,7 @@
   - Enhance `crates/moolux-desk/src/tasks.rs` with lightweight real-time sparkline graphs for CPU%, RAM%, Network RX/TX, and CPU temperature (`/sys/class/thermal` / `hwmon`).
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-28] Unified Quick Settings Grid, OSD Pill, Pin/Intellihide Dock, Window Exposé & Smart Window Placement (`moolux-desk`)**
+- [x] **[Q-28] Unified Quick Settings Grid, OSD Pill, Pin/Intellihide Dock, Window Exposé & Smart Window Placement (`moolux-desk`)**
   - Combine quick toggles (Wi-Fi, Bluetooth, Night Light, Dark/Light theme, Power Profile, Keep Awake, Do Not Disturb) plus Volume/Brightness sliders into one clean **Quick Settings** panel popup (`server.rs` / `panel.rs`), and render a floating bottom-center **OSD Pill** (~1.2 s auto-dismiss) when Volume, Mute, Brightness, or Caps Lock changes.
   - Upgrade Dock/Taskbar (`server/shell.rs`): right-click **Pin to Dock / Unpin**, drag-to-reorder pinned icons, **Intellihide / Auto-Hide Dock** (`dock_hide=never|intellihide|always`) for `modern` layout, **right-click window context menu** on taskbar/dock buttons (`Minimize`, `Maximize/Restore`, `Move to Workspace 1–4`, `Close`, plus middle-click to close), **right-click desktop background menu** (`New Folder`, `Open Terminal Here`, `Change Wallpaper`, `Display Settings`), double-click titlebar to maximize/restore, and **True Fullscreen** (`xdg_toplevel::set_fullscreen` / `F11` hiding titlebar and panel cleanly for YouTube/VLC).
   - Add **Window Exposé / Overview** (`Super+Tab` or top-left hot corner showing live scaled thumbnails of open windows) and **Smart Window Placement** (cascade offset + remember last native app sizes in `~/.desk.conf`).

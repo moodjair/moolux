@@ -97,7 +97,12 @@ impl State {
 
     pub(super) fn bottom_inset(&self) -> i32 {
         if self.is_modern() {
-            DOCK_SPACE
+            // A dock that hides leaves its room to the windows.
+            if self.ext.quick.hide == super::quick::DockHide::Never {
+                DOCK_SPACE
+            } else {
+                0
+            }
         } else {
             PANEL_H
         }
@@ -109,12 +114,12 @@ impl State {
     }
 
     pub(super) fn on_bar(&self, y: i32) -> bool {
-        y >= self.bar_top() && y < self.bar_top() + PANEL_H
+        y >= self.bar_top() && y < self.bar_top() + PANEL_H && self.fullscreen().is_none()
     }
 
     /// Whether a point is on the desktop's own furniture: the panel, the top bar or the dock.
     pub(super) fn on_shell(&self, x: i32, y: i32) -> bool {
-        self.on_bar(y) || self.is_modern() && self.dock().0.has(x, y)
+        self.on_bar(y) || self.dock_visible() && self.dock().0.has(x, y)
     }
 
     /// The width of the button that opens the menu or the grid.
