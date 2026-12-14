@@ -54,12 +54,28 @@ const FOUND: &str = "/run/bluetooth.found";
 const LOG: &str = "/var/log/bluetooth.log";
 
 static DAEMON: AtomicBool = AtomicBool::new(false);
+static LAST_LOG: std::sync::Mutex<(String, usize)> = std::sync::Mutex::new((String::new(), 0));
 
 /// One line for /var/log/bluetooth.log: the daemon's output goes there already (init
 /// sends it), the commands append themselves.
 pub fn log(text: &str) {
     let up = fs::read_to_string("/proc/uptime").ok().and_then(|u| u.split('.').next()?.parse::<u64>().ok()).unwrap_or(0);
     if DAEMON.load(Ordering::Relaxed) {
+        if let Ok(mut guard) = LAST_LOG.lock() {
+            if guard.0 == text {
+                guard.1 += 1;
+                if guard.1 % 50 == 0 {
+                    println!("[bt +{}s] (previous message repeated {} times)", up, guard.1);
+                    guard.1 = 0;
+                }
+                return;
+            }
+            if guard.1 > 0 {
+                println!("[bt +{}s] (previous message repeated {} times)", up, guard.1);
+            }
+            guard.0 = text.to_string();
+            guard.1 = 0;
+        }
         println!("[bt +{}s] {}", up, text);
     } else if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).mode(0o600).open(LOG) {
         let _ = writeln!(f, "[bt cmd +{}s] {}", up, text);

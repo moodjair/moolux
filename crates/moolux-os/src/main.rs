@@ -4,6 +4,7 @@ mod gateway;
 mod apk;
 mod autobackup;
 mod backup;
+mod bench;
 mod dev;
 mod disk;
 mod diskmgr;
@@ -13,6 +14,7 @@ mod gpt;
 mod crypt;
 mod curl;
 mod install;
+mod metrics;
 mod mtp;
 mod pkg;
 mod power;
@@ -88,6 +90,8 @@ fn main() {
         Some("power") => power::power_cli(rest),
         Some("share") => share::run(rest),
         Some("mtp") => mtp::run(rest),
+        Some("metrics") => metrics::run(rest),
+        Some("bench") => bench::run(rest),
         Some("usb-data") => usb::run(rest),
         Some("rollback") => slots::rollback(),
         // What decides whether an update is kept, checked now.
