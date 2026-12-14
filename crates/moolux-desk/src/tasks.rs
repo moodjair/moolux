@@ -1,6 +1,6 @@
 //! The task manager: what runs, what it uses, and ending it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::time::{Duration, Instant};
 
@@ -13,8 +13,10 @@ use crate::ui::{self, Rect};
 const W: i32 = 640;
 const H: i32 = 480;
 const ROW: i32 = 20;
-const TOP: i32 = 78;
-const SHOWN: usize = 17;
+const TOP: i32 = 150;
+const SHOWN: usize = 13;
+/// How many looks, two seconds apart, a graph shows.
+const PAST: usize = 60;
 
 struct Process {
     pid: i32,
@@ -39,6 +41,10 @@ pub struct Tasks {
     password: String,
     message: String,
     looked: Option<Instant>,
+    /// Processor and memory in percent, network in and out in kB a second, and the
+    /// hottest sensor in degrees.
+    graphs: [VecDeque<f32>; 5],
+    net: Option<(u64, u64)>,
 }
 
 /// All and idle ticks of the machine.
@@ -52,6 +58,52 @@ fn process_ticks(stat: &str) -> u64 {
     // The name, in parentheses, may hold anything: count from after it.
     let rest = stat.rsplit_once(')').map_or("", |r| r.1);
     rest.split_whitespace().skip(11).take(2).filter_map(|v| v.parse::<u64>().ok()).sum()
+}
+
+/// Bytes received and sent on all interfaces but the loopback, from `/proc/net/dev`.
+fn net_bytes(dev: &str) -> (u64, u64) {
+    dev.lines()
+        .filter_map(|l| l.split_once(':'))
+        .filter(|(name, _)| name.trim() != "lo")
+        .map(|(_, rest)| {
+            let f: Vec<u64> = rest.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+            (f.first().copied().unwrap_or(0), f.get(8).copied().unwrap_or(0))
+        })
+        .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+}
+
+/// The hottest of the thermal zones and hardware monitors, in degrees.
+fn temperature() -> Option<f32> {
+    let files = |dir: &str, inner: fn(&str) -> bool| {
+        fs::read_dir(dir).into_iter().flatten().flatten().flat_map(move |e| {
+            fs::read_dir(e.path()).into_iter().flatten().flatten().filter(move |f| inner(&f.file_name().to_string_lossy())).map(|f| f.path())
+        })
+    };
+    files("/sys/class/thermal", |n| n == "temp")
+        .chain(files("/sys/class/hwmon", |n| n.starts_with("temp") && n.ends_with("_input")))
+        .filter_map(|p| fs::read_to_string(p).ok()?.trim().parse::<f32>().ok())
+        .map(|millis| millis / 1000.0)
+        .filter(|t| (1.0..150.0).contains(t))
+        .reduce(f32::max)
+}
+
+/// A graph of the last looks, newest at the right, `full` at the top.
+fn graph(c: &mut Canvas, r: Rect, title: &str, past: &[&VecDeque<f32>], full: f32) {
+    c.fill(r.x, r.y, r.w, r.h, ui::FIELD);
+    c.text(r.x + 6, r.y + 4, &ui::clip(title, ((r.w - 12) / glyph_w()) as usize), ui::TEXT);
+    let room = r.h - 26;
+    for (which, values) in past.iter().enumerate() {
+        for (i, v) in values.iter().rev().enumerate() {
+            let h = ((v / full).clamp(0.0, 1.0) * room as f32) as i32;
+            let x = r.x + r.w - 6 - 2 * (i as i32 + 1);
+            if x < r.x + 4 {
+                break;
+            }
+            // The first fills down to the foot; a second one is a line over it.
+            let (y, tall, colour) = if which == 0 { (r.y + r.h - 4 - h, h.max(1), ui::ACCENT) } else { (r.y + r.h - 4 - h, 2, ui::NOTE) };
+            c.fill(x, y, 2, tall, colour);
+        }
+    }
 }
 
 fn disk_use(path: &str) -> Option<(u64, u64)> {
@@ -112,6 +164,20 @@ impl Tasks {
         let mem = |key: &str| meminfo.lines().find_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0) / 1024;
         self.memory = format!("{} of {} MB", mem("MemTotal:") - mem("MemAvailable:"), mem("MemTotal:"));
         self.disk = disk_use("/data").map_or_else(String::new, |(used, all)| format!("{} of {} MB", used, all));
+        let net = net_bytes(&fs::read_to_string("/proc/net/dev").unwrap_or_default());
+        let seconds = self.looked.map_or(1.0, |t| t.elapsed().as_secs_f32().max(0.1));
+        let rate = |now: u64, then: u64| now.saturating_sub(then) as f32 / 1024.0 / seconds;
+        let (rx, tx) = self.net.map_or((0.0, 0.0), |b| (rate(net.0, b.0), rate(net.1, b.1)));
+        self.net = Some(net);
+        let used = 100.0 * (1.0 - mem("MemAvailable:") as f32 / mem("MemTotal:").max(1) as f32);
+        for (past, now) in self.graphs.iter_mut().zip([Some(self.cpu), Some(used), Some(rx), Some(tx), temperature()]) {
+            if let Some(now) = now {
+                if past.len() >= PAST {
+                    past.pop_front();
+                }
+                past.push_back(now);
+            }
+        }
         self.looked = Some(Instant::now());
     }
 
@@ -159,8 +225,16 @@ impl App for Tasks {
     fn draw(&mut self, c: &mut Canvas) {
         c.fill(0, 0, W, H, ui::BACK);
         c.text(12, 10, &format!("Processor {:.0}%    Memory {}    Data {}", self.cpu, self.memory, self.disk), ui::TEXT);
-        c.fill(12, 32, W - 24, 10, ui::FIELD);
-        c.fill(12, 32, ((W - 24) as f32 * (self.cpu / 100.0).clamp(0.0, 1.0)) as i32, 10, ui::ACCENT);
+        let [cpu, ram, rx, tx, heat] = &self.graphs;
+        let last = |p: &VecDeque<f32>| p.back().copied().unwrap_or(0.0);
+        let at = |i: i32| Rect { x: 12 + i * 155, y: 32, w: 150, h: 88 };
+        graph(c, at(0), &format!("CPU {:.0}%", last(cpu)), &[cpu], 100.0);
+        graph(c, at(1), &format!("RAM {:.0}%", last(ram)), &[ram], 100.0);
+        // Both ways on one scale, never finer than 100 kB a second.
+        let most = rx.iter().chain(tx).copied().fold(100.0, f32::max);
+        graph(c, at(2), &format!("In {:.0} Out {:.0} kB/s", last(rx), last(tx)), &[rx, tx], most);
+        let title = heat.back().map_or_else(|| "No sensor".to_string(), |t| format!("CPU {:.0} °C", t));
+        graph(c, at(3), &title, &[heat], 100.0);
         c.mono(12, TOP - 22, "  PID  USER        CPU   MEMORY  PROGRAM", ui::DIM);
         let users = moolux_users::all();
         for (row, p) in self.list.iter().skip(self.top).take(SHOWN).enumerate() {
@@ -230,6 +304,12 @@ impl App for Tasks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_network_counts_all_but_the_loopback() {
+        let dev = "Inter-|   Receive\n face |bytes\n    lo: 500 1 0 0 0 0 0 0 500 1\n  eth0: 100 1 0 0 0 0 0 0 7 1\n wlan0: 20 1 0 0 0 0 0 0 3 1\n";
+        assert_eq!(net_bytes(dev), (120, 10));
+    }
 
     #[test]
     fn reading_proc() {

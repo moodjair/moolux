@@ -123,6 +123,8 @@ enum Do {
     AutoServerKey,
     AutoTrust,
     Power(&'static str),
+    Suspend,
+    Profile(&'static str),
     PickTimer(String),
     TimerNow,
     TimerToggle,
@@ -427,6 +429,7 @@ impl Settings {
                 (self.outputs, self.inputs) = (list("output"), list("input"));
                 vec![format!("Volume: {}", output("/bin/sound", &["volume"]).trim()), format!("Sound goes to {}", to)]
             }
+            "Power" => output("/bin/moolux", &["power"]).lines().map(str::to_string).collect(),
             "Touchpad" => {
                 self.pad = fs::read_to_string(format!("{}/.desk.conf", std::env::var("HOME").unwrap_or_default())).unwrap_or_default();
                 Vec::new()
@@ -801,10 +804,18 @@ impl Settings {
                 for (i, (label, what)) in [("Restart", "restart"), ("Shut down", "off")].into_iter().enumerate() {
                     button(&mut out, LEFT, 44 + i as i32 * 30, 260, label, Do::Power(what), colour(self.armed.as_deref() == Some(what)));
                 }
+                button(&mut out, LEFT, 104, 260, "Suspend (sleep)", Do::Suspend, ui::BUTTON);
+                text(&mut out, 148, "Power profile (needs your password)".into());
+                for (i, (label, what)) in [("Performance", "performance"), ("Balanced", "balanced"), ("Power saver", "power-saver")].into_iter().enumerate() {
+                    button(&mut out, LEFT + i as i32 * 128, 170, 120, label, Do::Profile(what), ui::BUTTON);
+                }
+                for (i, l) in self.lines.iter().take(6).enumerate() {
+                    text(&mut out, 204 + i as i32 * 20, l.clone());
+                }
             }
         }
         // Changing the system takes an administrator's own password.
-        if !admin::am_root() && matches!(PAGES[self.page], "Time" | "Network" | "Bluetooth" | "Users" | "Timers" | "Printers" | "Remote" | "Web" | "Backup" | "Update") {
+        if !admin::am_root() && matches!(PAGES[self.page], "Time" | "Network" | "Bluetooth" | "Users" | "Timers" | "Printers" | "Remote" | "Web" | "Backup" | "Update" | "Power") {
             field(&mut out, H - 72, "Your password", MINE, true);
         }
         out
@@ -1278,6 +1289,16 @@ impl Settings {
             Do::Web(on) => {
                 let r = as_root(&mine, &["/bin/moolux-web", if on { "on" } else { "off" }], "");
                 self.report(r, if on { "MooLux Web is on" } else { "MooLux Web is off" });
+            }
+            Do::Suspend => {
+                if let Err(e) = ipc::power("suspend") {
+                    self.message = e;
+                }
+            }
+            Do::Profile(what) => {
+                let r = as_root(&mine, &["/bin/moolux", "power", what], "");
+                self.report(r, "profile set");
+                self.lines = output("/bin/moolux", &["power"]).lines().map(str::to_string).collect();
             }
             Do::Power(how) => {
                 if self.armed.as_deref() != Some(how) {

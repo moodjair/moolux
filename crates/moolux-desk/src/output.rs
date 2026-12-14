@@ -333,6 +333,11 @@ impl Output {
         eprintln!("desk: screen {}", if on { "on" } else { "off" });
     }
 
+    /// Whether another monitor shows the picture.
+    pub fn has_mirrors(&self) -> bool {
+        !self.mirrors.is_empty()
+    }
+
     pub fn is_on(&self) -> bool {
         self.on
     }

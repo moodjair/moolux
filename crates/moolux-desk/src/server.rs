@@ -5,7 +5,7 @@ use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::net::UnixListener;
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use wayland_protocols::xdg::shell::server::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_server::backend::{ClientData, ClientId, DisconnectReason};
@@ -66,6 +66,7 @@ const ICONS: [(&str, &[&str], &str); 6] = [
     ("Editor", &["edit"], "edit"),
 ];
 /// The right-click menu of the desktop itself.
+const POWER_MENU: [&str; 4] = ["Suspend", "Restart", "Shut down", "Cancel"];
 const DESKTOP_MENU: [&str; 5] = ["Open Terminal Here", "New Folder", "Change Background...", "Display Settings", "Refresh"];
 /// Room on the panel for the battery, when there is one.
 const BATTERY_W: i32 = 70;
@@ -84,6 +85,8 @@ enum Popup {
     Notes,
     /// The clipboard history (Super+V).
     Clips,
+    /// What the power button offers.
+    Power,
 }
 const QUICK_W: i32 = 34;
 /// The bell of the notifications, left of the clock.
@@ -274,6 +277,9 @@ struct State {
     starting: Option<(String, Instant, usize)>,
     /// Keep Awake, switched on by hand.
     awake: bool,
+    /// The lid was closed, and when to go to sleep.
+    lid_closed: bool,
+    sleep_at: Option<Instant>,
     frames_due: bool,
     framed: Instant,
     /// The volume or brightness shown for a moment.
@@ -586,12 +592,17 @@ impl State {
                 ui::Rect { x: (w - NOTE_W - 6).max(0), y: (top - h - 6).max(0), w: NOTE_W.min(w), h }
             }
             Popup::Clips => return self.clips_rect(),
+            Popup::Power => {
+                let (mw, mh) = (220, POWER_MENU.len() as i32 * ITEM_H + 8);
+                ui::Rect { x: (w - mw) / 2, y: (self.screen.1 - mh) / 2, w: mw, h: mh }
+            }
         };
         if !self.is_modern() {
             return classic;
         }
         // Under the top bar: what belongs to the clock in the middle, the rest at the right.
         match p {
+            Popup::Power => classic,
             Popup::Desktop(..) => ui::Rect { y: classic.y.max(PANEL_H), ..classic },
             Popup::Calendar(..) | Popup::Notes => ui::Rect { x: (w - classic.w) / 2, y: PANEL_H + 6, ..classic },
             _ => ui::Rect { y: PANEL_H + 6, ..classic },
@@ -690,6 +701,16 @@ impl State {
                 }
             }
             Popup::Clips => self.clips_click(x, y),
+            Popup::Power => {
+                let item = POWER_MENU.get(((y - r.y - 4).max(0) / ITEM_H) as usize);
+                self.popup = None;
+                match item {
+                    Some(&"Suspend") => self.suspend(),
+                    Some(&"Restart") => self.choose(Choice::Restart),
+                    Some(&"Shut down") => self.choose(Choice::ShutDown),
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -854,6 +875,10 @@ impl State {
     fn launch(&mut self, args: &[&str]) {
         if args == ["logout"] {
             self.leave(leave::Leave::LogOut);
+            return;
+        }
+        if args == ["suspend"] {
+            self.suspend();
             return;
         }
         if args == ["keepawake"] {
@@ -1088,6 +1113,17 @@ impl State {
         self.greeter = Greeter::new();
     }
 
+    /// Lock, then put the machine to sleep: a moment later, so the lock is what is on the
+    /// screen when it wakes.
+    fn suspend(&mut self) {
+        if self.session.is_some() && !self.screen_locked {
+            self.lock_screen();
+        }
+        self.popup = None;
+        self.sleep_at = Some(Instant::now() + Duration::from_millis(700));
+        self.dirty = true;
+    }
+
     fn choose(&mut self, choice: Choice) {
         self.dirty = true;
         match choice {
@@ -1122,6 +1158,7 @@ impl State {
                 self.shot = Some(ui::Rect { x: 0, y: 0, w: self.screen.0, h: self.screen.1 });
                 self.dirty = true;
             }
+            Some((&"power", ["suspend"])) => self.suspend(),
             Some((&"power", ["restart"])) => self.choose(Choice::Restart),
             Some((&"power", ["off"])) => self.choose(Choice::ShutDown),
             Some((&"eject", [device])) => {
@@ -1484,6 +1521,22 @@ impl State {
             _ => 0,
         };
         let before = (self.mods, self.locked);
+        // The power button. At the login screen or the lock it only puts the machine to
+        // sleep; on the desktop it asks, and pressed again it switches off.
+        if code == 116 {
+            if !down {
+                return;
+            }
+            if self.greeting() || self.screen_locked {
+                self.suspend();
+            } else if self.popup == Some(Popup::Power) {
+                self.popup = None;
+                self.choose(Choice::ShutDown);
+            } else {
+                (self.menu, self.popup, self.dirty) = (false, Some(Popup::Power), true);
+            }
+            return;
+        }
         // The brightness keys work everywhere, the login screen too: one may need to see it.
         if down && (code == 224 || code == 225) {
             self.brightness_key(code == 225);
@@ -1675,6 +1728,7 @@ impl State {
                     self.key(code, down);
                 }
             }
+            Event::Lid { closed } => self.lid_closed = closed,
             Event::Wheel(steps) => {
                 self.touch = false;
                 self.wheel(steps * 120, 0);
@@ -2141,6 +2195,14 @@ impl State {
             Popup::Network => self.draw_network(c, r),
             Popup::Notes => self.draw_history(c, r),
             Popup::Clips => self.draw_clips(c, r),
+            Popup::Power => {
+                c.round(r.x, r.y, r.w, r.h, 6, ui::BACK);
+                for (i, label) in POWER_MENU.into_iter().enumerate() {
+                    let row = ui::Rect { x: r.x + 4, y: r.y + 4 + i as i32 * ITEM_H, w: r.w - 8, h: ITEM_H };
+                    c.text(row.x + 10, row.y + (ITEM_H - 16) / 2, label, ui::TEXT);
+                    ui::spot(row, ui::Cursor::Hand);
+                }
+            }
             Popup::Desktop(..) => {
                 for (k, label) in DESKTOP_MENU.iter().enumerate() {
                     let y = r.y + 4 + k as i32 * ITEM_H;
@@ -2564,6 +2626,18 @@ fn setting(home: Option<&str>, key: &str) -> Option<String> {
     home.and_then(|h| read(format!("{}/.desk.conf", h))).and_then(find).or_else(|| read(settings::CONFIG.into()).and_then(find))
 }
 
+/// The time spent suspended since boot: the clock that counts sleep less the one that
+/// does not.
+fn time_asleep() -> Duration {
+    let read = |clock| {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: the kernel fills the structure.
+        unsafe { libc::clock_gettime(clock, &mut t) };
+        Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+    };
+    read(libc::CLOCK_BOOTTIME).saturating_sub(read(libc::CLOCK_MONOTONIC))
+}
+
 /// The touchpad choices of Settings.
 fn read_pads(home: Option<&str>, pads: &mut input::Pads) {
     let value = |key| setting(home, key).unwrap_or_default();
@@ -2894,6 +2968,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
     let mut pads = input::Pads::default();
     // Where the last touch or tablet put the pointer, as fractions of the panel.
     let mut touched = (0.0, 0.0);
+    // How long the machine has slept in all, to notice that it just woke.
+    let mut slept = time_asleep();
     let mut lights = (u32::MAX, 0);
     if devices.is_empty() {
         return Err("no keyboard or mouse in /dev/input (modprobe evdev)".into());
@@ -2972,6 +3048,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         fade: None,
         starting: None,
         awake: false,
+        lid_closed: false,
+        sleep_at: None,
         frames_due: false,
         framed: Instant::now(),
         osd: None,
@@ -3064,7 +3142,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         for e in events.drain(..) {
             state.last_input = Instant::now();
             // Releases still go through, so that no key is left looking held.
-            let release = matches!(e, Event::Key { down: false, .. } | Event::Button { down: false, .. });
+            let release = matches!(e, Event::Key { down: false, .. } | Event::Button { down: false, .. } | Event::Lid { .. });
             if !woke || state.greeting() || release {
                 state.input(e);
             }
@@ -3103,6 +3181,24 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
                 state.lock_asked = Some(state.last_input);
                 state.lock_screen();
             }
+        }
+        // A closed lid sleeps, unless another monitor is in use.
+        if std::mem::take(&mut state.lid_closed) && !output.has_mirrors() {
+            state.suspend();
+        }
+        if state.sleep_at.is_some_and(|t| Instant::now() >= t) {
+            state.sleep_at = None;
+            // In the background: the write returns only when the machine wakes.
+            if let Err(e) = std::process::Command::new("/bin/moolux").arg("suspend").spawn() {
+                state.notify(format!("Cannot suspend: {}", e));
+            }
+        }
+        if time_asleep() > slept + Duration::from_secs(1) {
+            slept = time_asleep();
+            // The screen may have lost its mode while asleep.
+            output.set_power(false);
+            output.set_power(true);
+            (state.last_input, state.dirty) = (Instant::now(), true);
         }
         if output.is_on() && blank_due(state.screen_locked, state.last_input.elapsed().as_secs(), lock_after) {
             output.set_power(false);

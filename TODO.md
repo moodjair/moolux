@@ -169,7 +169,7 @@
     - **2-in-1 & Rotation:** screen rotation (`0°`/`90°`/`180°`/`270°` + accelerometer auto-rotate in tablet mode) with matching touch/stylus coordinate transforms, `SW_TABLET_MODE` (auto tablet/OSK readiness), `SW_LID` (lock + suspend on lid close; auto-suspend on critical battery <5%), and active stylus (`BTN_TOOL_PEN`/`BTN_STYLUS` with touch palm rejection).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-27] Power Management (`KEY_POWER`, Suspend, Watchdog, Power Profiles) & `desk tasks` Live Sparklines/Thermal (`moolux-desk` & `moolux-init`)**
+- [x] **[Q-27] Power Management (`KEY_POWER`, Suspend, Watchdog, Power Profiles) & `desk tasks` Live Sparklines/Thermal (`moolux-desk` & `moolux-init`)**
   - *(Already done in `moolux-init` & `moolux-os`: headless `KEY_POWER` + `SW_LID` listener & `/dev/watchdog` keepalive/disarm in `moolux-init/src/power.rs`, `moolux suspend`, and `moolux power [performance|balanced|power-saver]` in `moolux-os/src/power.rs`.)*
   - Handle `KEY_POWER` (`code == 116`) in `server.rs` (power confirmation / suspend / shutdown), add **Suspend / Sleep** button to Settings → Power & power menu, and add Power Profile selector in Settings → Power.
   - Enhance `crates/moolux-desk/src/tasks.rs` with lightweight real-time sparkline graphs for CPU%, RAM%, Network RX/TX, and CPU temperature (`/sys/class/thermal` / `hwmon`).

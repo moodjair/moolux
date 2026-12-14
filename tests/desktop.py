@@ -402,6 +402,24 @@ def desktop():
         type_text('desk settings Screen &\n', 5)
         screen('modern-settings')
         key('alt-f4')
+        type_text('desk tasks &\n', 7)
+        screen('tasks-graphs')
+        key('alt-f4')
+        type_text('desk settings Power &\n', 5)
+        screen('power-settings')
+        key('alt-f4')
+        # The machine's power button: the desktop asks what to do.
+        def middle_of(name):
+            width, height, pixels = screen(name)
+            return pixels[width * 3 * (height // 2 - 60):width * 3 * (height // 2 + 60)]
+
+        before = middle_of('power-before')
+        monitor(SOCKET, 'system_powerdown')
+        time.sleep(3)
+        asked = middle_of('power-button')
+        check('the power button asks what to do', before != asked)
+        key('esc', wait=2)
+        check('and Esc puts the question away', middle_of('power-gone') != asked)
         type_text('desk settings Touchpad &\n', 5)
         screen('touchpad-settings')
         key('alt-f4')

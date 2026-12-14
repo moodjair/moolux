@@ -13,6 +13,7 @@ const EV_SYN: u16 = 0;
 const EV_KEY: u16 = 1;
 const EV_REL: u16 = 2;
 const EV_ABS: u16 = 3;
+const EV_SW: u16 = 5;
 const EV_LED: u16 = 0x11;
 const EVIOCGRAB: u64 = 0x4004_4590;
 /// EVIOCGABS(axis): struct input_absinfo, six ints.
@@ -41,6 +42,8 @@ pub enum Event {
     Wheel(i32),
     /// A mouse's wheel or a touchpad, in 120ths of a notch: down and right positive.
     Scroll { down: i32, right: i32 },
+    /// A laptop's lid was closed or opened.
+    Lid { closed: bool },
 }
 
 pub struct Device {
@@ -228,6 +231,8 @@ impl Device {
             }
             EV_KEY if code == BTN_STYLUS => self.buttons.push(Event::Button { code: 0x111, down: value != 0, touch: false }),
             EV_KEY if code < 0x100 => out.push(Event::Key { code: code as u32, down: value != 0, repeat: value == 2 }),
+            // Switch 0 is the lid.
+            EV_SW if code == 0 => out.push(Event::Lid { closed: value != 0 }),
             EV_REL if code == 0 => out.push(Event::Move { dx: value, dy: 0 }),
             EV_REL if code == 1 => out.push(Event::Move { dx: 0, dy: value }),
             EV_REL if code == 8 => self.notches[0] -= value,
@@ -324,6 +329,16 @@ mod tests {
         assert!(screen.palm(EV_SYN, 0, 0, &mut pads));
         assert!(screen.palm(EV_KEY, BTN_TOUCH, 0, &mut pads));
         assert!(!screen.palm(EV_KEY, BTN_TOUCH, 1, &mut pads));
+    }
+
+    #[test]
+    fn the_lid_is_told() {
+        let file = File::open("/dev/null").unwrap();
+        let mut d = Device { number: 0, file, abs: [(0, 0); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: false, palm: false };
+        let mut out = Vec::new();
+        d.translate(EV_SW, 0, 1, &mut out);
+        d.translate(EV_SW, 1, 1, &mut out);
+        assert!(matches!(out[..], [Event::Lid { closed: true }]), "{:?}", out);
     }
 
     #[test]
