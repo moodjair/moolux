@@ -348,6 +348,31 @@ fn save_bookmarks(home: &Path, list: &[PathBuf]) -> io::Result<()> {
     fs::write(file, list.iter().map(|p| format!("{}\n", p.display())).collect::<String>())
 }
 
+fn view_file(home: &Path) -> PathBuf {
+    home.join(".config/desk-files-view")
+}
+
+fn load_view(home: &Path) -> View {
+    match fs::read_to_string(view_file(home)).unwrap_or_default().trim() {
+        "list" => View::List,
+        "compact" => View::Compact,
+        _ => View::Icons,
+    }
+}
+
+fn save_view(home: &Path, view: View) {
+    let file = view_file(home);
+    if let Some(parent) = file.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let name = match view {
+        View::Icons => "icons",
+        View::List => "list",
+        View::Compact => "compact",
+    };
+    let _ = fs::write(file, format!("{}\n", name));
+}
+
 /// For a shell command line.
 fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
@@ -597,6 +622,7 @@ impl Files {
             Some(d) => d.into(),
             None => home.clone(),
         };
+        let saved_view = load_view(&home);
         let mut f = Files {
             bookmarks: load_bookmarks(&home),
             home,
@@ -609,7 +635,7 @@ impl Files {
             job: None,
             close_warned: false,
             chosen: BTreeSet::new(),
-            view: View::Icons,
+            view: saved_view,
             zoom: 2,
             sort: Sort::Name,
             reverse: false,
@@ -1999,9 +2025,9 @@ impl App for Files {
                 15 => self.switch((self.active + if shift { self.tabs.len() - 1 } else { 1 }) % self.tabs.len()),
                 32 => self.act(Do::AddBookmark(self.dir())),
                 49 if shift => self.act(Do::NewFolder),
-                2 => self.view = View::Icons,
-                3 => self.view = View::List,
-                4 => self.view = View::Compact,
+                2 => { self.view = View::Icons; save_view(&self.home, self.view); }
+                3 => { self.view = View::List; save_view(&self.home, self.view); }
+                4 => { self.view = View::Compact; save_view(&self.home, self.view); }
                 13 | 78 => self.set_zoom(1),
                 12 | 74 => self.set_zoom(-1),
                 11 => self.zoom = 2,
@@ -2110,6 +2136,7 @@ impl App for Files {
             }
             if let Some(k) = t.views.iter().position(|r| r.has(x, y)) {
                 self.view = [View::Icons, View::List, View::Compact][k];
+                save_view(&self.home, self.view);
                 // Chosen by hand: it stays after a search too.
                 self.view_before = None;
                 self.tab_mut().top = 0;
