@@ -29,7 +29,7 @@ WORK = tempfile.mkdtemp(prefix='moolux-desktop-')
 SHOTS = os.environ.get('DESK_SHOTS', WORK)
 SOCKET = WORK + '/monitor.sock'
 KEYS = {' ': 'spc', '.': 'dot', '/': 'slash', '\n': 'ret', '-': 'minus', '>': 'shift-dot',
-        ':': 'shift-semicolon', '_': 'shift-minus', '&': 'shift-7', '=': 'equal', '"': 'shift-apostrophe',
+        ':': 'shift-semicolon', '@': 'shift-2', '_': 'shift-minus', '&': 'shift-7', '=': 'equal', '"': 'shift-apostrophe',
         '$': 'shift-4', '!': 'shift-1', '(': 'shift-9', ')': 'shift-0', '[': 'bracket_left', ']': 'bracket_right', '*': 'shift-8', '\\': 'backslash'}
 
 
@@ -472,6 +472,15 @@ def desktop():
         key('spc', wait=3)
         screen('quick-look')
         key('esc', wait=1)
+        # An sftp:// address in the location bar opens the program for it in a terminal.
+        key('ctrl-l', wait=1)
+        for _ in '/usr/share/test':
+            key('backspace', wait=0.3)
+        type_text('sftp://a@localhost:2/\n', 6)
+        screen('sftp')
+        expect(vm, 'an sftp address starts the client',
+               "cat /proc/[0-9]*/cmdline | tr '\\0' ' ' | grep -q 'sftp -[P] 2' && echo found-\"\"ok", 'found-ok')
+        key('alt-f4', wait=2)
         key('alt-f4', wait=2)
         type_text('desk settings Touchpad &\n', 5)
         screen('touchpad-settings')

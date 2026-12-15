@@ -73,6 +73,9 @@ enum Do {
     OpenWithEditor,
     /// Another program than the usual one: a `desk` command, or an add-on.
     OpenWith(&'static str),
+    /// Serve it to phones and computers on the same network.
+    Share(PathBuf),
+    ConnectServer,
     SetBackground(PathBuf),
     OpenTab(PathBuf),
     Go(PathBuf),
@@ -105,6 +108,8 @@ impl Do {
         match self {
             Do::Open => "Open".into(),
             Do::OpenWithEditor => "Open With Text Editor".into(),
+            Do::Share(_) => "Share on Wi-Fi (QR Code)".into(),
+            Do::ConnectServer => "Connect to Server...".into(),
             Do::OpenWith(app) => match *app {
                 "view" => "Open With Image Viewer",
                 "play" => "Open With Media Player",
@@ -346,6 +351,33 @@ fn save_bookmarks(home: &Path, list: &[PathBuf]) -> io::Result<()> {
 /// For a shell command line.
 fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// The terminal stays when sharing ends, so that a failure can be read.
+fn share_command(path: &Path) -> String {
+    format!("echo 'Anyone on this network can fetch it until you close this window.'; moolux share {}; echo; echo Press Enter to close; read x", quote(&path.to_string_lossy()))
+}
+
+/// The command for `sftp://[user@]host[:port][/folder]`. Nothing in it can be taken for
+/// an option or reach the shell unquoted.
+fn sftp_command(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("sftp://")?;
+    let (place, folder) = rest.split_once('/').map_or((rest, ""), |(a, b)| (a, b));
+    let (user, host) = place.rsplit_once('@').map_or((None, place), |(u, h)| (Some(u), h));
+    let (host, port) = match host.rsplit_once(':') {
+        Some((host, port)) => (host, port.parse::<u16>().ok().filter(|p| *p > 0)?),
+        None => (host, 22),
+    };
+    let plain = |s: &str| !s.is_empty() && !s.starts_with('-') && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    if !plain(host) || user.is_some_and(|u| !plain(u)) {
+        return None;
+    }
+    let mut target = user.map_or(String::new(), |u| format!("{}@", u));
+    target.push_str(host);
+    if !folder.is_empty() {
+        target.push_str(&format!(":/{}", folder));
+    }
+    Some(format!("sftp -P {} {}; echo; echo Press Enter to close; read x", port, quote(&target)))
 }
 
 fn date(secs: i64) -> String {
@@ -1069,6 +1101,12 @@ impl Files {
                 }
             }
             Do::OpenTab(path) => self.new_tab(path),
+            Do::ConnectServer => self.typing = Typing::Location("sftp://".into()),
+            Do::Share(path) => {
+                if let Err(e) = ipc::open(&["term", &share_command(&path)]) {
+                    self.message = e;
+                }
+            }
             Do::Go(path) => self.go(path, true),
             Do::Copy | Do::Cut => {
                 let mut text = String::from(if what == Do::Cut { "cut\n" } else { "copy\n" });
@@ -1208,6 +1246,7 @@ impl Files {
         }
         v.push(Some(Do::Compress));
         v.push(Some(Do::CompressZip));
+        v.push(Some(Do::Share(path.clone())));
         v.extend([None, Some(Do::Cut), Some(Do::Copy), None, Some(Do::Rename), Some(Do::Trash), Some(Do::Delete), None]);
         if e.kind == Kind::Folder {
             v.push(Some(Do::AddBookmark(path)));
@@ -1219,7 +1258,7 @@ impl Files {
     fn background_menu(&self) -> Vec<Option<Do>> {
         let mut v = vec![Some(Do::NewFolder), Some(Do::NewDocument), None, Some(Do::Paste), Some(Do::SelectAll), None, Some(Do::Terminal), Some(Do::AddBookmark(self.dir())), None];
         v.extend([Sort::Name, Sort::Size, Sort::Type, Sort::Modified].map(|s| Some(Do::SortBy(s))));
-        v.extend([Some(Do::Hidden), None, Some(Do::Properties)]);
+        v.extend([Some(Do::Hidden), Some(Do::ConnectServer), None, Some(Do::Properties)]);
         if self.in_trash() {
             v.push(Some(Do::EmptyTrash));
         }
@@ -1294,6 +1333,15 @@ impl Files {
             Typing::Location(mut text) => match Self::edit(&mut text, bytes, ctrl_v) {
                 None => self.typing = Typing::Location(text),
                 Some(false) => {}
+                // A server: its files are handled in a terminal.
+                Some(true) if text.starts_with("sftp://") => match sftp_command(&text) {
+                    Some(command) => {
+                        if let Err(e) = ipc::open(&["term", &command]) {
+                            self.message = e;
+                        }
+                    }
+                    None => self.message = "write it as sftp://user@host:port/folder".into(),
+                },
                 Some(true) => {
                     let path = match text.strip_prefix('~') {
                         Some(rest) => self.home.join(rest.trim_start_matches('/')),
@@ -2212,6 +2260,17 @@ mod tests {
         assert_eq!(super::others("s.mp3"), ["play", "vlc"]);
         assert_eq!(super::others("x.pdf"), ["pdf", "onlyoffice"]);
         assert!(super::others("notes").is_empty());
+    }
+
+    #[test]
+    fn server_addresses() {
+        let tail = "; echo; echo Press Enter to close; read x";
+        assert_eq!(super::sftp_command("sftp://budi@nas.local:2222/data/a b"), Some(format!("sftp -P 2222 'budi@nas.local:/data/a b'{}", tail)));
+        assert_eq!(super::sftp_command("sftp://10.0.0.2"), Some(format!("sftp -P 22 '10.0.0.2'{}", tail)));
+        for bad in ["sftp://", "sftp://-oProxy@h", "sftp://u@-h", "sftp://a;b", "sftp://h:0", "sftp://h:x", "http://h"] {
+            assert_eq!(super::sftp_command(bad), None, "{}", bad);
+        }
+        assert!(super::share_command(std::path::Path::new("/a/it's")).contains("moolux share '/a/it'\\''s'"));
     }
 
     #[test]

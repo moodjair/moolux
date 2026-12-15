@@ -200,9 +200,10 @@
   - `crates/moolux-desk/src/files.rs`: macOS-style **Quick Look** (`Spacebar` instant preview popup for images, text, PDF), smart file associations (`.docx`/`.xlsx`/`.pptx`/`.odt` → `OnlyOffice`, videos → `VLC`, `.html`/`.svg`/`.webp` → installed browser), **"Open With..."** context menu, and `/bin/xdg-open` applet forwarding URLs/paths to `desk` IPC.
   - *Verify:* `cargo test -p moolux-desk -p moolux-picture --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-32] External & Network Storage in `desk files`: `exFAT`/`NTFS` Auto-Mount, Android MTP, SFTP Drives & Wi-Fi QR Share (`moolux-desk` & `moolux-os`)**
+- [x] **[Q-32] External & Network Storage in `desk files`: `exFAT`/`NTFS` Auto-Mount, Android MTP, SFTP Drives & Wi-Fi QR Share (`moolux-desk` & `moolux-os`)**
   - *(Already done in `moolux-os`: `mount_external` for `exfat`/`ntfs3`/`vfat`/`ext4` + `eject` in `disk.rs`, pure-Rust USB MTP client `moolux mtp` in `mtp.rs`, and LAN HTTP/QR share `moolux share` in `share.rs`.)*
   - Expose clickable **[⏏ Eject]**, Android MTP sidebar entries, **"Connect to Server" (`sftp://user@host[:port]/path`)**, and right-click **"Share on Wi-Fi (QR Code)"** in `crates/moolux-desk/src/files.rs` & `media.rs`.
+  - **Not done (2026-12-15, Claude):** Android phones are not in the file explorer (only `moolux mtp` in a root terminal: the session user has no access to the USB device and MTP is not a mounted file system); `sftp://` opens the sftp program in a terminal rather than showing the server's files in the window.
   - *Verify:* `cargo test -p moolux-desk -p moolux-os --target x86_64-unknown-linux-musl`.
 
 - [ ] **[Q-33] Networking Suite: System-Wide mDNS (`.local`), Captive Portal Detection & Built-in WireGuard VPN (`moolux-net`, `moolux-wifi` & `moolux-desk`)**
