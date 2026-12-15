@@ -216,6 +216,8 @@ def basic():
         r = ssh_run(port, 'true', password='uji-sandi-123')
         check('passwd -d turns password login off', r.returncode != 0)
 
+        out = vm.run('moolux diag /tmp/diag.txt > /dev/null; grep -c "^=====" /tmp/diag.txt; grep -c "52:54:00:12:34:56" /tmp/diag.txt; grep -c "^ID=moolux" /tmp/diag.txt; grep -c "5054:ff:fe12" /tmp/diag.txt')
+        check('moolux diag writes a report without the full MAC address', out.split() == ['19', '0', '1', '0'], out)
         # Script commands that shell scripts (and coding agents) expect.
         out = vm.run("printf 'a 1\\nb 2\\n' | awk '{s+=$2} END{print s}'")
         check('awk sums a column', out == '3', out)

@@ -557,3 +557,7 @@ memasang bundel yang baru. Tidak ada login atau kredensial yang disalin: masuk s
 | MooLux (dengan desktop `desk`) | `EDITION=gui KERNEL_FLAVOR=lts ./scripts/make-iso.sh` | `moolux-VERSI.iso` |
 
 Tanpa `KERNEL_FLAVOR=lts` hasilnya ISO untuk VM (`-vm.iso`).
+
+## Bug reports
+
+`moolux diag` writes `/tmp/moolux-diag-TIME.txt` (or the file you name; `--stdout` prints it): version, CPU, memory, `moolux doctor`, devices, disks, addresses, routes, kernel messages and logs. MAC addresses keep only the maker's part (also inside IPv6 addresses made from them), public IPs are cut, the computer's name and user names are replaced, and any line that looks like a password, key or Wi-Fi name is dropped. Read the file before you attach it to an issue.

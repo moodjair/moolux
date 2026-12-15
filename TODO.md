@@ -514,7 +514,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 ### 4. Coreutils, Shell & Diagnostics Completeness
 - **Tasks:**
   - [ ] Complete GNU/POSIX compatibility gap remediation driven by `tests/gnu_gaps.py` (coreutils flags, exit codes, UTF-8 handling, `sed`/`awk`/`grep`/`find`/`sort`/`tar` edge cases).
-  - [ ] Add user-level timers/cron (non-root scheduled tasks), `moolux diag` (bundles sanitized hardware, dmesg, network, storage, service logs for bug reports), and expand built-in `man` pages.
+  - [~] 2026-12-16 *(`moolux diag [--stdout] [FILE]` done: version, CPU, memory, `doctor`, sensors, PCI/USB/modules, disks, addresses, routes, dmesg and logs in one file, with MACs (also inside EUI-64 IPv6 addresses), public IPs, the computer's name, user names and any line with password/psk/ssid/secret/token removed; unit tests plus a QEMU check. Still to do: user-level timers/cron and more `man` pages.)* Add user-level timers/cron (non-root scheduled tasks), `moolux diag` (bundles sanitized hardware, dmesg, network, storage, service logs for bug reports), and expand built-in `man` pages.
   - [ ] Keyboard layout switcher shortcut (`Super+Space`) + extended XKB/dead-key support and groundwork for UI localization (i18n string table).
   - [ ] **Headless First-Boot Provisioning (Cloud-Init / NoCloud-lite):** Support a declarative seed file (`moolux-init.conf` on a FAT boot/USB partition or NoCloud ISO for Proxmox/VPS/headless routers) to pre-configure hostname, SSH `authorized_keys`, static IP/WiFi, timezone, and firewall rules on first boot without needing a monitor or keyboard.
 

@@ -6,6 +6,7 @@ All notable changes to **MooLux OS** are documented in this file.
 
 ### Added
 - **IPv6 in the network tools:** `ping -6` (ICMPv6), `nslookup` asks for A and AAAA (`-type=`, optional server), `nc -6`, and `telnet`/`http` take IPv6 addresses (`[::1]:80`).
+- `moolux diag`: one text file for a bug report, with MAC and public IP addresses, passwords, Wi-Fi names and the computer's name removed.
 - `kernel.lock` pins the Alpine kernel and firmware; `scripts/bump-kernel.sh` moves it after the tests.
 - `.github/workflows/release.yml` (draft releases from tags), `fast.yml` (unit tests, clippy, cargo-deny), SBOM and size-budget scripts.
 

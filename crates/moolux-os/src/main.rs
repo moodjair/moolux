@@ -6,6 +6,7 @@ mod autobackup;
 mod backup;
 mod bench;
 mod dev;
+mod diag;
 mod disk;
 mod diskmgr;
 mod dmcrypt;
@@ -49,6 +50,7 @@ const USAGE: &str = "usage:
   moolux swap zram 50%|2G|off           compressed swap in RAM (default 50%, at most 8 GB)
   moolux swap file 2G [PATH]|off        a swap file on the persistent disk (/data/swapfile)
   moolux fsck [DEVICE]                  read-only health check of an ext4 superblock
+  moolux diag [--stdout] [FILE]         a report for a bug, without passwords or full addresses
   moolux status
   moolux rollback                       boot the other slot from now on
   moolux health                         would an update be kept like this (SSH, address, router)";
@@ -105,6 +107,7 @@ fn main() {
         Some("metrics") => metrics::run(rest),
         Some("bench") => bench::run(rest),
         Some("doctor") => doctor::run(rest),
+        Some("diag") => diag::run(rest),
         Some("usb-data") => usb::run(rest),
         Some("live-usb") => usb::live_usb(rest),
         Some("rollback") => slots::rollback(),
