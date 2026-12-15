@@ -441,6 +441,26 @@ pub fn answer(request: &[u8], rfcomm_channel: u8, mtu: usize) -> Option<Vec<u8>>
 
 #[cfg(test)]
 mod tests {
+    /// A fixed pseudo-random stream, so that a failure can be repeated.
+    fn noise(seed: u64, len: usize) -> Vec<u8> {
+        let mut x = seed | 1;
+        (0..len).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 24) as u8 }).collect()
+    }
+
+    #[test]
+    fn garbage_never_panics_in_sdp() {
+        for seed in 1..600u64 {
+            let b = noise(seed, (seed % 90) as usize);
+            let _ = element(&b);
+            let _ = response(&b);
+            let _ = answer(&b, 3, 672);
+        }
+        // A deeply nested sequence is refused or read, not run out of stack on.
+        let mut deep = Vec::new();
+        for _ in 0..5000 { deep.extend([0x35, 0xff]); }
+        let _ = element(&deep);
+    }
+
     use super::*;
 
     #[test]

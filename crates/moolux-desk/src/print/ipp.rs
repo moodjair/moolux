@@ -428,6 +428,22 @@ pub fn printer_state(n: i32) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    /// A fixed pseudo-random stream, so that a failure can be repeated.
+    fn noise(seed: u64, len: usize) -> Vec<u8> {
+        let mut x = seed | 1;
+        (0..len).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 24) as u8 }).collect()
+    }
+
+    #[test]
+    fn garbage_never_panics_in_ipp() {
+        for seed in 1..800u64 {
+            let mut b = noise(seed, (seed % 160) as usize);
+            // A version and an operation at the start, as a real message has.
+            if b.len() > 4 { b[0] = 2; b[1] = 0; }
+            let _ = Message::decode(&b);
+        }
+    }
+
     use super::*;
 
     #[test]

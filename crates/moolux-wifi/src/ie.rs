@@ -172,6 +172,25 @@ pub fn security(rsn_element: &[u8], privacy: bool) -> Security {
 
 #[cfg(test)]
 mod tests {
+    /// A fixed pseudo-random stream, so that a failure can be repeated.
+    fn noise(seed: u64, len: usize) -> Vec<u8> {
+        let mut x = seed | 1;
+        (0..len).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 24) as u8 }).collect()
+    }
+
+    #[test]
+    fn garbage_never_panics_in_information_elements() {
+        for seed in 1..800u64 {
+            let b = noise(seed, (seed % 120) as usize);
+            for id in [0u8, 48, 61, 221] {
+                let _ = whole_element(&b, id);
+                let _ = element(&b, id);
+            }
+            let _ = Rsn::choose(&b);
+            let _ = security(&b, seed % 2 == 0);
+        }
+    }
+
     use super::*;
 
     fn rsn(akm: u8, caps: u8) -> Vec<u8> {

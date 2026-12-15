@@ -317,6 +317,25 @@ pub fn longname(name: &str, m: &Metadata, owner: &str, group: &str, now: i64) ->
 
 #[cfg(test)]
 mod tests {
+    /// A fixed pseudo-random stream, so that a failure can be repeated.
+    fn noise(seed: u64, len: usize) -> Vec<u8> {
+        let mut x = seed | 1;
+        (0..len).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 24) as u8 }).collect()
+    }
+
+    #[test]
+    fn garbage_never_panics_in_the_sftp_reader() {
+        for seed in 1..800u64 {
+            let b = noise(seed, (seed % 100) as usize);
+            let mut r = Reader::new(&b);
+            let _ = r.u8();
+            let _ = r.string();
+            let _ = r.attrs();
+            let _ = r.bytes();
+            let _ = r.u64();
+        }
+    }
+
     use super::*;
 
     #[test]

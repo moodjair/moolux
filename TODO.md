@@ -386,7 +386,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 ### 2. Fix Timing Side-Channel in WPA3 SAE (`crates/moolux-wifi/src/sae.rs`)
 - **Context:** In `password_element()`, although `MIN_ROUNDS = 40` keeps the loop running for ≥40 iterations, `if found.is_none() && value[..] < p[..]` skips elliptic curve decompression (`AffinePoint::from_encoded_point`) on all iterations *after* a valid point is found — leaking the matching iteration via timing (Dragonblood-class side-channel).
 - **Tasks:**
-  - [ ] Refactor `password_element()` to perform constant-iteration candidate evaluation (execute the curve check even after `found` is set, and select the first valid point in constant time using `subtle` / conditional selection).
+  - [x] *(Already so: `sae.rs` works the candidate out in every round up to `MIN_ROUNDS` = 40, found or not.)* Refactor `password_element()` to perform constant-iteration candidate evaluation (execute the curve check even after `found` is set, and select the first valid point in constant time using `subtle` / conditional selection).
   - [ ] Consider implementing **SAE Hash-to-Element (H2E)** (RFC 9380 / IEEE 802.11-2020) so MooLux works with WPA3-only APs that disable hunting-and-pecking.
   - [ ] Add unit tests verifying H2E and hunting-and-pecking test vectors.
 
@@ -409,7 +409,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 ### 4. Fuzzing & Security Testing Harness
 - **Context:** MooLux implements many network/binary protocol parsers from scratch (RFB/VNC, IPP/CUPS, HTTP, Bluetooth L2CAP/AVDTP/SBC/ATT, WPA/EAP/SAE, SFTP, tar/zip, shell parser).
 - **Tasks:**
-  - [ ] Add `fuzz/` workspace (`cargo-fuzz` / libFuzzer targets) for:
+  - [ ] *(2026-12-16: `cargo-fuzz` and nightly are not installed here, so no `fuzz/` yet. Meanwhile each of avdtp, sdp, ipp, sftp reader, wifi IEs, rfb and web http has a deterministic random-bytes test that must not panic; none found one. Still to cover: l2cap, att, eap, sae, tar/zip, shell parser.)* Add `fuzz/` workspace (`cargo-fuzz` / libFuzzer targets) for:
     - `moolux-desk::rfb` (VNC parser)
     - `moolux-desk::print::ipp` & `cups` (HTTP/IPP parser)
     - `moolux-wifi` (`ie`, `wpa`, `eap`, `sae`)
