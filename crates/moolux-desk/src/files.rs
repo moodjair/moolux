@@ -431,6 +431,41 @@ fn sftp_command(url: &str) -> Option<String> {
     Some(format!("sftp -P {} {}; echo; echo Press Enter to close; read x", port, quote(&target)))
 }
 
+/// A terminal command for `smb://[user[:password]@]host/share`: the share is mounted under
+/// `/media` with an administrator's right (the terminal asks), and opened in Files.
+fn smb_command(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("smb://")?;
+    let (place, share) = rest.split_once('/')?;
+    let share = share.trim_end_matches('/');
+    let (login, host) = place.rsplit_once('@').map_or((None, place), |(l, h)| (Some(l), h));
+    let plain = |s: &str| !s.is_empty() && !s.starts_with('-') && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    if !plain(host) || !plain(share) {
+        return None;
+    }
+    let options = match login {
+        None => "guest".to_string(),
+        Some(l) => {
+            let (user, pass) = l.split_once(':').map_or((l, None), |(u, p)| (u, Some(p)));
+            // The options are one comma separated text: nothing in them may break it.
+            let word = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-!#%+".contains(c));
+            if !word(user) || pass.is_some_and(|p| !word(p)) {
+                return None;
+            }
+            match pass {
+                Some(p) => format!("user={},pass={}", user, p),
+                None => format!("user={}", user),
+            }
+        }
+    };
+    let target = format!("/media/smb-{}-{}", host, share);
+    Some(format!(
+        "sudo mkdir -p {t} && sudo moolux mount-smb {s} {t} {o} && desk files {t}; echo; echo Press Enter to close; read x",
+        t = quote(&target),
+        s = quote(&format!("//{}/{}", host, share)),
+        o = quote(&options)
+    ))
+}
+
 fn date(secs: i64) -> String {
     // SAFETY: localtime_r fills the structure it is given.
     unsafe {
@@ -1596,6 +1631,14 @@ impl Files {
                     }
                     None => self.message = "write it as sftp://user@host:port/folder".into(),
                 },
+                Some(true) if text.starts_with("smb://") => match smb_command(&text) {
+                    Some(command) => {
+                        if let Err(e) = ipc::open(&["term", &command]) {
+                            self.message = e;
+                        }
+                    }
+                    None => self.message = "write it as smb://host/share  or  smb://user:password@host/share".into(),
+                },
                 Some(true) => {
                     let path = match text.strip_prefix('~') {
                         Some(rest) => self.home.join(rest.trim_start_matches('/')),
@@ -2597,6 +2640,17 @@ mod tests {
     fn receiving_runs_the_share_command_for_the_folder() {
         let c = receive_command(Path::new("/home/a b/it's"));
         assert!(c.contains("moolux share --receive '/home/a b/it'\\''s'"), "{}", c);
+    }
+
+    #[test]
+    fn smb_addresses_become_a_mount_command() {
+        let c = smb_command("smb://nas.local/photos").unwrap();
+        assert!(c.contains("moolux mount-smb '//nas.local/photos' '/media/smb-nas.local-photos' 'guest'"), "{}", c);
+        assert!(smb_command("smb://bob:s3cret@nas/docs/").unwrap().contains("'user=bob,pass=s3cret'"));
+        assert!(smb_command("smb://nas").is_none());
+        assert!(smb_command("smb://nas/a b").is_none());
+        assert!(smb_command("smb://bob:a,b@nas/x").is_none());
+        assert!(smb_command("smb://-o/x").is_none());
     }
 
     #[test]

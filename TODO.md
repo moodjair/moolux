@@ -259,7 +259,7 @@
   - Add per-application audio stream volume controls in `moolux-sound` and the desktop Volume popup (adjust browser/music/call volumes independently).
   - Add `wifi hotspot <SSID> <PASSWORD>` AP mode (pure-Rust `nl80211` AP + LAN DHCP/NAT reuse) so a laptop or NUC can share its Ethernet connection over Wi-Fi.
 
-- [ ] **[Q-45] Lightweight Web Admin Dashboard (`moolux web`), SMB/CIFS Shares & Cloud Encrypted Backup (`moolux-os` & `moolux-desk`)**
+- [x] **[Q-45] Lightweight Web Admin Dashboard (`moolux web`), SMB/CIFS Shares & Cloud Encrypted Backup (`moolux-os` & `moolux-desk`)**
   - *(Already done in `moolux-os`: `moolux web [--port 8080]` HTTP admin dashboard in `web.rs`, `moolux mount-smb` in `disk.rs`, and HTTPS/WebDAV/S3 `PUT`/`GET` remote targets in `backup.rs`.)*
   - Add *"Connect to SMB Share (`smb://`)"* in `desk files`.
 
@@ -272,7 +272,7 @@
   - 1-click **Do Not Disturb (DND)** / Presentation toggle in Quick Settings & panel to suppress notification toasts during calls/presentations.
   - Taskbar **Virtual Workspaces** (`1 | 2 | 3 | 4`) indicator with `Ctrl+Alt+Left/Right` and 3-finger touchpad swipe switching.
 
-- [ ] **[Q-48] WireGuard Mobile QR Export & Portable Persistent Live-USB (`moolux-net` & `moolux-os`)**
+- [x] **[Q-48] WireGuard Mobile QR Export & Portable Persistent Live-USB (`moolux-net` & `moolux-os`)**
   - *(Already done in `moolux-net` & `moolux-os`: `netctl wg export-qr <name|path.conf>` in `wg.rs` and `moolux live-usb /dev/sdX --iso MOOLUX.iso` in `usb.rs`.)*
   - Add Settings → Network **Export QR** button in `moolux-desk`.
 

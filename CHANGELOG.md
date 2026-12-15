@@ -18,6 +18,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - **Hardware polish:** battery charge limit toggle and rfkill status in Settings → Power, Home/Public firewall preset in Settings → Network, camera/microphone-in-use indicator.
 - **Startup apps & guest session:** Settings → Startup, and a password-less ephemeral guest at the login screen.
 - **Laptop keys:** mic-mute key with LED, keyboard backlight keys and Settings buttons, Num Lock/mic/keyboard-light OSD, Files "Receive over Wi-Fi".
+- **SMB & VPN QR:** `smb://` addresses in Files, QR export button for WireGuard profiles.
 
 ## [0.8.0] — MooLux CLI (Server & Router Foundation)
 

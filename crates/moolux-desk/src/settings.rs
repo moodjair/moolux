@@ -163,6 +163,8 @@ enum Do {
     SoundDevice(&'static str, Option<usize>),
     Interface(String),
     Dhcp,
+    /// Show a VPN profile as a QR code, for the phone's WireGuard app.
+    VpnQr(String),
     /// The keyboard's light, in percent.
     KeyboardLight(u8),
     /// Start this program at login, or not any more.
@@ -699,6 +701,9 @@ impl Settings {
                 for (i, (name, up)) in crate::vpn::profiles().into_iter().take(3).enumerate() {
                     let label = format!("{}: {}", name, if up { "on" } else { "off" });
                     button(&mut out, LEFT + i as i32 * 168, 372, 162, &label, Do::Vpn(name, up), if up { ui::ACCENT } else { ui::BUTTON });
+                }
+                for (i, (name, _)) in crate::vpn::profiles().into_iter().take(3).enumerate() {
+                    button(&mut out, LEFT + i as i32 * 168, 436, 162, &format!("QR for phone: {}", name), Do::VpnQr(name), ui::BUTTON);
                 }
                 text(&mut out, 408, "Firewall".into());
                 let now = firewall_profile(&fs::read_to_string("/etc/firewall.conf").ok());
@@ -1451,6 +1456,14 @@ impl Settings {
                 let now = startup_toggled(&self.startup, name);
                 self.message = save_setting("startup", &now).map_or_else(|e| e, |()| "saved; applies at the next login".into());
                 self.startup = now;
+            }
+            Do::VpnQr(name) => {
+                // The name is one of the profile files, but a terminal would run anything: only plain names.
+                if !name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) || name.starts_with('-') {
+                    self.message = "this profile name cannot be shown".into();
+                } else if let Err(e) = ipc::open(&["term", &format!("netctl wg export-qr {}; echo; echo Press Enter to close; read x", name)]) {
+                    self.message = e;
+                }
             }
             Do::KeyboardLight(at) => {
                 let r = as_root(&mine, &["/bin/moolux", "kbd-backlight", &at.to_string()], "");
