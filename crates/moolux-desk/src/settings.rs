@@ -46,7 +46,8 @@ const AB_TARGET: usize = 15;
 const AB_TIME: usize = 16;
 const AB_KEEP: usize = 17;
 const UPD_SOURCE: usize = 18;
-const FIELDS: usize = 19;
+const VPN_FILE: usize = 19;
+const FIELDS: usize = 20;
 /// Written by `moolux update apply`: `phase percent text`.
 const UPDATE_PROGRESS: &str = "/run/moolux/update.progress";
 
@@ -99,6 +100,9 @@ enum Do {
     Static,
     SetDns,
     Wifi,
+    VpnImport,
+    /// A profile, and whether it is on now.
+    Vpn(String, bool),
     Logs,
     Select(String),
     AdminBox,
@@ -602,6 +606,12 @@ impl Settings {
                 button(&mut out, LEFT + 156, 238, 180, "Set fixed address", Do::Static, ui::BUTTON);
                 field(&mut out, 276, "DNS servers", DNS, false);
                 button(&mut out, LEFT + 156, 306, 180, "Set DNS", Do::SetDns, ui::BUTTON);
+                field(&mut out, 340, "VPN .conf file", VPN_FILE, false);
+                button(&mut out, LEFT + 414, 340, 90, "Import", Do::VpnImport, ui::BUTTON);
+                for (i, (name, up)) in crate::vpn::profiles().into_iter().take(3).enumerate() {
+                    let label = format!("{}: {}", name, if up { "on" } else { "off" });
+                    button(&mut out, LEFT + i as i32 * 168, 372, 162, &label, Do::Vpn(name, up), if up { ui::ACCENT } else { ui::BUTTON });
+                }
             }
             "Users" => {
                 let users = moolux_users::all();
@@ -958,6 +968,35 @@ impl Settings {
                 args.extend(dns.split_whitespace());
                 let r = as_root(&mine, &args, "");
                 self.report(r, "DNS set");
+            }
+            Do::VpnImport => {
+                let file = self.fields[VPN_FILE].trim().to_string();
+                let home = std::env::var("HOME").unwrap_or_default();
+                let file = file.strip_prefix("~/").map_or_else(|| file.clone(), |rest| format!("{}/{}", home, rest));
+                let Some(name) = crate::vpn::name_of(&file) else {
+                    self.message = "give a file like kantor.conf, its name short and plain".into();
+                    return;
+                };
+                // Read with the user's own rights; only the text goes to root.
+                let text = match fs::read_to_string(&file) {
+                    Ok(t) if t.contains("[Interface]") && t.len() < 65536 => t,
+                    Ok(_) => {
+                        self.message = "this is not a WireGuard configuration".into();
+                        return;
+                    }
+                    Err(e) => {
+                        self.message = format!("{}: {}", file, e);
+                        return;
+                    }
+                };
+                // The key is for root alone.
+                let script = format!("mkdir -p {dir} && umask 077 && cat > {dir}/{name}.conf", dir = crate::vpn::DIR, name = name);
+                let r = as_root(&mine, &["/bin/sh", "-c", &script], &text);
+                self.report(r.map(|_| String::new()), "imported: switch it on below");
+            }
+            Do::Vpn(name, up) => {
+                let r = as_root(&mine, &["/bin/netctl", "wg", if up { "down" } else { "up" }, &name], "");
+                self.report(r, if up { "VPN off" } else { "VPN on" });
             }
             Do::Wifi => {
                 if let Err(e) = ipc::open(&["network"]) {

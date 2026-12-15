@@ -36,6 +36,7 @@ mod screenshot;
 mod term;
 mod viewer;
 mod wallpaper;
+mod vpn;
 mod warnings;
 
 use moolux_desk::{app, canvas, clip, dialog, ipc, keys, rfb, theme, ui};

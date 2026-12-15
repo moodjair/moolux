@@ -25,6 +25,7 @@ mod cursors;
 mod desktop;
 mod dnd;
 mod primary;
+mod portal;
 mod quick;
 mod record;
 mod search;
@@ -1348,6 +1349,9 @@ impl State {
             }
             return;
         }
+        if down && code == 0x110 && self.portal_click(x, y) {
+            return;
+        }
         if !down {
             if self.sliding {
                 self.slide_end();
@@ -1961,6 +1965,7 @@ impl State {
         self.osk_tick();
         self.desk_tick();
         self.clip_tick();
+        self.portal_tick();
     }
 
     /// How long the main loop may sleep: less while a finger may become a long press.
@@ -2222,6 +2227,7 @@ impl State {
         self.draw_starting(c);
         self.draw_osd(c);
         self.draw_notes(c);
+        self.draw_portal(c);
         self.draw_tip(c);
         self.draw_drag(c);
         self.draw_remote(c);
