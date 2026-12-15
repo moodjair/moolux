@@ -282,7 +282,7 @@
   - **Grid vs List/Details View** toggle with sortable columns (Name, Size, Modified, Type).
   - Context menu **"Open Terminal Here"**, **Properties (`Alt+Enter`)** dialog (total size, item count, Copy Path, executable bit toggle), sidebar **Bookmarks (`Ctrl+D`)**, and per-drive free-space bars.
 
-- [ ] **[Q-50] File Manager Safety & Workflow Polish (`desk files` in `moolux-desk`)**
+- [x] **[Q-50] File Manager Safety & Workflow Polish (`desk files` in `moolux-desk`)**
   - **Conflict dialog** on copy/move name collisions (**Replace / Skip / Keep Both** + *"Apply to all"*).
   - **Undo / Redo (`Ctrl+Z` / `Ctrl+Y`)** for rename, move, and Trash actions.
   - Inline **archive browsing/preview** (`.zip`, `.tar.gz`, `.tar.xz`, `.tar.zst`) with *"Extract Here"* and *"Compress to..."* context actions.

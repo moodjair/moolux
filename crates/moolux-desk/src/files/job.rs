@@ -19,6 +19,26 @@ const PIECE: usize = 1 << 20;
 /// memory to be written to a slow stick.
 const FLUSH: u64 = 32 << 20;
 
+/// What to do when a name is already taken in the folder pasted into.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Policy {
+    /// Say that it is there (moving) or take a free name (copying).
+    Fail,
+    /// Keep both: the new one gets a free name.
+    Keep,
+    /// Put the new one in the place of the old.
+    Replace,
+    /// Leave that one out.
+    Skip,
+}
+
+impl Policy {
+    /// What drag and drop and other quiet pastes do.
+    pub fn quiet(cut: bool) -> Policy {
+        if cut { Policy::Fail } else { Policy::Keep }
+    }
+}
+
 /// What a job and the window share.
 #[derive(Default)]
 pub struct Progress {
@@ -76,7 +96,7 @@ impl Job {
 
     /// Copy (or with `cut` move) `items` into a folder. `after` is told how many went when
     /// all did.
-    pub fn paste(items: Vec<PathBuf>, into: PathBuf, cut: bool, after: impl FnOnce() + Send + 'static) -> Job {
+    pub fn paste(items: Vec<PathBuf>, into: PathBuf, cut: bool, policy: Policy, after: impl FnOnce() + Send + 'static) -> Job {
         Job::start(if cut { "Moving" } else { "Copying" }, move |p| {
             // What moves within one file system costs nothing: only the rest is counted.
             let here = fs::metadata(&into).map(|m| m.dev()).ok();
@@ -87,7 +107,7 @@ impl Job {
                 if p.cancel.load(Relaxed) {
                     break;
                 }
-                match paste_one(item, &into, cut, p) {
+                match paste_policy(item, &into, cut, policy, p) {
                     Ok(()) => done += 1,
                     Err(e) => failed = Some(format!("{}: {}", item.file_name().unwrap_or_default().to_string_lossy(), e)),
                 }
@@ -216,21 +236,30 @@ pub fn copy(from: &Path, to: &Path, p: &Progress) -> io::Result<()> {
 /// Take `from` into the folder `into`: under a free name when copying, under its own when
 /// moving. A copy that did not finish is removed; the source then stays.
 pub fn paste_one(from: &Path, into: &Path, cut: bool, p: &Progress) -> io::Result<()> {
+    paste_policy(from, into, cut, Policy::quiet(cut), p)
+}
+
+/// The same, with a say in what happens when the name is taken.
+pub fn paste_policy(from: &Path, into: &Path, cut: bool, policy: Policy, p: &Progress) -> io::Result<()> {
     let name = from.file_name().ok_or_else(|| io::Error::other("nothing to paste"))?.to_string_lossy().into_owned();
     // Into itself would never end.
     if into.starts_with(from) {
         return Err(io::Error::other("a folder cannot go into itself"));
     }
-    let to = if cut {
-        if from.parent() == Some(into) {
-            return Ok(());
-        }
-        into.join(name)
-    } else {
-        free_name(into, &name)
-    };
+    if from.parent() == Some(into) && cut {
+        return Ok(());
+    }
+    // Pasted over itself, a copy is a second one beside it.
+    let policy = if from.parent() == Some(into) { Policy::Keep } else { policy };
+    let mut to = into.join(&name);
     if fs::symlink_metadata(&to).is_ok() {
-        return Err(io::Error::other("a file of that name is already there"));
+        match policy {
+            Policy::Skip => return Ok(()),
+            Policy::Keep => to = free_name(into, &name),
+            Policy::Replace => super::remove(&to)?,
+            Policy::Fail if cut => return Err(io::Error::other("a file of that name is already there")),
+            Policy::Fail => to = free_name(into, &name),
+        }
     }
     if cut && fs::rename(from, &to).is_ok() {
         return Ok(());
@@ -262,15 +291,32 @@ mod tests {
     #[test]
     fn a_job_counts_what_it_copied_and_says_so() {
         let d = scratch("count");
-        let mut job = Job::paste(vec![d.join("from")], d.join("to"), false, || {});
+        let mut job = Job::paste(vec![d.join("from")], d.join("to"), false, Policy::Keep, || {});
         assert_eq!(job.end(), "1 item(s) copied");
         assert_eq!((job.progress.done.load(Relaxed), job.progress.total.load(Relaxed)), (3 * PIECE as u64 + 1, 3 * PIECE as u64 + 1));
         assert_eq!(job.part(), Some(1.0));
         assert_eq!(fs::read(d.join("to/from/a.bin")).unwrap().len(), 3 * PIECE);
         // Moving within one disk counts nothing and leaves nothing behind.
-        let mut job = Job::paste(vec![d.join("from/sub")], d.join("to"), true, || {});
+        let mut job = Job::paste(vec![d.join("from/sub")], d.join("to"), true, Policy::Fail, || {});
         assert_eq!((job.end().as_str(), job.progress.total.load(Relaxed)), ("1 item(s) moved", 0));
         assert!(!d.join("from/sub").exists() && d.join("to/sub/b.txt").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_taken_name_is_replaced_skipped_or_kept() {
+        let d = scratch("policy");
+        fs::write(d.join("to/b.txt"), "old").unwrap();
+        let src = d.join("from/sub/b.txt");
+        let p = Progress::default();
+        paste_policy(&src, &d.join("to"), false, Policy::Skip, &p).unwrap();
+        assert_eq!(fs::read_to_string(d.join("to/b.txt")).unwrap(), "old");
+        paste_policy(&src, &d.join("to"), false, Policy::Keep, &p).unwrap();
+        assert_eq!(fs::read_to_string(d.join("to/b (2).txt")).unwrap(), "b");
+        assert_eq!(fs::read_to_string(d.join("to/b.txt")).unwrap(), "old");
+        paste_policy(&src, &d.join("to"), true, Policy::Replace, &p).unwrap();
+        assert_eq!(fs::read_to_string(d.join("to/b.txt")).unwrap(), "b");
+        assert!(!src.exists(), "moved");
         let _ = fs::remove_dir_all(&d);
     }
 

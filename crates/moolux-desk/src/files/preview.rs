@@ -40,6 +40,27 @@ fn text(path: &Path) -> Option<Vec<String>> {
     Some(String::from_utf8_lossy(&head).lines().take(100).map(|l| l.chars().take(400).map(|c| if c.is_control() { ' ' } else { c }).collect()).collect())
 }
 
+/// What an archive holds, one path a line, for as many lines as are shown.
+fn archive(path: &Path) -> Option<Vec<String>> {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let mut cmd = if super::is_zip(path) {
+        let mut c = Command::new("/bin/unzip");
+        c.arg("-Z1").arg(path);
+        c
+    } else {
+        let mut c = Command::new("/bin/tar");
+        c.arg("-tf").arg(path);
+        c
+    };
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).stdin(Stdio::null()).spawn().ok()?;
+    let lines: Vec<String> = BufReader::new(child.stdout.take()?).lines().map_while(Result::ok).take(100).collect();
+    // Past the lines that are shown it is not read on.
+    let _ = child.kill();
+    let _ = child.wait();
+    (!lines.is_empty()).then_some(lines)
+}
+
 /// The first page as the document viewer draws it, without that window's toolbar.
 fn page(path: &Path, w: i32, h: i32) -> Content {
     const BAR: i32 = 40;
@@ -69,6 +90,7 @@ impl Preview {
                 Err(e) => Content::Note(e),
             },
             Ok(m) if crate::pdf::is_pdf(&name) && m.len() <= PDF => page(path, w, h),
+            Ok(_) if super::kind_of(&name, false) == super::Kind::Archive => archive(path).map_or_else(|| Content::Note("The archive cannot be listed".into()), Content::Text),
             Ok(_) => text(path).map_or_else(|| Content::Note("No preview for this kind of file".into()), Content::Text),
         };
         Preview { title, content }

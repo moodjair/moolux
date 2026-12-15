@@ -18,6 +18,7 @@ use crate::{clip, find, ipc};
 
 mod drag;
 mod dual;
+mod undo;
 pub use dual::Dual;
 mod job;
 mod preview;
@@ -170,6 +171,8 @@ fn sort_name(s: Sort) -> &'static str {
 enum Typing {
     None,
     Rename(usize, String),
+    /// A pattern for the names of everything chosen.
+    Batch(String),
     Location(String),
     Search,
 }
@@ -231,6 +234,10 @@ pub struct Files {
     size: (i32, i32),
     mods: u32,
     typing: Typing,
+    /// Names done, to take back with Ctrl+Z.
+    history: undo::History,
+    /// A paste that waits for what to do with the names already taken: what, where, cut, and the names.
+    conflict: Option<(Vec<PathBuf>, PathBuf, bool, Vec<String>)>,
     message: String,
     popup: Option<Popup>,
     properties: Option<Vec<String>>,
@@ -428,6 +435,79 @@ fn date(secs: i64) -> String {
     }
 }
 
+/// Where links to the files opened last are kept; the "Recent" place shows this folder.
+fn recent_dir(home: &Path) -> PathBuf {
+    home.join(".local/share/recent")
+}
+
+/// How many files "Recent" remembers.
+const RECENT: usize = 50;
+
+/// Remember a file that was opened: a link to it, the oldest forgotten.
+fn note_recent(home: &Path, file: &Path) {
+    let dir = recent_dir(home);
+    if file.starts_with(&dir) || fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let mut links: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    // The same file is there once.
+    for (_, l) in links.iter().filter(|(_, l)| fs::read_link(l).is_ok_and(|t| t == file)) {
+        let _ = fs::remove_file(l);
+    }
+    links.retain(|(_, l)| l.exists() || fs::symlink_metadata(l).is_ok());
+    links.sort();
+    while links.len() >= RECENT {
+        let _ = fs::remove_file(links.remove(0).1);
+    }
+    let name = file.file_name().map_or("file".into(), |n| n.to_string_lossy().into_owned());
+    let _ = std::os::unix::fs::symlink(file, free_name(&dir, &name));
+}
+
+/// The names of `items` that are already in `into`, not counting a copy beside itself.
+fn taken_names(items: &[PathBuf], into: &Path) -> Vec<String> {
+    items.iter().filter(|i| i.parent() != Some(into)).filter_map(|i| i.file_name()).map(|n| n.to_string_lossy().into_owned()).filter(|n| fs::symlink_metadata(into.join(n)).is_ok()).collect()
+}
+
+/// New names from a pattern: each `#` (a run of them is the width, filled with zeros) is the
+/// number of the file, from 1; without one, " (n)" follows. The ending of each name stays.
+fn batch_names(pattern: &str, names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, old)| {
+            let ext = match old.rfind('.') {
+                Some(d) if d > 0 => &old[d..],
+                _ => "",
+            };
+            let n = i + 1;
+            let mut out = String::new();
+            let mut chars = pattern.chars().peekable();
+            let mut numbered = false;
+            while let Some(c) = chars.next() {
+                if c != '#' {
+                    out.push(c);
+                    continue;
+                }
+                let mut width = 1;
+                while chars.next_if_eq(&'#').is_some() {
+                    width += 1;
+                }
+                out += &format!("{:0w$}", n, w = width);
+                numbered = true;
+            }
+            if !numbered {
+                out += &format!(" ({})", n);
+            }
+            out + ext
+        })
+        .collect()
+}
+
 fn free_space(path: &Path) -> Option<u64> {
     space(path).map(|s| s.0)
 }
@@ -602,7 +682,7 @@ fn paste(from: &Path, into: &Path, cut: bool) -> io::Result<()> {
 }
 
 /// The trash remembers where each thing came from, one `name<TAB>path` line each.
-fn trash(home: &Path, path: &Path) -> io::Result<()> {
+fn trash(home: &Path, path: &Path) -> io::Result<String> {
     let bin = home.join(".Trash");
     fs::create_dir_all(&bin)?;
     if bin.starts_with(path) {
@@ -613,7 +693,8 @@ fn trash(home: &Path, path: &Path) -> io::Result<()> {
     move_to(path, &to)?;
     let mut origins = fs::read_to_string(bin.join(".origins")).unwrap_or_default();
     origins += &format!("{}\t{}\n", to.file_name().unwrap_or_default().to_string_lossy(), path.display());
-    fs::write(bin.join(".origins"), origins)
+    fs::write(bin.join(".origins"), origins)?;
+    Ok(to.file_name().unwrap_or_default().to_string_lossy().into_owned())
 }
 
 fn restore(home: &Path, name: &str) -> io::Result<()> {
@@ -693,6 +774,8 @@ impl Files {
             size: (900, 560),
             mods: 0,
             typing: Typing::None,
+            history: Default::default(),
+            conflict: None,
             message: String::new(),
             popup: None,
             properties: None,
@@ -732,6 +815,10 @@ impl Files {
         let mut rows = vec![Side::Heading("My Computer"), Side::Place("Home".into(), self.home.clone(), Kind::Folder)];
         for folder in FOLDERS {
             rows.push(Side::Place(folder.into(), self.home.join(folder), Kind::Folder));
+        }
+        let recent = recent_dir(&self.home);
+        if recent.is_dir() {
+            rows.push(Side::Place("Recent".into(), recent, Kind::Folder));
         }
         rows.push(Side::Place("File System".into(), "/".into(), Kind::Other));
         rows.push(Side::Place("Trash".into(), self.home.join(".Trash"), Kind::Archive));
@@ -1016,6 +1103,7 @@ impl Files {
             return;
         }
         let name = e.name.clone();
+        note_recent(&self.home, &path);
         if let Some(addon) = addon_for(&name) {
             if crate::apps::version(addon).is_some() {
                 if let Err(e) = ipc::open(&["app", addon, &path.to_string_lossy()]) {
@@ -1051,6 +1139,46 @@ impl Files {
     }
 
     /// Start a long piece of work; one at a time.
+    /// Start a paste; a move is noted for Ctrl+Z.
+    fn paste_items(&mut self, items: Vec<PathBuf>, dir: PathBuf, cut: bool, policy: job::Policy) {
+        if self.job.is_some() {
+            self.work(|| unreachable!());
+            return;
+        }
+        if cut {
+            // Only what did not displace anything can be put back by moving it.
+            let steps = items.iter().filter(|i| i.parent() != Some(dir.as_path())).filter_map(|i| {
+                let to = dir.join(i.file_name()?);
+                (fs::symlink_metadata(&to).is_err()).then(|| undo::Step::Move { from: i.clone(), to })
+            });
+            self.history.note(steps.collect());
+        }
+        self.work(|| job::Job::paste(items, dir, cut, policy, move || {
+            // What was cut is gone from where it was.
+            if cut {
+                let _ = fs::remove_file(files_clipboard());
+            }
+        }));
+    }
+
+    /// The answer to "that name is taken": R, S or K; Esc gives up.
+    fn answer_conflict(&mut self, key: u8) {
+        let policy = match key.to_ascii_lowercase() {
+            b'r' => job::Policy::Replace,
+            b's' => job::Policy::Skip,
+            b'k' => job::Policy::Keep,
+            27 => {
+                self.conflict = None;
+                self.message = "paste cancelled".into();
+                return;
+            }
+            _ => return,
+        };
+        if let Some((items, dir, cut, _)) = self.conflict.take() {
+            self.paste_items(items, dir, cut, policy);
+        }
+    }
+
     fn work(&mut self, job: impl FnOnce() -> job::Job) {
         if self.job.is_some() {
             self.message = "wait for the current operation, or cancel it".into();
@@ -1213,12 +1341,12 @@ impl Files {
                     return;
                 }
                 let dir = self.dir();
-                self.work(|| job::Job::paste(items, dir, cut, move || {
-                    // What was cut is gone from where it was.
-                    if cut {
-                        let _ = fs::remove_file(files_clipboard());
-                    }
-                }));
+                let taken = taken_names(&items, &dir);
+                if taken.is_empty() {
+                    self.paste_items(items, dir, cut, job::Policy::quiet(cut));
+                } else {
+                    self.conflict = Some((items, dir, cut, taken));
+                }
             }
             Do::SetBackground(path) => self.message = crate::settings::set_background(&path),
             Do::Rename => {
@@ -1234,7 +1362,14 @@ impl Files {
             Do::Compress => self.compress(&paths, false),
             Do::CompressZip => self.compress(&paths, true),
             Do::Trash if !self.in_trash() => {
-                let failed = paths.iter().filter_map(|p| trash(&self.home, p).err()).fold(None, |_, e| Some(e));
+                let (mut steps, mut failed) = (Vec::new(), None);
+                for p in &paths {
+                    match trash(&self.home, p) {
+                        Ok(bin) => steps.push(undo::Step::Trashed { orig: p.clone(), bin }),
+                        Err(e) => failed = Some(e),
+                    }
+                }
+                self.history.note(steps);
                 self.reload();
                 self.message = failed.map_or_else(|| format!("{} item(s) moved to the trash", paths.len()), |e| e.to_string());
             }
@@ -1460,6 +1595,33 @@ impl Files {
                     }
                 }
             },
+            Typing::Batch(mut text) => match Self::edit(&mut text, bytes, ctrl_v) {
+                None => self.typing = Typing::Batch(text),
+                Some(false) => {}
+                Some(true) => {
+                    let dir = self.dir();
+                    let chosen: Vec<String> = self.chosen.iter().filter_map(|&i| self.entries.get(i)).map(|e| e.name.clone()).collect();
+                    let news = batch_names(&text, &chosen);
+                    if news.iter().any(|n| n.is_empty() || n.contains('/')) || news.iter().collect::<std::collections::HashSet<_>>().len() != news.len() {
+                        self.message = "not usable names".into();
+                        return;
+                    }
+                    let (mut steps, mut failed) = (Vec::new(), None);
+                    for (old, new) in chosen.iter().zip(&news) {
+                        if old == new {
+                            continue;
+                        }
+                        let (from, to) = (dir.join(old), dir.join(new));
+                        match move_to(&from, &to) {
+                            Ok(()) => steps.push(undo::Step::Move { from, to }),
+                            Err(e) => failed = Some(format!("{}: {}", old, e)),
+                        }
+                    }
+                    self.message = failed.unwrap_or_else(|| format!("{} item(s) renamed", steps.len()));
+                    self.history.note(steps);
+                    self.reload();
+                }
+            },
             Typing::Rename(i, mut text) => match Self::edit(&mut text, bytes, ctrl_v) {
                 None => self.typing = Typing::Rename(i, text),
                 Some(false) => {}
@@ -1475,7 +1637,11 @@ impl Files {
                         Some(e) if base_name(&e.name) != name => {
                             let from = dir.join(&e.name);
                             let to = from.with_file_name(&name);
-                            move_to(&from, &to)
+                            let moved = move_to(&from, &to);
+                            if moved.is_ok() {
+                                self.history.note(vec![undo::Step::Move { from, to }]);
+                            }
+                            moved
                         }
                         _ => Ok(()),
                     };
@@ -1489,7 +1655,19 @@ impl Files {
         }
     }
 
+    fn history_step(&mut self, again: bool) {
+        self.message = if again { self.history.redo(&self.home) } else { self.history.undo(&self.home) };
+        self.reload();
+    }
+
     fn status(&self) -> String {
+        if let Some((_, _, _, names)) = &self.conflict {
+            let first = names.first().map_or("", String::as_str);
+            return format!("\"{}\"{} already there: R replace, S skip, K keep both, Esc cancel", first, if names.len() > 1 { format!(" and {} more are", names.len() - 1) } else { " is".into() });
+        }
+        if let Typing::Batch(t) = &self.typing {
+            return format!("Rename {} items to: {}_   (# is the number; Enter renames, Esc cancels)", self.chosen.len(), t);
+        }
         if !self.message.is_empty() {
             return self.message.clone();
         }
@@ -2087,6 +2265,11 @@ impl App for Files {
 
     fn key(&mut self, p: Press) {
         let bytes = bytes_for(p.code, p.mods, p.locked, false);
+        // A paste waits for R, S or K.
+        if self.conflict.is_some() {
+            let key = if p.code == 1 { 27 } else { bytes.first().copied().unwrap_or(0) };
+            return self.answer_conflict(key);
+        }
         let (ctrl, shift, alt) = (p.mods & 4 != 0, p.mods & 1 != 0, p.mods & 8 != 0);
         // Space and Esc close the Quick Look; any other key does its work too.
         if self.preview.take().is_some() && matches!(p.code, 57 | 1) {
@@ -2120,6 +2303,8 @@ impl App for Files {
                 17 => self.close_tab(self.active),
                 15 => self.switch((self.active + if shift { self.tabs.len() - 1 } else { 1 }) % self.tabs.len()),
                 32 => self.act(Do::AddBookmark(self.dir())),
+                44 => self.history_step(false),
+                21 => self.history_step(true),
                 49 if shift => self.act(Do::NewFolder),
                 2 => { self.view = View::Icons; save_view(&self.home, self.view); }
                 3 => { self.view = View::List; save_view(&self.home, self.view); }
@@ -2172,6 +2357,7 @@ impl App for Files {
             (28, _) | (96, _) if alt => self.act(Do::Properties),
             (28, _) | (96, _) => self.act(Do::Open),
             (14, _) => self.up(),
+            (60, _) if self.chosen.len() > 1 => self.typing = Typing::Batch("Item #".into()),
             (60, _) => self.act(Do::Rename),
             (63, _) => self.reload(),
             (111, _) if shift || self.in_trash() => self.act(Do::Delete),
@@ -2372,6 +2558,48 @@ impl App for Files {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn recent_files_are_linked_once_and_the_oldest_forgotten() {
+        let home = std::env::temp_dir().join(format!("desk-recent-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let f = home.join("doc.txt");
+        fs::write(&f, "x").unwrap();
+        note_recent(&home, &f);
+        note_recent(&home, &f);
+        let dir = recent_dir(&home);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(fs::read_link(dir.join("doc.txt")).unwrap(), f);
+        for n in 0..RECENT + 5 {
+            let g = home.join(format!("f{}", n));
+            fs::write(&g, "").unwrap();
+            note_recent(&home, &g);
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), RECENT);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn batch_names_number_the_files_and_keep_their_endings() {
+        let names: Vec<String> = ["a.jpg", "b.tar.gz", "notes", ".rc"].map(String::from).into();
+        assert_eq!(batch_names("Photo-##", &names), ["Photo-01.jpg", "Photo-02.gz", "Photo-03", "Photo-04"].map(String::from));
+        assert_eq!(batch_names("x", &names[..2]), ["x (1).jpg", "x (2).gz"].map(String::from));
+    }
+
+    #[test]
+    fn taken_names_leave_out_a_copy_beside_itself() {
+        let base = std::env::temp_dir().join(format!("desk-taken-{}", std::process::id()));
+        fs::create_dir_all(base.join("a")).unwrap();
+        fs::create_dir_all(base.join("b")).unwrap();
+        fs::write(base.join("a/x"), "").unwrap();
+        fs::write(base.join("a/y"), "").unwrap();
+        fs::write(base.join("b/x"), "").unwrap();
+        let items = [base.join("a/x"), base.join("a/y")];
+        assert_eq!(taken_names(&items, &base.join("b")), ["x"]);
+        assert!(taken_names(&items, &base.join("a")).is_empty());
+        let _ = fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn drive_bars_and_execute_bits() {

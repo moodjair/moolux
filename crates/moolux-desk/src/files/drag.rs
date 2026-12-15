@@ -239,7 +239,7 @@ impl Files {
             // In the background: a film onto a stick takes a while.
             let items: Vec<PathBuf> = paths.into_iter().filter(|p| p.parent() != Some(&into) && *p != into).collect();
             if !items.is_empty() {
-                self.work(|| super::job::Job::paste(items, into, moving, || {}));
+                self.work(|| super::job::Job::paste(items, into, moving, super::job::Policy::quiet(moving), || {}));
             }
             return;
         };

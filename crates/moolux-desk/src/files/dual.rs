@@ -88,7 +88,7 @@ impl Dual {
             self.pane(from).message = "choose something to copy to the other pane".into();
             return;
         }
-        self.pane(to).work(|| job::Job::paste(items, dest, cut, || {}));
+        self.pane(to).work(|| job::Job::paste(items, dest, cut, job::Policy::quiet(cut), || {}));
         // What was moved is gone from where it was.
         if cut {
             self.pane(from).reload();
