@@ -233,6 +233,7 @@
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` and QEMU boot test (`python3 tests/qemu.py`).
 
 - [ ] **[Q-38] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - **[BLOCKED 2026-12-15]** Needs the owner's release signing key (`~/.config/moolux/update.key`, see `scripts/make-release.sh`); this machine has none, and making a new one here would break the update chain of every image that carries the old public half. Run `scripts/make-release.sh` where the key is, after the last merge. The guard against bundled SSH keys is already in `make-iso.sh`/`make-bundle.sh`.
   - Once `[Q-01]`–`[Q-37]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 - [x] **[Q-39] Daily-Driver Hardware Polish: Night Light (DRM Gamma LUT), Battery Conservation Mode (80%) & Camera/Mic Privacy Indicator (`moolux-desk` & `moolux-os`)**
@@ -256,6 +257,7 @@
   - *(Done: `moolux sensors [--json]` in `moolux-os/src/sensors.rs`, `netctl wol <MAC>` in `moolux-net/src/wol.rs`, and `moolux update auto on|off|status` in `moolux-os/src/updater.rs`.)*
 
 - [ ] **[Q-44] Per-App Volume Mixer & Wi-Fi Hotspot Mode (`moolux-sound`, `moolux-wifi` & `moolux-desk`)**
+  - **[BLOCKED 2026-12-15]** Not started on purpose. *Per-app volume* needs a mixing daemon that every program plays through; add-ons talk to ALSA directly (or through the `snd-aloop` bridge), so there is nothing to put a per-stream volume on yet (this is the P2 "Audio Mixing & Routing" item). *Hotspot* needs a pure-Rust WPA2 authenticator (4-way handshake as AP, GTK, `nl80211` `START_AP`), which can only be checked with two radios or hwsim and a client; the QEMU `wifi` group does not run here. Do both with hardware at hand.
   - Add per-application audio stream volume controls in `moolux-sound` and the desktop Volume popup (adjust browser/music/call volumes independently).
   - Add `wifi hotspot <SSID> <PASSWORD>` AP mode (pure-Rust `nl80211` AP + LAN DHCP/NAT reuse) so a laptop or NUC can share its Ethernet connection over Wi-Fi.
 
@@ -289,6 +291,7 @@
   - **Show Hidden Files (`Ctrl+H`)**, multi-file **Batch Rename (`F2`)**, and a sidebar **Recent Files** view.
 
 - [ ] **[Q-51] MooLux Browser UX & Privacy Upgrade (`moolux-browser`)**
+  - **[BLOCKED 2026-12-15]** `moolux-browser` is outside the workspace (it needs Servo 0.8 on glibc, built by `scripts/build-browser.sh` in Docker, hours and many GB). Its UI code could not be compiled or run on this machine, so none of the wiring was written blind. Do it where the browser builds.
   - Built-in pure-Rust **Ad & Tracker Blocker** (domain blocklist filter + blocked-count shield badge in the address bar).
   - **Find-in-Page (`Ctrl+F`)**, **Bookmark Bar**, **Page Zoom (`Ctrl++`/`-`/`0`)**, **Download Manager** popup, **Session Restore**, and **Private/Incognito** window mode.
   - 1-click **"Open in Chromium / Firefox"** handoff button in the address bar for heavy WebRTC/DRM sites.
@@ -299,18 +302,22 @@
   - Add a Linux Mint-style **Web Apps Manager** (`desk webapp`) turning web apps (WhatsApp Web, Gmail, Meet, Teams, Notion) into standalone Start Menu & Taskbar apps (`--app=URL`).
 
 - [ ] **[Q-53] Browser Power Features: HTTPS-Only + DoH, Reader Mode, Password Vault, Tab Search & Page QR (`moolux-browser`)**
+  - **[BLOCKED 2026-12-15]** `moolux-browser` is outside the workspace (it needs Servo 0.8 on glibc, built by `scripts/build-browser.sh` in Docker, hours and many GB). Its UI code could not be compiled or run on this machine, so none of the wiring was written blind. Do it where the browser builds.
   - *(Already done in `moolux-browser/src/privacy.rs`: `upgrade_https`, encrypted-at-rest `PasswordVault`, `extract_reader_html`, `search_tabs`, and `encode_qr_url`.)*
   - Wire UI toggles/overlays into `moolux-browser/src/main.rs` (`F9` Reader Mode, `Ctrl+Shift+A` Tab Search, `Ctrl+Shift+Q` QR Share popup, and Password autofill prompt).
 
 - [ ] **[Q-54] Browser Sync, Per-Site Permissions, Tab Suspension & Print-to-PDF (`moolux-browser`)**
+  - **[BLOCKED 2026-12-15]** `moolux-browser` is outside the workspace (it needs Servo 0.8 on glibc, built by `scripts/build-browser.sh` in Docker, hours and many GB). Its UI code could not be compiled or run on this machine, so none of the wiring was written blind. Do it where the browser builds.
   - *(Already done in `moolux-browser/src/privacy.rs`: `PermissionStore` per-origin permissions, `tabs_to_suspend` idle tab sleeper, and `export_sync_bundle` / `import_sync_bundle` encrypted profile sync.)*
   - Wire UI controls in `moolux-browser/src/main.rs`: lock-icon **Site Permissions** popover, automatic 15-minute idle tab suspension, LAN/SFTP Bookmark+Vault sync button, and **`Ctrl+P`** Print / `moolux print` handoff.
 
 - [ ] **[Q-55] Browser Migration & Offline Polish: Chrome/Firefox Import & Offline HTML Snapshot (`moolux-browser`)**
+  - **[BLOCKED 2026-12-15]** `moolux-browser` is outside the workspace (it needs Servo 0.8 on glibc, built by `scripts/build-browser.sh` in Docker, hours and many GB). Its UI code could not be compiled or run on this machine, so none of the wiring was written blind. Do it where the browser builds.
   - *(Already done in `moolux-browser/src/privacy.rs`: `import_netscape_bookmarks_html`, `import_passwords_csv`, and `build_offline_snapshot_html`.)*
   - Wire **Import Bookmarks/Passwords** and **Save Page Offline (`Ctrl+S`)** into `moolux-browser` menu.
 
 - [ ] **[Q-56] Browser Power Shortcuts & Clean Privacy: Search Bangs, UA Switcher, Cookie Whitelist & View Source (`moolux-browser`)**
+  - **[BLOCKED 2026-12-15]** `moolux-browser` is outside the workspace (it needs Servo 0.8 on glibc, built by `scripts/build-browser.sh` in Docker, hours and many GB). Its UI code could not be compiled or run on this machine, so none of the wiring was written blind. Do it where the browser builds.
   - *(Already done in `moolux-browser/src/privacy.rs`: `resolve_bang` (`!g`, `!gh`, `!yt`, `!w`, `!id`), `user_agent_for` (`Default`/`Chrome`/`Firefox`/`Mobile`), and `CookieWhitelist`.)*
   - Wire **`Ctrl+U`** View Source, **`Ctrl+Shift+S`** Page Screenshot, blocked-request log popover, and per-site User-Agent / Cookie Whitelist toggles into `moolux-browser`.
 
