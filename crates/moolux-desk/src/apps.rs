@@ -932,6 +932,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
         .env("LANG", "C.UTF-8")
         .env("XDG_RUNTIME_DIR", "/tmp")
+        .env("GSETTINGS_BACKEND", "keyfile")
         .env("XDG_SESSION_TYPE", "wayland")
         .env("XDG_CURRENT_DESKTOP", "GNOME")
         .env("XDG_DATA_DIRS", "/usr/share")

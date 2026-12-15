@@ -146,20 +146,61 @@ fn show_button(field: Rect) -> Rect {
     Rect { x: field.x + field.w - 52, y: field.y + 2, w: 50, h: field.h - 4 }
 }
 
-/// Text `scale` times the usual size, centred on `cx`.
+/// Which of the seven bars (top, top left, top right, middle, bottom left, bottom right,
+/// bottom) make a digit.
+fn bars(c: char) -> [bool; 7] {
+    let on = match c {
+        '0' => 0b1110111,
+        '1' => 0b0010010,
+        '2' => 0b1011101,
+        '3' => 0b1011011,
+        '4' => 0b0111010,
+        '5' => 0b1101011,
+        '6' => 0b1101111,
+        '7' => 0b1010010,
+        '8' => 0b1111111,
+        '9' => 0b1111011,
+        _ => 0,
+    };
+    std::array::from_fn(|i| on >> (6 - i) & 1 == 1)
+}
+
+/// The clock, centred on `cx`, drawn as seven-bar digits `height` pixels high: the same
+/// at any size, whatever font the desktop uses.
 fn large(c: &mut Canvas, cx: i32, y: i32, text: &str, scale: i32) {
-    let (w, h) = (text.chars().count() as i32 * glyph_w(), GLYPH_H);
-    let mut px = vec![0u32; (w * h) as usize];
-    let mut small = Canvas { px: &mut px, w, h };
-    for (k, ch) in text.chars().enumerate() {
-        small.glyph(k as i32 * glyph_w(), 0, ch, 0xffffff, true);
-    }
-    let left = cx - w * scale / 2;
-    for (i, _) in px.iter().enumerate().filter(|p| *p.1 != 0) {
-        let (x, row) = (i as i32 % w, i as i32 / w);
-        // A shadow keeps it readable on a light picture.
-        c.fill(left + x * scale + 2, y + row * scale + 2, scale, scale, 0x101010);
-        c.fill(left + x * scale, y + row * scale, scale, scale, 0xf2f2f2);
+    let height = GLYPH_H * scale;
+    let (digit_w, thick, gap) = (height * 11 / 20, (height / 9).max(2), height / 6);
+    let width = |ch: char| if ch == ':' { thick * 2 } else { digit_w };
+    let total: i32 = text.chars().map(width).sum::<i32>() + gap * (text.chars().count() as i32 - 1).max(0);
+    let mut x = cx - total / 2;
+    for ch in text.chars() {
+        let w = width(ch);
+        // A shadow keeps it readable on a light picture; then the bars themselves.
+        for (dx, colour) in [(2, 0x101010), (0, 0xf2f2f2)] {
+            let (x, y) = (x + dx, y + dx);
+            if ch == ':' {
+                for dot in [height / 3, height * 2 / 3] {
+                    c.fill(x, y + dot - thick / 2, thick * 2, thick * 2, colour);
+                }
+                continue;
+            }
+            let half = height / 2;
+            let rects = [
+                (thick, 0, w - 2 * thick, thick),
+                (0, thick, thick, half - thick),
+                (w - thick, thick, thick, half - thick),
+                (thick, half - thick / 2, w - 2 * thick, thick),
+                (0, half + thick / 2, thick, half - thick),
+                (w - thick, half + thick / 2, thick, half - thick),
+                (thick, height - thick, w - 2 * thick, thick),
+            ];
+            for (on, (rx, ry, rw, rh)) in bars(ch).into_iter().zip(rects) {
+                if on {
+                    c.fill(x + rx, y + ry, rw, rh, colour);
+                }
+            }
+        }
+        x += w + gap;
     }
 }
 
@@ -356,6 +397,26 @@ mod camera_tests {
 #[cfg(test)]
 mod guest_tests {
     use super::*;
+
+    #[test]
+    fn the_clock_digits_have_their_bars() {
+        let lit = |c| bars(c).iter().filter(|b| **b).count();
+        assert_eq!((lit('8'), lit('1'), lit('7'), lit('0'), lit('4')), (7, 2, 3, 6, 4));
+        assert_eq!(lit(':'), 0);
+        // Every digit is different from the others.
+        let all: std::collections::HashSet<[bool; 7]> = ('0'..='9').map(bars).collect();
+        assert_eq!(all.len(), 10);
+    }
+
+    #[test]
+    fn the_clock_fits_inside_the_screen_and_draws_something() {
+        let mut px = vec![0u32; 600 * 200];
+        let mut c = Canvas { px: &mut px, w: 600, h: 200 };
+        large(&mut c, 300, 20, "12:34", 4);
+        assert!(px.iter().any(|p| *p == 0xf2f2f2));
+        // Nothing is drawn at the edges of a 600 pixel wide canvas.
+        assert!((0..200).all(|y| px[y * 600] == 0 && px[y * 600 + 599] == 0));
+    }
 
     #[test]
     fn the_guest_is_a_person_without_an_account_and_starts_with_an_empty_home() {

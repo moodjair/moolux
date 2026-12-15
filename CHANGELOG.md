@@ -20,6 +20,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - **Laptop keys:** mic-mute key with LED, keyboard backlight keys and Settings buttons, Num Lock/mic/keyboard-light OSD, Files "Receive over Wi-Fi".
 - **SMB & VPN QR:** `smb://` addresses in Files, QR export button for WireGuard profiles.
 - **Custom shortcuts & recorder sound:** Settings → Shortcuts; screen recordings can include the microphone (AVI with a PCM stream).
+- **Field-test fixes:** window sizes remembered by every resizable program and the GTK file chooser, seven-bar login clock, better Light theme contrast.
 
 ## [0.8.0] — MooLux CLI (Server & Router Foundation)
 

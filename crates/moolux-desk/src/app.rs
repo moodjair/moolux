@@ -630,7 +630,13 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
         queue.blocking_dispatch(&mut s).map_err(|x| e(&x))?;
     }
 
-    let (w, h) = app.size();
+    // A window that can change size opens the size it was closed with.
+    let program = std::env::args().nth(1).unwrap_or_default();
+    let opened = if app.resizable() { crate::winsize::load(&program) } else { None };
+    if let Some((w, h)) = opened {
+        app.resize(w, h);
+    }
+    let (w, h) = opened.unwrap_or_else(|| app.size());
     if !app.resizable() {
         top.set_min_size(w, h);
         top.set_max_size(w, h);
@@ -840,6 +846,10 @@ pub fn run_on(conn: Connection, app: &mut dyn App) -> Result<(), String> {
             title = now;
             top.set_title(title.clone());
         }
+    }
+    // What the window ended with is what it opens with next time.
+    if app.resizable() {
+        crate::winsize::store(&program, (pixels.w, pixels.h));
     }
     Ok(())
 }

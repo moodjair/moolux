@@ -76,10 +76,27 @@ pub fn map(colour: u32) -> u32 {
     themed(colour, THEME.load(Ordering::Relaxed), ACCENT.load(Ordering::Relaxed))
 }
 
+/// `colour` with `percent` of the way to white.
+fn toward_white(colour: u32, percent: u32) -> u32 {
+    let part = |shift: u32| {
+        let v = colour >> shift & 255;
+        v + (255 - v) * percent / 100
+    };
+    part(16) << 16 | part(8) << 8 | part(0)
+}
+
+/// Red, green and blue alike (within a few steps): a neutral colour.
+fn is_grey(c: u32) -> bool {
+    let (r, g, b) = (c >> 16 & 255, c >> 8 & 255, c & 255);
+    r.abs_diff(g) < 6 && g.abs_diff(b) < 6
+}
+
 fn themed(colour: u32, theme: u8, accent: u8) -> u32 {
     let (_, main, select) = ACCENTS[usize::from(accent).min(ACCENTS.len() - 1)];
     match colour {
         0x6f8f57 => return main,
+        // The dark text of the light theme needs a lighter chosen row than the dark one's.
+        0x5f7550 if theme == LIGHT => return toward_white(select, 55),
         0x5f7550 => return select,
         _ => {}
     }
@@ -104,6 +121,14 @@ fn themed(colour: u32, theme: u8, accent: u8) -> u32 {
             0x9d9d9d | 0x9a9a9a => 0x5a5a5a,
             0x8a8a8a => 0x666666,
             0xd8c27e => 0x6e5300,
+            // A red that carries dark text, and still shows on white.
+            0xd25454 => 0xe06060,
+            // A grey the table does not know turns about the middle: dark ones become light and
+            // light ones dark, so that nothing is left over from the dark palette.
+            c if is_grey(c) => {
+                let v = 0xff - (c & 0xff);
+                v * 0x010101
+            }
             c => c,
         },
         CONTRAST => match colour {
@@ -122,6 +147,39 @@ fn themed(colour: u32, theme: u8, accent: u8) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How much lighter one colour is than another, 1 to 21 (the usual measure of contrast).
+    fn contrast(a: u32, b: u32) -> f64 {
+        let lum = |c: u32| {
+            let f = |v: u32| {
+                let v = v as f64 / 255.0;
+                if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * f(c >> 16 & 255) + 0.7152 * f(c >> 8 & 255) + 0.0722 * f(c & 255)
+        };
+        let (a, b) = (lum(a), lum(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn the_light_theme_reads_well_with_every_accent() {
+        for accent in 0..ACCENTS.len() as u8 {
+            let m = |c| themed(c, LIGHT, accent);
+            // Body text on the window, the fields, the bars and the buttons.
+            for back in [0x383838, 0x2a2a2a, 0x2f2f2f, 0x474747] {
+                assert!(contrast(m(0xdadada), m(back)) >= 4.5, "text on {back:06x}: {}", contrast(m(0xdadada), m(back)));
+                assert!(contrast(m(0x9d9d9d), m(back)) >= 3.0, "dim on {back:06x}: {}", contrast(m(0x9d9d9d), m(back)));
+            }
+            // Text on the accent (the chosen row, the main button) and the warning.
+            for (name, back) in [("accent", 0x6f8f57), ("select", 0x5f7550), ("warn", 0xd25454)] {
+                assert!(contrast(m(0xdadada), m(back)) >= 3.0, "{name} with accent {accent}: {}", contrast(m(0xdadada), m(back)));
+            }
+            // The window and its border can be told apart.
+            assert!(contrast(m(0x383838), m(0x1e1e1e)) >= 1.4);
+        }
+        // A grey that is nobody's colour turns over.
+        assert!(themed(0x333333, LIGHT, 0) > 0xc0c0c0);
+    }
 
     #[test]
     fn the_dark_theme_is_the_palette_and_the_others_keep_text_readable() {

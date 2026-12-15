@@ -12,6 +12,7 @@ pub mod rfb;
 pub mod theme;
 pub mod ui;
 pub mod uri;
+pub mod winsize;
 // Shared with the shell so the terminal and the programs in it agree on how many
 // columns each character takes.
 #[path = "../../moolux-sh/src/unicode.rs"]

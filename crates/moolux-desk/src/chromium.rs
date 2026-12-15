@@ -343,6 +343,8 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         .env("XDG_DATA_DIRS", "/usr/share")
         .env("GDK_BACKEND", "wayland")
         .env("GTK_USE_PORTAL", "0")
+        // No dconf service here: the file chooser keeps its size (and the rest) in a file.
+        .env("GSETTINGS_BACKEND", "keyfile")
         .env("WAYLAND_DISPLAY", "/run/wayland-0")
         .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .env("DBUS_SYSTEM_BUS_ADDRESS", "disabled:")
