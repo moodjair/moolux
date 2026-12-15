@@ -317,6 +317,12 @@
   - *(Short-term done in `chromium.rs`: RAM `--disk-cache-dir=/tmp/chrome-cache`, `DBUS_*=disabled:` to eliminate D-Bus spam, `--disable-background-networking`, `--disable-component-update`, `--num-raster-threads=4`.)*
   - **File Chooser (`Save As` & `Upload File`):** support native file open/save dialogs for Chrome/Chromium/Electron (e.g. Microsoft Teams, Gmail, WhatsApp Web) via GTK3 schemas or a lightweight pure-Rust `org.freedesktop.portal.FileChooser` bridge to `desk` dialog.
   - **Long-term GPU Acceleration:** expose `/dev/dri/renderD128` safely inside the browser/app sandbox and implement Wayland **`zwp_linux_dmabuf_v1`** + DRM/GBM zero-copy GPU compositing in `moolux-desk` so Chrome, Chromium, Firefox, VS Code, ArtCraft, and VLC run at native 60 FPS with VA-API video decode and minimal CPU usage.
+
+- [ ] **[Q-58] NUC / Bare-Metal System & Compositor Performance Tuning (`scripts/sysctl.conf`, `moolux-init`, `moolux-health`, `moolux-desk`)**
+  - **VM & Writeback Defaults (`scripts/sysctl.conf`):** set `vm.vfs_cache_pressure = 50`, `vm.dirty_background_ratio = 5`, and `vm.dirty_ratio = 10` to keep dentry/inode caches warm in RAM and avoid I/O stalls on USB/flash `/data` partitions.
+  - **Storage Mount & I/O (`crates/moolux-init/src/storage.rs`):** evaluate/enable `MS_NOATIME` on `/data` (`ext4`) to cut metadata writes on USB/SSD media, and tune block scheduler (`bfq` for slow USB/HDD, `none`/`kyber` for fast SSD/NVMe).
+  - **ZRAM & CPU Power Profile (`crates/moolux-health/src/swap.rs`, Settings → Power):** allow selecting `lz4` / `lzo-rle` alongside `zstd` for lower CPU latency on 4-thread CPUs when swap is active, and expose `intel_pstate` EPP presets (`performance` / `balance_performance` / `balance_power` / `power`).
+  - **Compositor CPU Reduction (`moolux-desk`):** profile and cut `desk` single-thread CPU (~75% observed on 1080p NUC while Chrome streams/renders via `wl_shm`) via damage-rect clipping, opaque-surface fast-path blits, and skipping redundant redraws; also migrate `desk` Wi-Fi status polling off legacy Wireless Extensions (`nl80211`) and include `coretemp` / `x86_pkg_temp_thermal` in `fetch-kernel.sh` so CPU package thermals are exposed in `/sys/class/thermal`.
 ---
 
 ## Release Milestones (Execution Cut-Line)
