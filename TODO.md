@@ -248,7 +248,7 @@
   - Add a **UI Font Size** selector (`Small / Normal / Large / XL`) in Settings → Display alongside the proportional TTF font rasterizer.
   - Add a **Startup Apps** manager in Settings and support standard non-root user login + ephemeral **Guest Session** at the lock/login screen.
 
-- [ ] **[Q-42] Laptop `Fn` Polish (`KEY_MICMUTE` + LED, Keyboard Backlight, `CapsLock` OSD) & Two-Way Wi-Fi Drop (`moolux-desk` & `moolux-os`)**
+- [x] **[Q-42] Laptop `Fn` Polish (`KEY_MICMUTE` + LED, Keyboard Backlight, `CapsLock` OSD) & Two-Way Wi-Fi Drop (`moolux-desk` & `moolux-os`)**
   - *(Already done in `moolux-os`: `moolux kbd-backlight` in `power.rs` and `moolux share --receive [DIR]` HTTP multipart upload + QR in `share.rs`.)*
   - Add `KEY_MICMUTE` + mic-mute LED, `CapsLock`/`NumLock` OSD pills, keyboard backlight slider, and `desk files` *"Receive over Wi-Fi"* popup in `moolux-desk`.
 

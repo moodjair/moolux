@@ -163,6 +163,8 @@ enum Do {
     SoundDevice(&'static str, Option<usize>),
     Interface(String),
     Dhcp,
+    /// The keyboard's light, in percent.
+    KeyboardLight(u8),
     /// Start this program at login, or not any more.
     Startup(&'static str),
     /// Stop charging the battery at this percent (80 keeps it healthy, 100 is full).
@@ -920,8 +922,14 @@ impl Settings {
                         button(&mut out, LEFT + i as i32 * 188, 358, 180, label, Do::Battery(at), if limit == at { ui::ACCENT } else { ui::BUTTON });
                     }
                 }
-                for (i, l) in rfkill_lines(std::path::Path::new("/sys/class/rfkill")).iter().take(4).enumerate() {
-                    text(&mut out, 398 + i as i32 * 20, l.clone());
+                if crate::server::has_keyboard_light() {
+                    text(&mut out, 392, "Keyboard light".into());
+                    for (i, (label, at)) in [("Off", 0u8), ("Low", 33), ("Medium", 66), ("High", 100)].into_iter().enumerate() {
+                        button(&mut out, LEFT + i as i32 * 94, 412, 88, label, Do::KeyboardLight(at), ui::BUTTON);
+                    }
+                }
+                for (i, l) in rfkill_lines(std::path::Path::new("/sys/class/rfkill")).iter().take(2).enumerate() {
+                    text(&mut out, 448 + i as i32 * 18, l.clone());
                 }
             }
         }
@@ -1443,6 +1451,10 @@ impl Settings {
                 let now = startup_toggled(&self.startup, name);
                 self.message = save_setting("startup", &now).map_or_else(|e| e, |()| "saved; applies at the next login".into());
                 self.startup = now;
+            }
+            Do::KeyboardLight(at) => {
+                let r = as_root(&mine, &["/bin/moolux", "kbd-backlight", &at.to_string()], "");
+                self.report(r, "keyboard light set");
             }
             Do::Battery(at) => {
                 let r = as_root(&mine, &["/bin/moolux", "battery", "limit", &at.to_string()], "");

@@ -161,6 +161,22 @@ pub fn enable_mic() -> Result<(), String> {
     if found { Ok(()) } else { Err("this sound card has no capture control".into()) }
 }
 
+/// Shut or open the microphone: every capture switch of every card. The answer is whether
+/// the microphone is muted now. `None` for the value toggles.
+pub fn mute_mic(muted: Option<bool>) -> Result<bool, String> {
+    let mut found = false;
+    let mut now = muted;
+    for mixer in cards().into_iter().filter_map(|c| Mixer::open(c).ok()) {
+        for c in mixer.controls.iter().filter(|c| c.name.ends_with("Capture Switch")) {
+            // The first switch decides what a toggle makes of all of them.
+            let to = *now.get_or_insert_with(|| mixer.read(c).is_ok_and(|v| v != 0));
+            mixer.write(c, if to { 0 } else { 1 }).map_err(|e| format!("{}: {}", c.name, e))?;
+            found = true;
+        }
+    }
+    if found { Ok(now.unwrap_or(false)) } else { Err("this sound card has no capture control".into()) }
+}
+
 /// Keep the HDA sound chip awake: asleep, it swallows the start of each sound and pops.
 pub fn keep_awake() {
     let _ = fs::write("/sys/module/snd_hda_intel/parameters/power_save", "0");

@@ -28,6 +28,8 @@ mod dnd;
 mod primary;
 mod portal;
 mod quick;
+mod keyleds;
+pub use keyleds::has_keyboard_light;
 mod privacy;
 mod updatenote;
 mod clocktools;
@@ -1652,6 +1654,7 @@ impl State {
             }
             if code == 69 {
                 self.locked ^= 16;
+                self.show_osd(Osd::Num(self.locked & 16 != 0));
             }
         } else {
             self.mods &= !bit;
@@ -1726,6 +1729,15 @@ impl State {
                 if let Some(w) = self.windows.iter().find(|w| self.focus.as_ref() == Some(&w.surface)) {
                     w.toplevel.close();
                 }
+                return;
+            }
+            // The microphone key, and the keys of the keyboard's own light.
+            if code == keyleds::MICMUTE {
+                self.mic_mute_key();
+                return;
+            }
+            if matches!(code, keyleds::KBD_TOGGLE..=keyleds::KBD_UP) {
+                self.backlight_key(code);
                 return;
             }
             // The volume keys: mute, quieter, louder.
@@ -2688,6 +2700,9 @@ enum Osd {
     Volume(u32, bool),
     Brightness(u32),
     Caps(bool),
+    Num(bool),
+    Mic(bool),
+    Keyboard(u32),
 }
 
 /// What the volume keys (mute 113, quieter 114, louder 115) make of a level. Turning it
@@ -2707,6 +2722,9 @@ fn osd_text(osd: Osd) -> (&'static str, u32, String) {
         Osd::Volume(level, false) => ("Volume", level, format!("{}%", level)),
         Osd::Brightness(level) => ("Brightness", level, format!("{}%", level)),
         Osd::Caps(on) => ("Caps Lock", if on { 100 } else { 0 }, if on { "On" } else { "Off" }.into()),
+        Osd::Num(on) => ("Num Lock", if on { 100 } else { 0 }, if on { "On" } else { "Off" }.into()),
+        Osd::Mic(muted) => ("Microphone", if muted { 0 } else { 100 }, if muted { "Muted" } else { "On" }.into()),
+        Osd::Keyboard(level) => ("Keyboard light", level, format!("{}%", level)),
     }
 }
 
@@ -3597,6 +3615,8 @@ mod tests {
         assert_eq!(volume_step((40, false), 113), (40, true));
         assert_eq!(osd_text(Osd::Volume(40, true)), ("Volume", 0, "Muted".to_string()));
         assert_eq!(osd_text(Osd::Brightness(55)).2, "55%");
+        assert_eq!(osd_text(Osd::Mic(true)), ("Microphone", 0, "Muted".to_string()));
+        assert_eq!(osd_text(Osd::Num(true)).2, "On");
     }
 
     #[test]

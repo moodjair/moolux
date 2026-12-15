@@ -1,6 +1,6 @@
 //! `sound`: the volume, and playing WAV files.
 
-use moolux_sound::{choice, controls, enable_mic, keep_awake, play, record, set, volume, wav, RATE};
+use moolux_sound::{choice, controls, enable_mic, keep_awake, mute_mic, play, record, set, volume, wav, RATE};
 
 const USAGE: &str = "usage:
   sound volume            show it
@@ -8,6 +8,7 @@ const USAGE: &str = "usage:
   sound mute | unmute
   sound controls          every switch and level of the sound card
   sound mic               turn the microphone input on
+  sound mic mute|unmute|toggle   shut or open the microphone (the key with the light)
   sound output [N|auto]   list where sound can go, or choose
   sound input [N|auto]    the same for the microphone
   sound play FILE.wav
@@ -61,6 +62,15 @@ fn run(args: &[&str]) -> Result<(), String> {
         ["mic"] => {
             keep_awake();
             enable_mic()
+        }
+        ["mic", "mute"] | ["mic", "unmute"] | ["mic", "toggle"] => {
+            let to = match args[1] {
+                "mute" => Some(true),
+                "unmute" => Some(false),
+                _ => None,
+            };
+            println!("{}", if mute_mic(to)? { "muted" } else { "on" });
+            Ok(())
         }
         ["output"] => Ok(list(&choice::outputs(), choice::output())),
         ["input"] => Ok(list(&choice::inputs(), choice::input())),

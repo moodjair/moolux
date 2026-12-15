@@ -81,6 +81,8 @@ enum Do {
     /// Serve it to phones and computers on the same network.
     Share(PathBuf),
     ConnectServer,
+    /// Let others on the network send files into this folder.
+    Receive(PathBuf),
     SetBackground(PathBuf),
     OpenTab(PathBuf),
     Go(PathBuf),
@@ -120,6 +122,7 @@ impl Do {
             Do::OpenWithEntry(name, _) => format!("Open With {}", name),
             Do::Share(_) => "Share on Wi-Fi (QR Code)".into(),
             Do::ConnectServer => "Connect to Server...".into(),
+            Do::Receive(_) => "Receive over Wi-Fi (QR Code)".into(),
             Do::OpenWith(app) => match *app {
                 "view" => "Open With Image Viewer",
                 "play" => "Open With Media Player",
@@ -403,6 +406,11 @@ fn share_command(path: &Path) -> String {
 
 /// The command for `sftp://[user@]host[:port][/folder]`. Nothing in it can be taken for
 /// an option or reach the shell unquoted.
+/// A terminal that waits for files from the network, which land in `dir`.
+fn receive_command(dir: &Path) -> String {
+    format!("echo 'Anyone on this network can send files here until you close this window.'; moolux share --receive {}; echo; echo Press Enter to close; read x", quote(&dir.to_string_lossy()))
+}
+
 fn sftp_command(url: &str) -> Option<String> {
     let rest = url.strip_prefix("sftp://")?;
     let (place, folder) = rest.split_once('/').map_or((rest, ""), |(a, b)| (a, b));
@@ -1317,6 +1325,11 @@ impl Files {
             }
             Do::OpenTab(path) => self.new_tab(path),
             Do::ConnectServer => self.typing = Typing::Location("sftp://".into()),
+            Do::Receive(dir) => {
+                if let Err(e) = ipc::open(&["term", &receive_command(&dir)]) {
+                    self.message = e;
+                }
+            }
             Do::Share(path) => {
                 if let Err(e) = ipc::open(&["term", &share_command(&path)]) {
                     self.message = e;
@@ -1499,7 +1512,7 @@ impl Files {
     fn background_menu(&self) -> Vec<Option<Do>> {
         let mut v = vec![Some(Do::NewFolder), Some(Do::NewDocument), None, Some(Do::Paste), Some(Do::SelectAll), None, Some(Do::Terminal), Some(Do::AddBookmark(self.dir())), None];
         v.extend([Sort::Name, Sort::Size, Sort::Type, Sort::Modified].map(|s| Some(Do::SortBy(s))));
-        v.extend([Some(Do::Hidden), Some(Do::ConnectServer), None, Some(Do::CopyPath(self.dir())), Some(Do::Properties)]);
+        v.extend([Some(Do::Hidden), Some(Do::ConnectServer), Some(Do::Receive(self.dir())), None, Some(Do::CopyPath(self.dir())), Some(Do::Properties)]);
         if self.in_trash() {
             v.push(Some(Do::EmptyTrash));
         }
@@ -2578,6 +2591,12 @@ mod tests {
         }
         assert_eq!(fs::read_dir(&dir).unwrap().count(), RECENT);
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn receiving_runs_the_share_command_for_the_folder() {
+        let c = receive_command(Path::new("/home/a b/it's"));
+        assert!(c.contains("moolux share --receive '/home/a b/it'\\''s'"), "{}", c);
     }
 
     #[test]
