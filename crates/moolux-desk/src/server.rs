@@ -28,6 +28,7 @@ mod dnd;
 mod primary;
 mod portal;
 mod quick;
+mod privacy;
 mod updatenote;
 mod clocktools;
 mod record;
@@ -1991,6 +1992,7 @@ impl State {
         self.clip_tick();
         self.portal_tick();
         self.update_tick();
+        self.privacy_tick();
         self.clock_tools_tick();
     }
 
@@ -2255,6 +2257,7 @@ impl State {
         self.draw_notes(c);
         self.draw_portal(c);
         self.draw_update(c);
+        self.draw_privacy(c);
         self.draw_tip(c);
         self.draw_drag(c);
         self.draw_remote(c);

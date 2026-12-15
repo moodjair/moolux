@@ -21,6 +21,40 @@ const W: i32 = 660;
 const H: i32 = 480;
 const SIDE: i32 = 130;
 const LEFT: i32 = SIDE + 16;
+/// Which preset the firewall file holds: "home" (SSH and mDNS only), "public" (nothing
+/// open) or neither. No file: the firewall is off.
+fn firewall_profile(conf: &Option<String>) -> Option<&'static str> {
+    let mut ports: Vec<&str> = conf.as_deref()?.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).filter_map(|l| l.strip_prefix("allow ")).collect();
+    ports.sort_unstable();
+    match ports.as_slice() {
+        [] => Some("public"),
+        ["22/tcp", "5353/udp"] => Some("home"),
+        _ => None,
+    }
+}
+
+/// The charge limit the `moolux power` output tells of ("BAT0: 85% (Charging, limit 80%)").
+fn battery_limit(lines: &[String]) -> Option<u8> {
+    lines.iter().find_map(|l| l.split("limit ").nth(1)?.split('%').next()?.trim().parse().ok())
+}
+
+/// One line for each radio the keys or the firmware switched off, as `rfkill` has it.
+fn rfkill_lines(root: &std::path::Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let read = |f: &str| fs::read_to_string(e.path().join(f)).ok().map(|t| t.trim() == "1");
+            let kind = fs::read_to_string(e.path().join("type")).ok()?.trim().to_string();
+            let (soft, hard) = (read("soft")?, read("hard")?);
+            (soft || hard).then(|| format!("{} is off ({})", kind, if hard { "switch on the computer" } else { "blocked by software" }))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
 const PAGES: [&str; 15] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Printers", "Update", "Backup", "Power", "Remote", "Web", "Touchpad"];
 /// For everybody; each user's own choice is in `~/.desk.conf`.
 pub const CONFIG: &str = "/etc/desk.conf";
@@ -97,6 +131,10 @@ enum Do {
     SoundDevice(&'static str, Option<usize>),
     Interface(String),
     Dhcp,
+    /// Stop charging the battery at this percent (80 keeps it healthy, 100 is full).
+    Battery(u8),
+    /// The firewall preset: Home (SSH and mDNS) or Public Wi-Fi (everything blocked).
+    Firewall(&'static str),
     Static,
     SetDns,
     Wifi,
@@ -612,6 +650,11 @@ impl Settings {
                     let label = format!("{}: {}", name, if up { "on" } else { "off" });
                     button(&mut out, LEFT + i as i32 * 168, 372, 162, &label, Do::Vpn(name, up), if up { ui::ACCENT } else { ui::BUTTON });
                 }
+                text(&mut out, 408, "Firewall".into());
+                let now = firewall_profile(&fs::read_to_string("/etc/firewall.conf").ok());
+                for (i, (label, mode)) in [("Home", "home"), ("Public Wi-Fi", "public")].into_iter().enumerate() {
+                    button(&mut out, LEFT + 156 + i as i32 * 168, 404, 162, label, Do::Firewall(mode), if now == Some(mode) { ui::ACCENT } else { ui::BUTTON });
+                }
             }
             "Users" => {
                 let users = moolux_users::accounts();
@@ -822,6 +865,16 @@ impl Settings {
                 for (i, l) in self.lines.iter().take(6).enumerate() {
                     text(&mut out, 204 + i as i32 * 20, l.clone());
                 }
+                // Only a computer with a battery that can stop charging early.
+                if let Some(limit) = battery_limit(&self.lines) {
+                    text(&mut out, 336, "Battery charging (needs your password)".into());
+                    for (i, (label, at)) in [("Charge fully", 100u8), ("Conserve: stop at 80%", 80)].into_iter().enumerate() {
+                        button(&mut out, LEFT + i as i32 * 188, 358, 180, label, Do::Battery(at), if limit == at { ui::ACCENT } else { ui::BUTTON });
+                    }
+                }
+                for (i, l) in rfkill_lines(std::path::Path::new("/sys/class/rfkill")).iter().take(4).enumerate() {
+                    text(&mut out, 398 + i as i32 * 20, l.clone());
+                }
             }
         }
         // Changing the system takes an administrator's own password.
@@ -945,6 +998,10 @@ impl Settings {
                 }
             }
             Do::Interface(name) => self.interface = name,
+            Do::Firewall(mode) => {
+                let r = as_root(&mine, &["/bin/netctl", "firewall", "profile", mode], "");
+                self.report(r, "applying the firewall preset");
+            }
             Do::Dhcp => {
                 let r = as_root(&mine, &["/bin/netctl", "set-dhcp", &self.interface], "");
                 self.report(r, "asking the network for an address");
@@ -1334,6 +1391,11 @@ impl Settings {
                     self.message = e;
                 }
             }
+            Do::Battery(at) => {
+                let r = as_root(&mine, &["/bin/moolux", "battery", "limit", &at.to_string()], "");
+                self.report(r, "battery limit set");
+                self.lines = output("/bin/moolux", &["power"]).lines().map(str::to_string).collect();
+            }
             Do::Profile(what) => {
                 let r = as_root(&mine, &["/bin/moolux", "power", what], "");
                 self.report(r, "profile set");
@@ -1576,6 +1638,34 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_battery_limit_and_blocked_radios_are_read() {
+        use crate::settings::{battery_limit, rfkill_lines};
+        use std::fs;
+        assert_eq!(battery_limit(&["Profile: balanced".into(), "BAT0: 85% (Charging, limit 80%)".into()]), Some(80));
+        assert_eq!(battery_limit(&["no battery detected".into()]), None);
+        let d = std::env::temp_dir().join(format!("desk-rfkill-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        for (n, kind, soft, hard) in [("rfkill0", "wlan", "1", "0"), ("rfkill1", "bluetooth", "0", "0"), ("rfkill2", "wwan", "0", "1")] {
+            fs::create_dir_all(d.join(n)).unwrap();
+            for (f, v) in [("type", kind), ("soft", soft), ("hard", hard)] {
+                fs::write(d.join(n).join(f), format!("{}\n", v)).unwrap();
+            }
+        }
+        assert_eq!(rfkill_lines(&d), ["wlan is off (blocked by software)", "wwan is off (switch on the computer)"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_firewall_preset_is_read_from_its_file() {
+        use crate::settings::firewall_profile;
+        let file = |t: &str| Some(format!("# MooLux firewall\n{}", t));
+        assert_eq!(firewall_profile(&None), None);
+        assert_eq!(firewall_profile(&file("")), Some("public"));
+        assert_eq!(firewall_profile(&file("allow 5353/udp\nallow 22/tcp\n")), Some("home"));
+        assert_eq!(firewall_profile(&file("allow 22/tcp\nallow 80/tcp\n")), None);
+    }
+
     use super::{device_line, mark, progress_lines};
 
     #[test]

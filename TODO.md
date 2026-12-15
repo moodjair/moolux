@@ -235,11 +235,11 @@
 - [ ] **[Q-38] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
   - Once `[Q-01]`–`[Q-37]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
-- [ ] **[Q-39] Daily-Driver Hardware Polish: Night Light (DRM Gamma LUT), Battery Conservation Mode (80%) & Camera/Mic Privacy Indicator (`moolux-desk` & `moolux-os`)**
+- [x] **[Q-39] Daily-Driver Hardware Polish: Night Light (DRM Gamma LUT), Battery Conservation Mode (80%) & Camera/Mic Privacy Indicator (`moolux-desk` & `moolux-os`)**
   - *(Already done in `moolux-os`: `moolux battery limit <20..100>` and `moolux privacy [--json]` in `power.rs`.)*
   - Add zero-CPU **Night Light / Blue-Light Filter** via `DRM_IOCTL_MODE_SETGAMMA`, Settings → Power battery 80% toggle, and panel **Camera & Mic Privacy Indicator** + `rfkill` status in `moolux-desk`.
 
-- [ ] **[Q-40] Wireless Printing (Pure-Rust IPP Everywhere / AirPrint) & 1-Click Firewall Profiles (`Home` vs `Public Wi-Fi`) (`moolux-net`, `moolux-os` & `moolux-desk`)**
+- [x] **[Q-40] Wireless Printing (Pure-Rust IPP Everywhere / AirPrint) & 1-Click Firewall Profiles (`Home` vs `Public Wi-Fi`) (`moolux-net`, `moolux-os` & `moolux-desk`)**
   - *(Already done in `moolux-os` & `moolux-net`: pure-Rust `moolux print` (`discover` + IPP/2.0 `Print-Job`) in `print.rs` and `netctl firewall profile <home|public>` in `firewall.rs`.)*
   - Add Settings → Printers UI and Quick Settings / Settings → Network **Home / Public Wi-Fi** firewall toggle in `moolux-desk`.
 
