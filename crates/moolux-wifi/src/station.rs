@@ -249,7 +249,9 @@ impl Link {
                     return Err(format!("the access point refused the connection (status {})", status));
                 }
                 // Remembered, not returned yet: the access point's last frames, read below,
-                // usually say why (a wrong user name, for one).
+                // usually say why (a wrong user name, for one). Ignore a stale local
+                // DEAUTH_LEAVING (reason 3) from a prior disconnect before association.
+                Event::Disconnected(3) if !self.associated && self.sae.is_none() => {}
                 Event::Disconnected(reason) => lost = Some(reason),
             }
         }
@@ -340,7 +342,11 @@ pub fn connect(wifi: &mut Wireless, network: &Network, profile: &Profile) -> Res
             return Err(failure(first));
         }
         wifi.disconnect();
+        std::thread::sleep(Duration::from_millis(250));
+        wifi.events(Duration::ZERO);
         wifi.scan(Some(&network.ssid)).map_err(failure)?;
+        std::thread::sleep(Duration::from_millis(100));
+        wifi.events(Duration::ZERO);
         begin(wifi).map_err(failure)?;
     }
     let mut link = Link {
