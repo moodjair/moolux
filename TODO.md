@@ -454,7 +454,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 ### 1. Runtime Theme Engine & Design Tokens
 - **Current gap:** `crates/moolux-desk/src/ui.rs` hardcodes `Mint-Y-Darker` hex constants (`BACK`, `FIELD`, `ACCENT`, etc.) and `settings.rs` only offers 5 flat background colors.
 - **Tasks:**
-  - [ ] Create `crates/moolux-desk/src/theme.rs` with a structured `Theme` / `Palette` + `Metrics` (spacing, corner radius, border width, titlebar height, font sizes, shadow/elevation tokens).
+  - [~] 2026-12-16 *(Part exists: `theme.rs` maps the palette to Dark, Light, Auto (by `daylight=`), High Contrast, with 5 accents, WCAG-tested for Light; setting `theme=`/`accent=`/`daylight=` in `~/.desk.conf`, live in running apps via `follow_settings`. Missing: a `Metrics` struct (spacing/radius/title height are constants in `ui.rs`), the Nord/Slate preset (needs a third row of buttons in Settings → Screen, which I did not change without seeing the screen), `~/.config/moolux/theme.conf`.)* Create `crates/moolux-desk/src/theme.rs` with a structured `Theme` / `Palette` + `Metrics` (spacing, corner radius, border width, titlebar height, font sizes, shadow/elevation tokens).
   - [ ] Ship built-in presets: **MooLux Dark** (default), **MooLux Light**, **Nord / Slate**, and **High Contrast** (accessibility), plus customizable **Accent Color**.
   - [ ] Persist user theme in `~/.config/moolux/theme.conf` (with system default in `/etc/desk.conf`), and support **live reload** via compositor IPC so panel, settings, files, editor, terminal, and store update immediately without restarting `desk`.
   - [ ] **Desktop Layout Mode Switcher (`layout=classic|modern` in `~/.desk.conf` & `/etc/desk.conf`, live-switchable in Settings):**
