@@ -325,6 +325,12 @@
 - [ ] **[Q-60] `tn5250j` Install Error & Software Store Progress Percentage Polish (`moolux-desk`)**
   - Investigate and fix `tn5250j` installation error in `crates/moolux-desk/src/apps.rs` (`default-jre` / tarball extract).
   - Show real download/install percentage & stage text in `crates/moolux-desk/src/store.rs` instead of only an indeterminate bar.
+
+- [ ] **[Q-61] Spacious Mint-Style 3-Column Classic Start Menu (`moolux-desk`)**
+  - Redesign the Classic Start Menu in `crates/moolux-desk/src/server/menu.rs` to match Linux Mint Cinnamon's spacious layout (~560–600 px wide, 34–36 px row height, 24 px icons):
+    - **Left Icon Rail (~52 px, darker tint):** pinned quick-launch icons at top (Settings, Terminal, Files, Browser) and large session/power icon buttons at bottom (Lock, Log out, Restart/Power with red accent).
+    - **Categories Column (~175 px):** start with **"All Applications"** at the top, followed by `Internet`, `Office`, `Programming`, `Media`, `System` with icons and generous padding.
+    - **Applications Column (~330 px):** wider app list with smooth mouse-wheel scrolling and a slim right scrollbar (replacing the `"More"` pagination row), plus a wide accented search bar across the top of columns 2 & 3.
 ---
 
 ## Release Milestones (Execution Cut-Line)
