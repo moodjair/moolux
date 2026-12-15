@@ -231,7 +231,16 @@ pub fn run_responder() -> Result<(), String> {
         let _ = sock.set_reuse_port(true);
     }
     sock.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, MDNS_PORT).into()).map_err(|e| format!("mDNS bind: {}", e))?;
-    sock.join_multicast_v4(&MDNS_ADDR, &Ipv4Addr::UNSPECIFIED).map_err(|e| format!("mDNS join: {}", e))?;
+    // Wait quietly for a non-loopback IPv4 interface before joining multicast (avoids ENODEV spam at boot).
+    loop {
+        match sock.join_multicast_v4(&MDNS_ADDR, &Ipv4Addr::UNSPECIFIED) {
+            Ok(()) => break,
+            Err(e) if e.raw_os_error() == Some(libc::ENODEV) => {
+                std::thread::sleep(Duration::from_secs(3));
+            }
+            Err(e) => return Err(format!("mDNS join: {}", e)),
+        }
+    }
     let udp: UdpSocket = sock.into();
     let mut buf = [0u8; 1500];
     loop {
