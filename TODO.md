@@ -311,6 +311,11 @@
 - [ ] **[Q-56] Browser Power Shortcuts & Clean Privacy: Search Bangs, UA Switcher, Cookie Whitelist & View Source (`moolux-browser`)**
   - *(Already done in `moolux-browser/src/privacy.rs`: `resolve_bang` (`!g`, `!gh`, `!yt`, `!w`, `!id`), `user_agent_for` (`Default`/`Chrome`/`Firefox`/`Mobile`), and `CookieWhitelist`.)*
   - Wire **`Ctrl+U`** View Source, **`Ctrl+Shift+S`** Page Screenshot, blocked-request log popover, and per-site User-Agent / Cookie Whitelist toggles into `moolux-browser`.
+
+- [ ] **[Q-57] Chrome / Chromium / Electron Speed, File Chooser (`Save As`/`Upload`) & Hardware GPU Compositing (`moolux-desk`)**
+  - *(Short-term done in `chromium.rs`: RAM `--disk-cache-dir=/tmp/chrome-cache`, `DBUS_*=disabled:` to eliminate D-Bus spam, `--disable-background-networking`, `--disable-component-update`, `--num-raster-threads=4`.)*
+  - **File Chooser (`Save As` & `Upload File`):** support native file open/save dialogs for Chrome/Chromium/Electron (e.g. Microsoft Teams, Gmail, WhatsApp Web) via GTK3 schemas or a lightweight pure-Rust `org.freedesktop.portal.FileChooser` bridge to `desk` dialog.
+  - **Long-term GPU Acceleration:** expose `/dev/dri/renderD128` safely inside the browser/app sandbox and implement Wayland **`zwp_linux_dmabuf_v1`** + DRM/GBM zero-copy GPU compositing in `moolux-desk` so Chrome, Chromium, Firefox, VS Code, ArtCraft, and VLC run at native 60 FPS with VA-API video decode and minimal CPU usage.
 ---
 
 ## Release Milestones (Execution Cut-Line)

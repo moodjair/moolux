@@ -306,13 +306,34 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
     }
     first_settings();
     let mut c = Command::new(browser.program());
-    c.env_clear().env("HOME", HOME).env("USER", &name).env("LOGNAME", &name).env("PATH", "/usr/bin:/bin").env("LANG", "C.UTF-8").env("XDG_RUNTIME_DIR", "/tmp").env("CUPS_SERVER", moolux_desk::print::cups::SOCKET_IN);
+    c.env_clear()
+        .env("HOME", HOME)
+        .env("USER", &name)
+        .env("LOGNAME", &name)
+        .env("PATH", "/usr/bin:/bin")
+        .env("LANG", "C.UTF-8")
+        .env("XDG_RUNTIME_DIR", "/tmp")
+        .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
+        .env("DBUS_SYSTEM_BUS_ADDRESS", "disabled:")
+        .env("CUPS_SERVER", moolux_desk::print::cups::SOCKET_IN);
     match passed {
         Some(fd) => c.env("WAYLAND_SOCKET", fd.to_string()),
         None => c.env("WAYLAND_DISPLAY", "/run/wayland-0"),
     };
-    // Software drawing over wl_shm; there is no keyring to keep the password key in.
-    c.args(["--ozone-platform=wayland", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--password-store=basic", "--user-data-dir=/profile", "--disk-cache-size=268435456"]);
+    // Software drawing over wl_shm; keep HTTP cache in RAM (/tmp) to avoid /data I/O stalls.
+    c.args([
+        "--ozone-platform=wayland",
+        "--disable-gpu",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--password-store=basic",
+        "--user-data-dir=/profile",
+        "--disk-cache-dir=/tmp/chrome-cache",
+        "--disk-cache-size=268435456",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--num-raster-threads=4",
+    ]);
     if let Some(u) = url {
         // After "--" an address is never read as an option.
         c.args(["--", u]);
