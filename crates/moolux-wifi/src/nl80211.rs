@@ -14,6 +14,7 @@ const CMD_NEW_SCAN_RESULTS: u8 = 34;
 const CMD_SCAN_ABORTED: u8 = 35;
 const CMD_NEW_KEY: u8 = 11;
 const CMD_SET_KEY: u8 = 10;
+const CMD_GET_STATION: u8 = 17;
 const CMD_SET_STATION: u8 = 18;
 const CMD_REQ_SET_REG: u8 = 27;
 const CMD_AUTHENTICATE: u8 = 37;
@@ -25,6 +26,8 @@ const CMD_DISCONNECT: u8 = 48;
 
 const IFINDEX: u16 = 3;
 const MAC: u16 = 6;
+const STA_INFO: u16 = 21;
+const STA_INFO_SIGNAL: u16 = 7;
 const IE: u16 = 42;
 const SCAN_SSIDS: u16 = 45;
 const BSS: u16 = 47;
@@ -221,6 +224,22 @@ impl Wireless {
             }
         }
         self.command(CMD_CONNECT, attributes).map_err(|e| format!("connect: {}", e))
+    }
+
+    /// Current station signal strength in dBm via nl80211 (`NL80211_CMD_GET_STATION`).
+    pub fn station_signal(&mut self) -> Option<i32> {
+        let replies = self
+            .control
+            .request(self.family, CMD_GET_STATION, F_ACK | F_DUMP, &[attr_u32(IFINDEX, self.index)])
+            .ok()?;
+        for reply in &replies {
+            if let Some(info) = find(reply, STA_INFO) {
+                if let Some(sig) = find(info, STA_INFO_SIGNAL).and_then(|v| v.first().copied()) {
+                    return Some(sig as i8 as i32);
+                }
+            }
+        }
+        None
     }
 
     pub fn disconnect(&mut self) {

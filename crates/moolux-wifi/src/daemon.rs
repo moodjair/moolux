@@ -13,11 +13,19 @@ use crate::nl80211::{self, Wireless};
 use crate::station;
 
 pub const STATUS: &str = "/run/wifi.status";
+pub const SIGNAL: &str = "/run/wifi.signal";
 pub const RELOAD: &str = "/run/wifi.reload";
 /// While this names a living process (the interactive tool trying a login), stay away.
 pub const HOLD: &str = "/run/wifi.hold";
 
 static LAST_STATUS: Mutex<(String, usize)> = Mutex::new((String::new(), 0));
+
+fn write_signal(iface: &str, dbm: i32) {
+    let temporary = format!("{}.new", SIGNAL);
+    if fs::write(&temporary, format!("{} {}\n", iface, dbm)).is_ok() {
+        let _ = fs::rename(temporary, SIGNAL);
+    }
+}
 
 /// Written atomically so that a reader never sees half a line, with repeated-message rate limiting.
 fn status(text: &str) {
@@ -102,6 +110,7 @@ fn session(config: &Config, wifi: &mut Wireless, avoid: &mut Option<String>) -> 
     status(&format!("connecting to {}", network.ssid));
     let mut link = station::connect(wifi, network, profile).map_err(|f| format!("{}: {}", network.ssid, f.message))?;
     let connected = format!("connected to {} on {}", network.ssid, wifi.name);
+    write_signal(&wifi.name, network.signal);
     let mut client = dhcp(&wifi.name);
     let mut started = Instant::now();
     let mut addressed = false;
@@ -117,6 +126,9 @@ fn session(config: &Config, wifi: &mut Wireless, avoid: &mut Option<String>) -> 
         // or the network may give no address).
         if checked.elapsed() >= CHECK_EVERY {
             checked = Instant::now();
+            if let Some(dbm) = wifi.station_signal() {
+                write_signal(&wifi.name, dbm);
+            }
             // Asked at the last check: answered by now, or the router is gone.
             // An address may also be set by hand (netctl set-ip): a route through us shows it.
             let routes = fs::read_to_string("/proc/net/route").unwrap_or_default();
@@ -171,6 +183,7 @@ fn session(config: &Config, wifi: &mut Wireless, avoid: &mut Option<String>) -> 
         let _ = c.wait();
     }
     wifi.disconnect();
+    let _ = fs::remove_file(SIGNAL);
     crate::portal::clear();
     Ok(next)
 }

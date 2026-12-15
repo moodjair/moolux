@@ -37,6 +37,13 @@ const MIN_FILE: u64 = 16 << 20;
 /// A swap file must not push the disk into the "almost full" warning (90 %).
 const DISK_LIMIT_PERCENT: u64 = 90;
 
+/// The active zram algorithm (`[name]` in `/sys/block/zram0/comp_algorithm`).
+pub fn active_algorithm(list: &str) -> Option<String> {
+    list.split_whitespace()
+        .find(|w| w.starts_with('[') && w.ends_with(']'))
+        .map(|w| w.trim_matches(['[', ']']).to_string())
+        .or_else(|| pick_algorithm(list))
+}
 // From <linux/swap.h>.
 const SWAP_FLAG_PREFER: libc::c_int = 0x8000;
 const SWAP_FLAG_PRIO_MASK: libc::c_int = 0x7fff;
@@ -48,13 +55,17 @@ pub struct Config {
     pub zram: Option<Amount>,
     /// (path, size)
     pub file: Option<(String, u64)>,
+    /// Preferred zram compression algorithm (e.g. "zstd", "lz4", "lzo-rle").
+    pub algo: Option<String>,
 }
 
 impl Default for Config {
     fn default() -> Config {
-        Config { zram: Some(DEFAULT_ZRAM), file: None }
+        Config { zram: Some(DEFAULT_ZRAM), file: None, algo: None }
     }
 }
+
+const ALGORITHMS: [&str; 4] = ["zstd", "lz4", "lzo-rle", "lzo"];
 
 /// The settings file; what is not mentioned keeps its default (zram 50 %, no file).
 pub fn parse_config(text: &str) -> Result<Config, String> {
@@ -66,6 +77,9 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
             [] => {}
             ["zram", "off"] => config.zram = None,
             ["zram", amount] => config.zram = Some(parse_amount(amount).ok_or_else(|| bad("expected zram 50%, zram 2G or zram off"))?),
+            ["algo", "auto"] => config.algo = None,
+            ["algo", algo] if ALGORITHMS.contains(algo) => config.algo = Some((*algo).to_string()),
+            ["algo", _] => return Err(bad("expected algo zstd|lz4|lzo-rle|lzo|auto")),
             ["file", "off"] => config.file = None,
             ["file", path, size] => {
                 let size = parse_bytes(size).ok_or_else(|| bad("expected file PATH SIZE (such as file /data/swapfile 2G)"))?;
@@ -74,7 +88,7 @@ pub fn parse_config(text: &str) -> Result<Config, String> {
                 }
                 config.file = Some((path.to_string(), size));
             }
-            _ => return Err(bad("expected 'zram AMOUNT|off' or 'file PATH SIZE|off'")),
+            _ => return Err(bad("expected 'zram AMOUNT|off', 'algo NAME|auto', or 'file PATH SIZE|off'")),
         }
     }
     Ok(config)
@@ -306,6 +320,12 @@ pub fn stop_zram() -> Result<(), String> {
 
 /// Set up /dev/zram0 as swap of the given amount. Returns what was done, for the screen.
 pub fn start_zram(amount: Amount) -> Result<String, String> {
+    let algo = read_config().ok().and_then(|c| c.algo);
+    start_zram_with(amount, algo.as_deref())
+}
+
+/// Set up /dev/zram0 with an optional preferred compression algorithm (`zstd`, `lz4`, `lzo-rle`, `lzo`).
+pub fn start_zram_with(amount: Amount, preferred: Option<&str>) -> Result<String, String> {
     zram_device()?;
     stop_zram()?;
     let page = page_size() as u64;
@@ -314,14 +334,18 @@ pub fn start_zram(amount: Amount) -> Result<String, String> {
         return Err(format!("zram {} is too small", human(size)));
     }
     // The algorithm can only be chosen while the device is empty, before its size.
-    let algorithm = pick_algorithm(&sys("comp_algorithm"));
+    let offered = sys("comp_algorithm");
+    let algorithm = preferred
+        .filter(|a| offered.split_whitespace().any(|w| w.trim_matches(['[', ']']) == *a))
+        .map(str::to_string)
+        .or_else(|| pick_algorithm(&offered));
     if let Some(a) = &algorithm {
         let _ = set_sys("comp_algorithm", a);
     }
     set_sys("disksize", &size.to_string())?;
     mkswap(ZRAM, size, "zram")?;
     swapon(ZRAM, ZRAM_PRIORITY)?;
-    let shown = pick_algorithm(&sys("comp_algorithm")).or(algorithm).unwrap_or_else(|| "default".into());
+    let shown = active_algorithm(&sys("comp_algorithm")).or(algorithm).unwrap_or_else(|| "default".into());
     Ok(format!("zram {} ({})", human(size), shown))
 }
 
@@ -454,7 +478,7 @@ pub fn boot() -> Option<String> {
     });
     let mut done = Vec::new();
     if let Some(amount) = config.zram {
-        match start_zram(amount) {
+        match start_zram_with(amount, config.algo.as_deref()) {
             Ok(s) => done.push(s),
             Err(e) => eprintln!("[init] swap: {}", e),
         }
@@ -494,7 +518,7 @@ pub fn status() -> String {
     }
     if all.iter().any(|a| a.path == ZRAM) {
         if let Some((data, memory)) = zram_usage() {
-            let algorithm = pick_algorithm(&sys("comp_algorithm")).unwrap_or_default();
+            let algorithm = active_algorithm(&sys("comp_algorithm")).unwrap_or_default();
             out += &format!("zram: {} of memory compressed with {} into {}", human(data), algorithm, human(memory));
             if memory > 0 && data > 0 {
                 out += &format!(", ratio {:.1}", data as f64 / memory as f64);
@@ -516,7 +540,7 @@ pub fn status() -> String {
 /// `moolux swap ...`
 pub fn command(args: &[String]) -> Result<(), String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let usage = "usage: moolux swap [status]\n       moolux swap zram 50%|2G|off\n       moolux swap file 2G [PATH]|off";
+    let usage = "usage: moolux swap [status]\n       moolux swap zram 50%|2G|off\n       moolux swap algo zstd|lz4|lzo-rle|lzo|auto\n       moolux swap file 2G [PATH]|off";
     let root = || {
         // SAFETY: plain getter.
         (unsafe { libc::geteuid() } == 0).then_some(()).ok_or_else(|| "only root can change swap".to_string())
@@ -528,6 +552,26 @@ pub fn command(args: &[String]) -> Result<(), String> {
             stop_zram()?;
             save_setting("zram", Some("zram off"))?;
             println!("zram swap is off");
+        }
+        ["algo", "auto"] => {
+            root()?;
+            save_setting("algo", None)?;
+            if let Ok(Config { zram: Some(amount), .. }) = read_config() {
+                let done = start_zram_with(amount, None)?;
+                println!("{}", done);
+            } else {
+                println!("zram algorithm set to auto");
+            }
+        }
+        ["algo", algo] if ALGORITHMS.contains(algo) => {
+            root()?;
+            save_setting("algo", Some(&format!("algo {}", algo)))?;
+            if let Ok(Config { zram: Some(amount), .. }) = read_config() {
+                let done = start_zram_with(amount, Some(algo))?;
+                println!("{}", done);
+            } else {
+                println!("zram algorithm set to {}", algo);
+            }
         }
         ["zram", amount] => {
             root()?;
@@ -613,10 +657,12 @@ mod tests {
     #[test]
     fn settings() {
         assert_eq!(parse_config("").unwrap(), Config::default());
-        let c = parse_config("# swap\nzram 25%\nfile /data/swapfile 2G  # on disk\n").unwrap();
-        assert_eq!(c, Config { zram: Some(Amount::Percent(25)), file: Some(("/data/swapfile".into(), 2 << 30)) });
+        let c = parse_config("# swap\nzram 25%\nalgo lz4\nfile /data/swapfile 2G  # on disk\n").unwrap();
+        assert_eq!(c, Config { zram: Some(Amount::Percent(25)), file: Some(("/data/swapfile".into(), 2 << 30)), algo: Some("lz4".into()) });
         let c = parse_config("zram off\nfile off\n").unwrap();
-        assert_eq!(c, Config { zram: None, file: None });
+        assert_eq!(c, Config { zram: None, file: None, algo: None });
+        assert_eq!(active_algorithm("lzo-rle lzo [lz4] zstd"), Some("lz4".into()));
+        assert!(parse_config("algo bogus").is_err());
         assert_eq!(parse_config("zram 1G").unwrap().zram, Some(Amount::Bytes(1 << 30)));
         assert!(parse_config("zram lots").is_err());
         assert!(parse_config("file swapfile 2G").is_err());

@@ -188,6 +188,7 @@ pub fn draw_bluetooth(c: &mut crate::canvas::Canvas, x: i32, y: i32, on: bool) {
 
 /// What the WiFi daemon writes about itself.
 pub const WIFI_STATUS: &str = "/run/wifi.status";
+pub const WIFI_SIGNAL: &str = "/run/wifi.signal";
 /// Where the background `wifi scan` writes its table (the desktop's own directory in /run).
 const SCAN_OUT: &str = "/run/desk/wifi-scan";
 /// A scan that takes longer than this is stuck (an adapter gone mid-scan): give up on it.
@@ -245,6 +246,25 @@ pub fn connected_to(status: &str) -> Option<(&str, &str)> {
     let at = rest.rfind(" on ")?;
     let interface = rest[at + 4..].split(',').next()?.trim();
     (!interface.is_empty()).then_some((&rest[..at], interface))
+}
+
+/// The signal level in dBm of an interface from `/run/wifi.signal` (written via nl80211),
+/// falling back to `/proc/net/wireless` only when the nl80211 signal file is absent.
+pub fn read_wifi_signal(interface: &str) -> Option<i32> {
+    if let Ok(text) = fs::read_to_string(WIFI_SIGNAL) {
+        if let Some(dbm) = text
+            .lines()
+            .filter_map(|l| {
+                let mut w = l.split_whitespace();
+                (w.next() == Some(interface)).then(|| w.next()?.parse::<i32>().ok()).flatten()
+            })
+            .next()
+        {
+            return Some(dbm);
+        }
+    }
+    let table = fs::read_to_string("/proc/net/wireless").unwrap_or_default();
+    wireless_signal(&table, interface)
 }
 
 /// The signal level in dBm of an interface, from /proc/net/wireless.
@@ -323,9 +343,8 @@ impl WifiView {
         let ip = Command::new("/bin/ip").args(["-br", "addr"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
         let mut info = Vec::new();
         if let Some((name, interface)) = connected_to(&self.status) {
-            let table = fs::read_to_string("/proc/net/wireless").unwrap_or_default();
-            // Not every driver fills /proc/net/wireless; the last scan knows too.
-            let signal = wireless_signal(&table, interface).or_else(|| self.found.iter().find(|f| f.name == name).map(|f| f.signal));
+            // Prefer nl80211 signal file from wifi daemon; fall back to last scan.
+            let signal = read_wifi_signal(interface).or_else(|| self.found.iter().find(|f| f.name == name).map(|f| f.signal));
             if let Some(s) = signal {
                 let words = ["none", "weak", "fair", "good", "excellent"][bars(s) as usize];
                 info.push(format!("Signal: {} dBm ({})", s, words));
@@ -452,7 +471,7 @@ pub fn link() -> (Link, Option<i32>) {
         }
     }
     let status = fs::read_to_string(WIFI_STATUS).unwrap_or_default();
-    let signal = connected_to(&status).and_then(|(_, i)| wireless_signal(&fs::read_to_string("/proc/net/wireless").unwrap_or_default(), i));
+    let signal = connected_to(&status).and_then(|(_, i)| read_wifi_signal(i));
     (link_state(wifi, wired, &status), signal)
 }
 
