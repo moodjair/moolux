@@ -424,17 +424,23 @@ pub(super) fn blit(c: &mut Canvas, x: i32, y: i32, px: &[u32], w: i32, h: i32, a
             dst.copy_from_slice(src);
             continue;
         }
+        if src.iter().all(|&s| s >= 0xff00_0000) {
+            for (d, &s) in dst.iter_mut().zip(src) {
+                *d = s & 0xffffff;
+            }
+            continue;
+        }
         for (d, &s) in dst.iter_mut().zip(src) {
             let a = s >> 24;
             if a == 255 {
                 *d = s & 0xffffff;
-            } else if a != 0 || s & 0xffffff != 0 {
+            } else if a != 0 || s != 0 {
                 // Premultiplied: the colour already carries its alpha.
                 let keep = 255 - a;
-                *d = [16u32, 8, 0].iter().fold(0, |out, sh| {
-                    let v = ((s >> sh) & 255) + ((*d >> sh) & 255) * keep / 255;
-                    out | (v.min(255) << sh)
-                });
+                let r = (((s >> 16) & 255) + ((*d >> 16) & 255) * keep / 255).min(255);
+                let g = (((s >> 8) & 255) + ((*d >> 8) & 255) * keep / 255).min(255);
+                let b = ((s & 255) + (*d & 255) * keep / 255).min(255);
+                *d = (r << 16) | (g << 8) | b;
             }
         }
     }

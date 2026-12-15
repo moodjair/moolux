@@ -2861,7 +2861,11 @@ impl Dispatch<wl_surface::WlSurface, SurfaceData> for State {
                 let attached = pending.buffer.take();
                 drop(pending);
                 if let Some(buffer) = attached {
-                    let image = buffer.as_ref().and_then(copy_buffer).unwrap_or_default();
+                    let mut reusable = data.image.lock().map(|mut i| std::mem::take(&mut i.2)).unwrap_or_default();
+                    let image = buffer
+                        .as_ref()
+                        .and_then(|b| copy_buffer_into(b, &mut reusable).map(|(w, h)| (w, h, reusable)))
+                        .unwrap_or_default();
                     // A window with no picture is not shown at all: say why it went.
                     if let (0, Some(b)) = (image.0, buffer.as_ref().and_then(|b| b.data::<BufferData>())) {
                         let have = b.pool.map.lock().map_or(0, |m| if m.0.is_null() { 0 } else { m.1 });
@@ -2896,8 +2900,9 @@ impl Dispatch<wl_surface::WlSurface, SurfaceData> for State {
     }
 }
 
-/// The pixels of a client's buffer, or nothing if its description does not fit its file.
-fn copy_buffer(buffer: &wl_buffer::WlBuffer) -> Option<(i32, i32, Vec<u32>)> {
+/// Copy the pixels of a client's buffer into `px` (reusing its allocation when the size matches),
+/// or return `None` if its description does not fit its file.
+fn copy_buffer_into(buffer: &wl_buffer::WlBuffer, px: &mut Vec<u32>) -> Option<(i32, i32)> {
     let b = buffer.data::<BufferData>()?;
     let map = b.pool.map.lock().ok()?;
     let (w, h) = (b.width, b.height);
@@ -2908,7 +2913,10 @@ fn copy_buffer(buffer: &wl_buffer::WlBuffer) -> Option<(i32, i32, Vec<u32>)> {
     if end > map.1 || end > Pool::real_size(&b.pool.fd) {
         return None;
     }
-    let mut px = vec![0u32; (w * h) as usize];
+    let need = (w * h) as usize;
+    if px.len() != need {
+        px.resize(need, 0);
+    }
     for y in 0..h as usize {
         // SAFETY: inside the mapping and inside the file, checked above.
         unsafe {
@@ -2916,7 +2924,7 @@ fn copy_buffer(buffer: &wl_buffer::WlBuffer) -> Option<(i32, i32, Vec<u32>)> {
             std::ptr::copy_nonoverlapping(from, px[y * w as usize..].as_mut_ptr().cast::<u8>(), w as usize * 4);
         }
     }
-    Some((w, h, px))
+    Some((w, h))
 }
 
 impl Dispatch<wl_shm::WlShm, ()> for State {
