@@ -163,9 +163,34 @@ fn large(c: &mut Canvas, cx: i32, y: i32, text: &str, scale: i32) {
     }
 }
 
+/// The guest: no password, a home that is made new for each visit on the memory-backed
+/// `/run`, so that nothing is left behind once the machine is off.
+pub const GUEST_UID: u32 = 59999;
+const GUEST_HOME: &str = "/run/guest";
+
+pub fn guest() -> User {
+    User { name: "guest".into(), uid: GUEST_UID, gid: GUEST_UID, home: GUEST_HOME.into() }
+}
+
+/// An empty home for the guest (the welcome wizard is not shown to it).
+fn prepare_guest(home: &std::path::Path, owner: bool) -> std::io::Result<()> {
+    let _ = std::fs::remove_dir_all(home);
+    std::fs::create_dir_all(home)?;
+    std::fs::write(home.join(".desk.conf"), "welcome=done\n")?;
+    std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700))?;
+    if owner {
+        for path in [home.to_path_buf(), home.join(".desk.conf")] {
+            chown(&path, Some(GUEST_UID), Some(GUEST_UID))?;
+        }
+    }
+    Ok(())
+}
+
 impl Greeter {
     pub fn new() -> Greeter {
-        Greeter { users: users::accounts(), ..Greeter::default() }
+        let mut users = users::accounts();
+        users.push(guest());
+        Greeter { users, ..Greeter::default() }
     }
 
     pub fn lock(user: User) -> Greeter {
@@ -257,6 +282,19 @@ impl Greeter {
         self.show = false;
         // Root without a password is open, as the console is. Other accounts need one.
         let open = user.uid == 0 && !users::has_password(&user.name);
+        // The lock of a guest's screen opens without a password and keeps the home.
+        if user.uid == GUEST_UID && self.lock {
+            return Choice::Login(user);
+        }
+        if user.uid == GUEST_UID {
+            return match prepare_guest(std::path::Path::new(GUEST_HOME), true) {
+                Ok(()) => Choice::Login(user),
+                Err(e) => {
+                    self.message = format!("guest session: {}", e);
+                    Choice::None
+                }
+            };
+        }
         if open || users::verify(&user.name, &password) {
             return Choice::Login(user);
         }
@@ -312,5 +350,24 @@ mod camera_tests {
         for no in ["video", "media", "vda", "videox", "mediactl"] {
             assert!(!super::is_camera(no), "{no}");
         }
+    }
+}
+
+#[cfg(test)]
+mod guest_tests {
+    use super::*;
+
+    #[test]
+    fn the_guest_is_a_person_without_an_account_and_starts_with_an_empty_home() {
+        let g = guest();
+        assert!(users::is_person(&g));
+        assert!(!users::accounts().iter().any(|u| u.uid == g.uid));
+        let d = std::env::temp_dir().join(format!("desk-guest-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("left-behind"), "x").unwrap();
+        prepare_guest(&d, false).unwrap();
+        assert!(!d.join("left-behind").exists());
+        assert_eq!(std::fs::read_to_string(d.join(".desk.conf")).unwrap(), "welcome=done\n");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

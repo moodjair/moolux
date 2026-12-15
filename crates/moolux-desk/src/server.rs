@@ -1071,8 +1071,14 @@ impl State {
                 self.notify(format!("Welcome, {}", name));
                 // Once per user: the welcome wizard, until it has been finished or closed.
                 let home = self.session.as_ref().map(|s| s.user.home.clone());
-                if home.is_some_and(|h| crate::welcome::needed(setting(Some(&h), "welcome=").as_deref())) {
+                if home.as_ref().is_some_and(|h| crate::welcome::needed(setting(Some(h), "welcome=").as_deref())) {
                     self.launch(&["welcome"]);
+                }
+                // What Settings -> Startup lists.
+                if let Some(h) = &home {
+                    for name in settings::startup_list(&setting(Some(h), "startup=").unwrap_or_default()) {
+                        self.launch(&[name]);
+                    }
                 }
             }
             Err(e) => self.notify(format!("cannot log in: {}", e)),

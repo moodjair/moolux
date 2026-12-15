@@ -16,6 +16,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - **Files split view & properties:** `F3` dual pane with `F6` copy/move between panes, `Alt+Enter` Properties with item count, Copy Path, Make Executable, and used-space bars for drives.
 - **Files safety & workflow:** Replace/Skip/Keep-both on name conflicts, undo/redo of rename, move and trash, batch rename (F2), archive listing in Quick Look, Recent place.
 - **Hardware polish:** battery charge limit toggle and rfkill status in Settings → Power, Home/Public firewall preset in Settings → Network, camera/microphone-in-use indicator.
+- **Startup apps & guest session:** Settings → Startup, and a password-less ephemeral guest at the login screen.
 
 ## [0.8.0] — MooLux CLI (Server & Router Foundation)
 

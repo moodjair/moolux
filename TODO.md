@@ -243,7 +243,7 @@
   - *(Already done in `moolux-os` & `moolux-net`: pure-Rust `moolux print` (`discover` + IPP/2.0 `Print-Job`) in `print.rs` and `netctl firewall profile <home|public>` in `firewall.rs`.)*
   - Add Settings → Printers UI and Quick Settings / Settings → Network **Home / Public Wi-Fi** firewall toggle in `moolux-desk`.
 
-- [ ] **[Q-41] Desktop Ergonomics: Trash / Recycle Bin, UI Font Size Slider & Startup Apps / Multi-User Login (`moolux-desk`)**
+- [x] **[Q-41] Desktop Ergonomics: Trash / Recycle Bin, UI Font Size Slider & Startup Apps / Multi-User Login (`moolux-desk`)**
   - Add `~/.local/share/Trash` support in `desk files` (`Delete` moves to Trash with *Restore* & *Empty Trash*; `Shift+Delete` deletes permanently).
   - Add a **UI Font Size** selector (`Small / Normal / Large / XL`) in Settings → Display alongside the proportional TTF font rasterizer.
   - Add a **Startup Apps** manager in Settings and support standard non-root user login + ephemeral **Guest Session** at the lock/login screen.

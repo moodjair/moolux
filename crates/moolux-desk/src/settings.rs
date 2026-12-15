@@ -55,7 +55,39 @@ fn rfkill_lines(root: &std::path::Path) -> Vec<String> {
     v
 }
 
-const PAGES: [&str; 15] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Printers", "Update", "Backup", "Power", "Remote", "Web", "Touchpad"];
+/// The programs that can be set to start at login: the name for `desk`, and what the list calls it.
+pub const STARTUP: [(&str, &str); 7] = [("term", "Terminal"), ("files", "Files"), ("browser", "Browser"), ("edit", "Text Editor"), ("calc", "Calculator"), ("tasks", "Task Manager"), ("chromium", "Chromium")];
+
+/// The programs a `startup=` setting names (comma separated), the known ones only, once each.
+pub fn startup_list(value: &str) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for name in value.split(',').map(str::trim) {
+        if let Some((n, _)) = STARTUP.iter().find(|(n, _)| *n == name) {
+            if !out.contains(n) {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+/// The same with `name` switched on or off.
+pub fn startup_toggled(value: &str, name: &str) -> String {
+    let mut list = startup_list(value);
+    match list.iter().position(|n| *n == name) {
+        Some(i) => {
+            list.remove(i);
+        }
+        None => {
+            if let Some((n, _)) = STARTUP.iter().find(|(n, _)| *n == name) {
+                list.push(n);
+            }
+        }
+    }
+    list.join(",")
+}
+
+const PAGES: [&str; 16] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Printers", "Update", "Backup", "Power", "Remote", "Web", "Touchpad", "Startup"];
 /// For everybody; each user's own choice is in `~/.desk.conf`.
 pub const CONFIG: &str = "/etc/desk.conf";
 pub const BACKGROUNDS: [(&str, u32); 5] = [("Mint", 0x1f2b24), ("Blue", 0x1d2b3a), ("Purple", 0x2c2140), ("Grey", 0x2a2a2a), ("Red", 0x3a1d22)];
@@ -131,6 +163,8 @@ enum Do {
     SoundDevice(&'static str, Option<usize>),
     Interface(String),
     Dhcp,
+    /// Start this program at login, or not any more.
+    Startup(&'static str),
     /// Stop charging the battery at this percent (80 keeps it healthy, 100 is full).
     Battery(u8),
     /// The firewall preset: Home (SSH and mDNS) or Public Wi-Fi (everything blocked).
@@ -300,6 +334,8 @@ pub struct Settings {
     selected: String,
     /// `~/.desk.conf`, as the Touchpad page shows it.
     pad: String,
+    /// The `startup=` setting: the programs that open at login.
+    startup: String,
     new_admin: bool,
     /// A dangerous button pressed once.
     armed: Option<String>,
@@ -350,7 +386,7 @@ fn progress_lines(line: &str) -> Vec<String> {
 }
 
 fn side(i: usize) -> Rect {
-    Rect { x: 8, y: 6 + i as i32 * 32, w: SIDE - 16, h: 26 }
+    Rect { x: 8, y: 6 + i as i32 * 29, w: SIDE - 16, h: 25 }
 }
 
 fn output(program: &str, args: &[&str]) -> String {
@@ -472,6 +508,10 @@ impl Settings {
                 vec![format!("Volume: {}", output("/bin/sound", &["volume"]).trim()), format!("Sound goes to {}", to)]
             }
             "Power" => output("/bin/moolux", &["power"]).lines().map(str::to_string).collect(),
+            "Startup" => {
+                self.startup = read_setting("startup").unwrap_or_default();
+                Vec::new()
+            }
             "Touchpad" => {
                 self.pad = fs::read_to_string(format!("{}/.desk.conf", std::env::var("HOME").unwrap_or_default())).unwrap_or_default();
                 Vec::new()
@@ -535,6 +575,14 @@ impl Settings {
                 text(&mut out, 16, self.lines.first().cloned().unwrap_or_default());
                 for (i, zone) in self.zones.iter().skip(self.scroll).take(12).enumerate() {
                     button(&mut out, LEFT, 44 + i as i32 * 28, 260, zone, Do::Zone(zone.clone()), ui::BUTTON);
+                }
+            }
+            "Startup" => {
+                text(&mut out, 12, "Programs that open when you log in".into());
+                let on = startup_list(&self.startup);
+                for (i, (name, label)) in STARTUP.into_iter().enumerate() {
+                    let at = on.contains(&name);
+                    button(&mut out, LEFT, 40 + i as i32 * 34, 260, &format!("{} {}", if at { "[x]" } else { "[ ]" }, label), Do::Startup(name), if at { ui::ACCENT } else { ui::BUTTON });
                 }
             }
             "Touchpad" => {
@@ -1391,6 +1439,11 @@ impl Settings {
                     self.message = e;
                 }
             }
+            Do::Startup(name) => {
+                let now = startup_toggled(&self.startup, name);
+                self.message = save_setting("startup", &now).map_or_else(|e| e, |()| "saved; applies at the next login".into());
+                self.startup = now;
+            }
             Do::Battery(at) => {
                 let r = as_root(&mine, &["/bin/moolux", "battery", "limit", &at.to_string()], "");
                 self.report(r, "battery limit set");
@@ -1638,6 +1691,15 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_startup_list_keeps_known_programs_once_and_toggles() {
+        use crate::settings::{startup_list, startup_toggled};
+        assert_eq!(startup_list("files, nonsense,term,files"), ["files", "term"]);
+        assert_eq!(startup_toggled("files", "term"), "files,term");
+        assert_eq!(startup_toggled("files,term", "files"), "term");
+        assert_eq!(startup_toggled("", "rm -rf"), "");
+    }
+
     #[test]
     fn the_battery_limit_and_blocked_radios_are_read() {
         use crate::settings::{battery_limit, rfkill_lines};
