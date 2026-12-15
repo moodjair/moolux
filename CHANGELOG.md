@@ -21,6 +21,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - **SMB & VPN QR:** `smb://` addresses in Files, QR export button for WireGuard profiles.
 - **Custom shortcuts & recorder sound:** Settings → Shortcuts; screen recordings can include the microphone (AVI with a PCM stream).
 - **Field-test fixes:** window sizes remembered by every resizable program and the GTK file chooser, seven-bar login clock, better Light theme contrast.
+- **Web Apps manager:** `desk webapp`, Settings → Web Apps, Start Menu entries run as `chromium --app`.
 
 ## [0.8.0] — MooLux CLI (Server & Router Foundation)
 

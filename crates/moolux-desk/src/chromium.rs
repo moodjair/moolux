@@ -364,13 +364,19 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         "--num-raster-threads=4",
     ]);
     if has_gpu {
-        c.args(["--enable-gpu-rasterization", "--ignore-gpu-blocklist"]);
+        // Video decoding on the graphics chip, where the driver offers it (VA-API).
+        c.args(["--enable-gpu-rasterization", "--ignore-gpu-blocklist", "--enable-features=VaapiVideoDecoder,VaapiVideoEncoder"]);
     } else {
         c.arg("--disable-gpu");
     }
     if let Some(u) = url {
-        // After "--" an address is never read as an option.
-        c.args(["--", u]);
+        // A web app: the site in a window of its own, with no tabs or address bar.
+        if let Some(address) = crate::webapps::app_address(u) {
+            c.arg(format!("--app={}", address));
+        } else {
+            // After "--" an address is never read as an option.
+            c.args(["--", u]);
+        }
     }
     Err(format!("{}: {}", command, c.exec()))
 }

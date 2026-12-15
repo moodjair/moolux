@@ -36,6 +36,7 @@ mod recorder;
 mod screenshot;
 mod term;
 mod viewer;
+mod webapps;
 mod wallpaper;
 mod vpn;
 mod warnings;
@@ -83,6 +84,7 @@ fn run() -> Result<(), String> {
         Some("logs") => app::run(&mut logs::Logs::new(args.get(1).map(String::as_str))),
         Some("settings") => app::run(&mut settings::Settings::new(args.get(1).map(String::as_str))),
         Some("browser") => browser::run(args.get(1).map(String::as_str), args.get(2).map(String::as_str)),
+        Some("webapp") => webapps::run(&args[1..]),
         Some("chromium") => chromium::run(chromium::Browser::Chromium, args.get(1).map(String::as_str)),
         Some("chrome") => chromium::run(chromium::Browser::Chrome, args.get(1).map(String::as_str)),
         Some("addon") => addons::command(&args[1..]),

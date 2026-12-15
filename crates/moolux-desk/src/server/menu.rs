@@ -133,6 +133,12 @@ fn entries(home: &str) -> Vec<Entry> {
     for (label, file) in apps::user_entries(home) {
         all.push(Entry { label, group: "Office", args: vec!["app".into(), "artcraft".into(), "--entry".into(), file.to_string_lossy().into_owned()] });
     }
+    // The web apps of Settings -> Web Apps, when a browser is there to run them.
+    if Browser::Chromium.installed() {
+        for (name, url) in crate::webapps::load(home) {
+            all.push(Entry { label: name, group: "Internet", args: crate::webapps::command(&url) });
+        }
+    }
     all
 }
 

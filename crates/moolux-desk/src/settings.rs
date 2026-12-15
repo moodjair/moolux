@@ -87,7 +87,7 @@ pub fn startup_toggled(value: &str, name: &str) -> String {
     list.join(",")
 }
 
-const PAGES: [&str; 17] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Printers", "Update", "Backup", "Power", "Remote", "Web", "Touchpad", "Startup", "Shortcuts"];
+const PAGES: [&str; 18] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Printers", "Update", "Backup", "Power", "Remote", "Web", "Touchpad", "Startup", "Shortcuts", "Web Apps"];
 /// For everybody; each user's own choice is in `~/.desk.conf`.
 pub const CONFIG: &str = "/etc/desk.conf";
 pub const BACKGROUNDS: [(&str, u32); 5] = [("Mint", 0x1f2b24), ("Blue", 0x1d2b3a), ("Purple", 0x2c2140), ("Grey", 0x2a2a2a), ("Red", 0x3a1d22)];
@@ -115,7 +115,9 @@ const UPD_SOURCE: usize = 18;
 const VPN_FILE: usize = 19;
 const SC_KEYS: usize = 20;
 const SC_ACTION: usize = 21;
-const FIELDS: usize = 22;
+const WA_NAME: usize = 22;
+const WA_URL: usize = 23;
+const FIELDS: usize = 24;
 /// Written by `moolux update apply`: `phase percent text`.
 const UPDATE_PROGRESS: &str = "/run/moolux/update.progress";
 
@@ -165,6 +167,10 @@ enum Do {
     SoundDevice(&'static str, Option<usize>),
     Interface(String),
     Dhcp,
+    /// Add a ready-made web app, or take it away when it is there.
+    WebPreset(usize),
+    AddWebApp,
+    DropWebApp(String),
     /// Whether the screen recording also records the microphone.
     RecordAudio,
     AddShortcut,
@@ -348,6 +354,8 @@ pub struct Settings {
     startup: String,
     /// The user's own shortcuts.
     shortcuts: Vec<crate::shortcuts::Shortcut>,
+    /// The web apps: name and address.
+    webapps: Vec<(String, String)>,
     new_admin: bool,
     /// A dangerous button pressed once.
     armed: Option<String>,
@@ -398,7 +406,7 @@ fn progress_lines(line: &str) -> Vec<String> {
 }
 
 fn side(i: usize) -> Rect {
-    Rect { x: 8, y: 6 + i as i32 * 27, w: SIDE - 16, h: 23 }
+    Rect { x: 8, y: 6 + i as i32 * 25, w: SIDE - 16, h: 22 }
 }
 
 fn output(program: &str, args: &[&str]) -> String {
@@ -524,6 +532,10 @@ impl Settings {
                 self.startup = read_setting("startup").unwrap_or_default();
                 Vec::new()
             }
+            "Web Apps" => {
+                self.webapps = crate::webapps::load(&std::env::var("HOME").unwrap_or_default());
+                Vec::new()
+            }
             "Shortcuts" => {
                 self.shortcuts = crate::shortcuts::parse(&read_setting("shortcuts").unwrap_or_default());
                 Vec::new()
@@ -592,6 +604,21 @@ impl Settings {
                 for (i, zone) in self.zones.iter().skip(self.scroll).take(12).enumerate() {
                     button(&mut out, LEFT, 44 + i as i32 * 28, 260, zone, Do::Zone(zone.clone()), ui::BUTTON);
                 }
+            }
+            "Web Apps" => {
+                text(&mut out, 12, "Web sites in a window of their own, in the Start Menu (need Chromium)".into());
+                for (i, (name, url)) in crate::webapps::PRESETS.into_iter().enumerate() {
+                    let on = self.webapps.iter().any(|(n, u)| n == name && u == url);
+                    button(&mut out, LEFT + (i as i32 % 3) * 168, 40 + (i as i32 / 3) * 32, 162, &format!("{} {}", if on { "[x]" } else { "[ ]" }, name), Do::WebPreset(i), if on { ui::ACCENT } else { ui::BUTTON });
+                }
+                let custom: Vec<&(String, String)> = self.webapps.iter().filter(|(n, u)| !crate::webapps::PRESETS.iter().any(|p| p.0 == n && p.1 == u)).take(4).collect();
+                for (i, (name, _)) in custom.into_iter().enumerate() {
+                    button(&mut out, LEFT + (i as i32 % 3) * 168, 108 + (i as i32 / 3) * 32, 162, &format!("{} (remove)", name), Do::DropWebApp(name.clone()), ui::BUTTON);
+                }
+                text(&mut out, 190, "Your own".into());
+                field(&mut out, 214, "Name", WA_NAME, false);
+                field(&mut out, 244, "Address (https://...)", WA_URL, false);
+                button(&mut out, LEFT + 156, 278, 180, "Add web app", Do::AddWebApp, ui::ACCENT);
             }
             "Shortcuts" => {
                 text(&mut out, 12, "Your own shortcuts (a program such as files, or a command)".into());
@@ -1481,6 +1508,30 @@ impl Settings {
             Do::RecordAudio => {
                 let now = if read_setting("record-audio").as_deref() == Some("on") { "off" } else { "on" };
                 self.message = save_setting("record-audio", now).map_or_else(|e| e, |()| format!("screen recording with microphone: {}", now));
+            }
+            Do::WebPreset(i) => {
+                let home = std::env::var("HOME").unwrap_or_default();
+                let (name, url) = crate::webapps::PRESETS[i];
+                let on = self.webapps.iter().any(|(n, u)| n == name && u == url);
+                self.message = if on { crate::webapps::remove(&home, name) } else { crate::webapps::add(&home, name, url) }.map_or_else(|e| e, |()| "done".into());
+                self.webapps = crate::webapps::load(&home);
+            }
+            Do::AddWebApp => {
+                let home = std::env::var("HOME").unwrap_or_default();
+                self.message = match crate::webapps::add(&home, &self.fields[WA_NAME], &self.fields[WA_URL]) {
+                    Ok(()) => {
+                        self.fields[WA_NAME].clear();
+                        self.fields[WA_URL].clear();
+                        "added".into()
+                    }
+                    Err(e) => e,
+                };
+                self.webapps = crate::webapps::load(&home);
+            }
+            Do::DropWebApp(name) => {
+                let home = std::env::var("HOME").unwrap_or_default();
+                self.message = crate::webapps::remove(&home, &name).map_or_else(|e| e, |()| "removed".into());
+                self.webapps = crate::webapps::load(&home);
             }
             Do::AddShortcut => {
                 let mut list = self.shortcuts.clone();

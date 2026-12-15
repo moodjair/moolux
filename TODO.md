@@ -293,8 +293,9 @@
   - **Find-in-Page (`Ctrl+F`)**, **Bookmark Bar**, **Page Zoom (`Ctrl++`/`-`/`0`)**, **Download Manager** popup, **Session Restore**, and **Private/Incognito** window mode.
   - 1-click **"Open in Chromium / Firefox"** handoff button in the address bar for heavy WebRTC/DRM sites.
 
-- [ ] **[Q-52] Firefox Add-on, Native Wayland Browsers & Web Apps Manager (`moolux-desk`)**
+- [x] **[Q-52] Firefox Add-on, Native Wayland Browsers & Web Apps Manager (`moolux-desk`)**
   - Add **Firefox** alongside Chromium/Chrome in Software Store (`desk addon`) and launch browsers in native Wayland mode (`--ozone-platform=wayland` / `MOZ_ENABLE_WAYLAND=1`) with VA-API hardware video decode.
+  - *(2026-12-15: Firefox is in the Software store, Chromium runs `--ozone-platform=wayland`, Firefox `MOZ_ENABLE_WAYLAND=1`; VA-API flags are set when a GPU is present but the libva driver in the Debian image was not verified on hardware. Web Apps Manager: `desk webapp list|add|remove`, Settings → Web Apps (WhatsApp, Gmail, Meet, Teams, Notion, YouTube presets and your own), entries in the Start Menu under Internet, run as `chromium --app=URL`.)*
   - Add a Linux Mint-style **Web Apps Manager** (`desk webapp`) turning web apps (WhatsApp Web, Gmail, Meet, Teams, Notion) into standalone Start Menu & Taskbar apps (`--app=URL`).
 
 - [ ] **[Q-53] Browser Power Features: HTTPS-Only + DoH, Reader Mode, Password Vault, Tab Search & Page QR (`moolux-browser`)**
