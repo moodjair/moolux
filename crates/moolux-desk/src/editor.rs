@@ -6,6 +6,7 @@ use crate::app::{App, Press};
 use crate::canvas::{glyph_w, mono_width, Canvas, GLYPH_H};
 use crate::clip;
 use crate::dialog::{Dialog, Outcome};
+use crate::highlight;
 use crate::keys::bytes_for;
 use crate::ui::{self, Rect};
 
@@ -13,6 +14,15 @@ const COLS: usize = 84;
 const ROWS: usize = 28;
 const BAR_H: i32 = 32;
 const LIMIT: u64 = 2 << 20;
+/// Characters of room for the line numbers.
+const GUTTER_COLS: i32 = 6;
+const TAB_H: i32 = 26;
+const TAB_W: i32 = 170;
+
+/// Where the text starts, right of the line numbers.
+fn text_x() -> i32 {
+    8 + GUTTER_COLS * glyph_w()
+}
 
 pub struct Editor {
     path: String,
@@ -159,7 +169,7 @@ impl Editor {
         let line = self.top + ((y - BAR_H - 4).max(0) / GLYPH_H) as usize;
         // Characters are not all one cell wide (CJK takes two, accents none).
         let chars = self.lines.get(line.min(self.lines.len() - 1)).map(|l| &l[self.left.min(l.len())..]).unwrap_or(&[]);
-        let col = (0..=chars.len()).take_while(|&n| n == 0 || 8 + span(&chars[..n]) - glyph_w() / 2 <= x).last().unwrap_or(0);
+        let col = (0..=chars.len()).take_while(|&n| n == 0 || text_x() + span(&chars[..n]) - glyph_w() / 2 <= x).last().unwrap_or(0);
         self.move_to(line, self.left + col);
     }
 
@@ -405,10 +415,13 @@ impl Editor {
                 let line = &self.lines[l][self.left.min(self.lines[l].len())..];
                 let at = |n: usize| span(&line[..n.saturating_sub(self.left).min(line.len())]) + if n > self.left + line.len() { glyph_w() } else { 0 };
                 let (a, b) = (at(a), at(b));
-                c.fill(8 + a, line_y(l), (b - a).min(self.cols as i32 * glyph_w() - a), GLYPH_H, ui::SELECT);
+                c.fill(text_x() + a, line_y(l), (b - a).min(self.cols as i32 * glyph_w() - a), GLYPH_H, ui::SELECT);
             }
         }
+        let language = highlight::language(&self.path);
         for l in first..last {
+            let number = (l + 1).to_string();
+            c.mono(text_x() - (number.len() as i32 + 1) * glyph_w(), line_y(l), &number, ui::DIM);
             let mut room = self.cols as i32 * glyph_w();
             let shown: String = self.lines[l]
                 .iter()
@@ -419,13 +432,27 @@ impl Editor {
                     room >= 0
                 })
                 .collect();
-            c.mono(8, line_y(l), &shown, ui::TEXT);
+            let Some(language) = language else {
+                c.mono(text_x(), line_y(l), &shown, ui::TEXT);
+                continue;
+            };
+            // Runs of one colour, each after the width of what came before.
+            let colours = highlight::colours(&self.lines[l], language, ui::TEXT);
+            let chars: Vec<char> = shown.chars().collect();
+            let (mut from, mut x) = (0, text_x());
+            while from < chars.len() {
+                let colour = colours[self.left + from];
+                let to = from + (from..chars.len()).take_while(|&k| colours[self.left + k] == colour).count();
+                let run: String = chars[from..to].iter().collect();
+                c.mono(x, line_y(l), &run, colour);
+                (x, from) = (x + mono_width(&run), to);
+            }
         }
         if self.dialog.is_none() && self.at.0 >= self.top && self.at.0 < self.top + self.rows && (!ui::focused() || ui::caret_lit()) {
             let line = &self.lines[self.at.0];
             let x = span(&line[self.left.min(line.len())..self.at.1.max(self.left).min(line.len())]);
             let colour = if ui::focused() { ui::ACCENT } else { 0x6a6a6a };
-            c.fill(8 + x, line_y(self.at.0), 2, GLYPH_H, colour);
+            c.fill(text_x() + x, line_y(self.at.0), 2, GLYPH_H, colour);
         }
     }
 }
@@ -458,7 +485,7 @@ impl App for Editor {
     }
 
     fn size(&self) -> (i32, i32) {
-        (COLS as i32 * glyph_w() + 16, BAR_H + ROWS as i32 * GLYPH_H + 32)
+        (COLS as i32 * glyph_w() + text_x() + 8, BAR_H + ROWS as i32 * GLYPH_H + 32)
     }
 
     fn resizable(&self) -> bool {
@@ -466,7 +493,7 @@ impl App for Editor {
     }
 
     fn resize(&mut self, w: i32, h: i32) {
-        (self.cols, self.rows) = ((((w - 16) / glyph_w()).max(20)) as usize, (((h - BAR_H - 32) / GLYPH_H).max(3)) as usize);
+        (self.cols, self.rows) = ((((w - text_x() - 8) / glyph_w()).max(20)) as usize, (((h - BAR_H - 32) / GLYPH_H).max(3)) as usize);
         self.follow();
     }
 
@@ -474,7 +501,7 @@ impl App for Editor {
     fn typing(&self) -> Option<Rect> {
         let row = self.at.0.saturating_sub(self.top).min(self.rows.saturating_sub(1)) as i32;
         let col = self.at.1.saturating_sub(self.left).min(self.cols) as i32;
-        Some(Rect { x: 8 + col * glyph_w(), y: BAR_H + 4 + row * GLYPH_H, w: 2, h: GLYPH_H })
+        Some(Rect { x: text_x() + col * glyph_w(), y: BAR_H + 4 + row * GLYPH_H, w: 2, h: GLYPH_H })
     }
 
     fn title(&self) -> String {
@@ -616,6 +643,199 @@ impl App for Editor {
     }
 }
 
+/// The window: one editor per tab. The tab bar shows from the second one on.
+pub struct Editors {
+    tabs: Vec<Editor>,
+    active: usize,
+    size: (i32, i32),
+    /// The last tab was closed.
+    closed: bool,
+}
+
+impl Editors {
+    pub fn new(path: Option<&str>) -> Editors {
+        let first = Editor::new(path);
+        let size = first.size();
+        Editors { tabs: vec![first], active: 0, size, closed: false }
+    }
+
+    fn top(&self) -> i32 {
+        if self.tabs.len() > 1 {
+            TAB_H
+        } else {
+            0
+        }
+    }
+
+    /// Every tab has the room below the tab bar.
+    fn fit(&mut self) {
+        let (w, h) = (self.size.0, self.size.1 - self.top());
+        self.tabs.iter_mut().for_each(|t| t.resize(w, h));
+    }
+
+    fn add(&mut self, path: Option<&str>) {
+        self.tabs.push(Editor::new(path));
+        self.active = self.tabs.len() - 1;
+        self.fit();
+    }
+
+    /// Close a tab; one with changes warns the first time, as the window does.
+    fn close(&mut self, i: usize) {
+        if !self.tabs[i].may_close() {
+            self.active = i;
+            return;
+        }
+        if self.tabs.len() == 1 {
+            self.closed = true;
+            return;
+        }
+        self.tabs.remove(i);
+        if self.active > i {
+            self.active -= 1;
+        }
+        self.active = self.active.min(self.tabs.len() - 1);
+        self.fit();
+    }
+
+    fn tab(&mut self) -> &mut Editor {
+        &mut self.tabs[self.active]
+    }
+
+    fn tab_rect(&self, i: usize) -> Rect {
+        let w = TAB_W.min((self.size.0 - 8) / self.tabs.len() as i32);
+        Rect { x: 4 + i as i32 * w, y: 2, w: w - 4, h: TAB_H - 4 }
+    }
+}
+
+impl App for Editors {
+    fn tick(&self) -> Option<std::time::Duration> {
+        self.tabs[self.active].tick()
+    }
+
+    fn ready(&mut self) -> bool {
+        self.tab().ready()
+    }
+
+    fn drag_over(&mut self, x: i32, y: i32, mimes: &[String]) -> Option<String> {
+        self.tab().drag_over(x, y, mimes)
+    }
+
+    fn dropped(&mut self, _x: i32, _y: i32, _mime: &str, data: &[u8], _moving: bool) {
+        let Some(path) = moolux_desk::uri::first_file(data).and_then(|p| p.to_str().map(String::from)) else { return };
+        // An untouched empty tab takes the file; otherwise it gets a tab of its own.
+        let tab = &self.tabs[self.active];
+        if tab.path.is_empty() && !tab.changed && tab.dialog.is_none() {
+            self.tabs[self.active] = Editor::new(Some(&path));
+            self.fit();
+        } else {
+            self.add(Some(&path));
+        }
+    }
+
+    fn size(&self) -> (i32, i32) {
+        self.tabs[0].size()
+    }
+
+    fn resizable(&self) -> bool {
+        true
+    }
+
+    fn resize(&mut self, w: i32, h: i32) {
+        self.size = (w, h);
+        self.fit();
+    }
+
+    fn typing(&self) -> Option<Rect> {
+        self.tabs[self.active].typing().map(|r| Rect { y: r.y + self.top(), ..r })
+    }
+
+    fn title(&self) -> String {
+        self.tabs[self.active].title()
+    }
+
+    fn draw(&mut self, c: &mut Canvas) {
+        let top = self.top();
+        let (w, h, active) = (c.w, c.h, self.active);
+        if h <= top {
+            return;
+        }
+        self.tabs[active].draw(&mut Canvas { px: &mut c.px[(top * w) as usize..], w, h: h - top });
+        if top == 0 {
+            return;
+        }
+        c.fill(0, 0, w, top, ui::BAR);
+        for i in 0..self.tabs.len() {
+            let (r, tab) = (self.tab_rect(i), &self.tabs[i]);
+            c.round(r.x, r.y, r.w, r.h, 5, if i == active { ui::SELECT } else { ui::BUTTON });
+            let name = if tab.path.is_empty() { "untitled" } else { tab.path.rsplit('/').next().unwrap_or("") };
+            let name = format!("{}{}", if tab.changed { "*" } else { "" }, name);
+            c.text(r.x + 8, r.y + 3, &ui::clip(&name, ((r.w - 30) / glyph_w()).max(1) as usize), ui::TEXT);
+            c.text(r.x + r.w - 16, r.y + 3, "×", ui::TEXT);
+        }
+    }
+
+    fn key(&mut self, p: Press) {
+        if p.mods & 4 != 0 {
+            match p.code {
+                // Ctrl+T, Ctrl+W, and Ctrl+Tab (with Shift, backwards).
+                20 => return self.add(None),
+                17 => return self.close(self.active),
+                15 => {
+                    let n = self.tabs.len();
+                    self.active = (self.active + if p.mods & 1 != 0 { n - 1 } else { 1 }) % n;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.tab().key(p);
+    }
+
+    fn click(&mut self, x: i32, y: i32, double: bool) {
+        let top = self.top();
+        if y >= top {
+            return self.tab().click(x, y - top, double);
+        }
+        if let Some(i) = (0..self.tabs.len()).find(|&i| self.tab_rect(i).has(x, y)) {
+            let r = self.tab_rect(i);
+            if x >= r.x + r.w - 22 {
+                self.close(i);
+            } else {
+                self.active = i;
+            }
+        }
+    }
+
+    fn motion(&mut self, x: i32, y: i32) {
+        let top = self.top();
+        self.tab().motion(x, y - top);
+    }
+
+    fn release(&mut self, x: i32, y: i32) {
+        let top = self.top();
+        self.tab().release(x, y - top);
+    }
+
+    fn scroll(&mut self, steps: i32) {
+        self.tab().scroll(steps);
+    }
+
+    /// Every tab with changes is warned about, one after another.
+    fn may_close(&mut self) -> bool {
+        match (0..self.tabs.len()).find(|&i| !self.tabs[i].may_close()) {
+            Some(i) => {
+                self.active = i;
+                false
+            }
+            None => true,
+        }
+    }
+
+    fn done(&self) -> bool {
+        self.closed
+    }
+}
+
 /// Pixels that `chars` take when drawn: CJK takes two cells, accents none.
 fn span(chars: &[char]) -> i32 {
     // Control characters (tabs) are drawn as one blank cell.
@@ -670,6 +890,27 @@ mod tests {
         assert_eq!(e.text(), "one two_x!, three");
         e.select_line();
         assert_eq!(e.selected_text(), "one two_x!, three");
+    }
+
+    #[test]
+    fn tabs_open_and_close_and_keep_changes() {
+        let ctrl = |code| Press { code, mods: 4, locked: 0 };
+        let mut e = Editors::new(None);
+        e.key(ctrl(20));
+        e.tab().edit(b"x");
+        assert_eq!((e.tabs.len(), e.active, e.top()), (2, 1, TAB_H));
+        e.key(ctrl(15));
+        assert_eq!(e.active, 0);
+        // The window does not go while a tab has changes, until asked again.
+        assert!(!e.may_close());
+        assert_eq!(e.active, 1);
+        assert!(e.may_close());
+        e.tab().close_warned = false;
+        e.key(ctrl(17));
+        assert_eq!(e.tabs.len(), 2);
+        e.key(ctrl(17));
+        e.key(ctrl(17));
+        assert!(e.done());
     }
 
     #[test]

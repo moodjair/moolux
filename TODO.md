@@ -193,7 +193,7 @@
   - Add a lightweight built-in screen recorder (`Ctrl+Alt+Shift+R` start/stop, saving to `~/Videos/recording-YYYYMMDD-HHMMSS.avi` or `.webm`/MJPEG with a blinking red recording dot + elapsed timer in the panel).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-31] Built-in Daily Apps & Smart File Associations (`desk edit`, `desk view`, `desk files` Quick Look & `/bin/xdg-open`) (`moolux-desk` & `moolux-sh`)**
+- [x] **[Q-31] Built-in Daily Apps & Smart File Associations (`desk edit`, `desk view`, `desk files` Quick Look & `/bin/xdg-open`) (`moolux-desk` & `moolux-sh`)**
   - *(Already done in `moolux-picture` & `moolux-sh`: pure-Rust GIF/BMP/PPM decoders in `moolux-picture` and `/bin/xdg-open` applet in `moolux-sh`.)*
   - `crates/moolux-desk/src/editor.rs`: multi-tab editing (`Ctrl+T`/`Ctrl+W`), line numbers gutter, and lightweight syntax highlighting (`.rs`, `.sh`, `.py`, `.json`, `.toml`, `.yaml`, `.md`, `.conf`).
   - `crates/moolux-desk/src/viewer.rs`: WebP decoding alongside PNG/JPEG/GIF/BMP/PPM, 90° rotation, Fit-to-Window / 1:1 zoom toggle, and resolution/size overlay.

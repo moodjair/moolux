@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use moolux_picture::{decode, fit, is_image, Picture};
+use moolux_picture::{decode, fit, is_image, turn, Picture};
 
 use crate::app::{App, Press};
 use crate::canvas::{glyph_w, Canvas};
@@ -38,7 +38,7 @@ fn around(path: &Path) -> (Vec<PathBuf>, usize) {
     (files, at)
 }
 
-const BUTTONS: [&str; 9] = ["<", ">", "Fit", "100%", "-", "+", "Open", "Print", "Set as Background"];
+const BUTTONS: [&str; 10] = ["<", ">", "Fit", "100%", "-", "+", "Open", "Print", "Set as Background", "Turn"];
 
 fn buttons() -> Vec<Rect> {
     ui::row(8, 6, &BUTTONS)
@@ -60,7 +60,10 @@ impl Viewer {
             return;
         };
         match decode(&path.to_string_lossy()) {
-            Ok(p) => (self.message, self.picture) = (format!("{} x {}", p.width, p.height), Some(p)),
+            Ok(p) => {
+                let size = std::fs::metadata(path).map(|m| crate::files::human(m.len())).unwrap_or_default();
+                (self.message, self.picture) = (format!("{} x {}   {}", p.width, p.height, size), Some(p))
+            }
             Err(e) => self.message = e,
         }
     }
@@ -102,6 +105,12 @@ impl Viewer {
                 }
                 _ => self.message = "nothing to print".into(),
             },
+            // A quarter turn of what is shown; the file is left as it is.
+            9 => {
+                if let Some(p) = &self.picture {
+                    (self.picture, self.shown, self.pan) = (Some(turn(p)), None, (0, 0));
+                }
+            }
             8 => match self.files.get(self.at) {
                 Some(path) if self.picture.is_some() => self.message = crate::settings::set_background(path),
                 _ => self.message = "no picture to set".into(),
@@ -188,7 +197,7 @@ impl App for Viewer {
         for (r, label) in all.iter().zip(BUTTONS) {
             ui::button(c, *r, label, ui::BUTTON);
         }
-        let x = all[8].x + all[8].w + 14;
+        let x = all[9].x + all[9].w + 14;
         let zoom = if self.zoom == 0 { "fit".into() } else { format!("{}%", self.zoom) };
         let text = format!("{}/{}   {}   {}", (self.at + 1).min(self.files.len()), self.files.len(), self.message, zoom);
         c.text(x, 10, &ui::clip(&text, ((c.w - x) / glyph_w()).max(0) as usize), ui::TEXT);
@@ -217,6 +226,8 @@ impl App for Viewer {
             2 => self.action(3),
             12 => self.action(4),
             13 => self.action(5),
+            // R
+            19 => self.action(9),
             _ => {}
         }
     }

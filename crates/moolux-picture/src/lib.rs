@@ -22,7 +22,7 @@ const MAX_PIXELS: usize = 40_000_000;
 
 pub fn is_image(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ppm", ".pgm"].iter().any(|e| lower.ends_with(e))
+    [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ppm", ".pgm", ".webp"].iter().any(|e| lower.ends_with(e))
 }
 
 /// Pixels as 8-bit RGB.
@@ -87,13 +87,46 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<Picture, String> {
     if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
         return gif::decode_gif(bytes);
     }
+    if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        return decode_webp(bytes);
+    }
     if bytes.starts_with(b"BM") {
         return bmp::decode_bmp(bytes);
     }
     if bytes.starts_with(b"P5") || bytes.starts_with(b"P6") {
         return bmp::decode_pnm(bytes);
     }
-    Err("not a PNG, JPEG, GIF, BMP or PPM picture".into())
+    Err("not a PNG, JPEG, GIF, WebP, BMP or PPM picture".into())
+}
+
+/// The first picture of a WebP file; transparent areas are shown over black.
+fn decode_webp(bytes: &[u8]) -> Result<Picture, String> {
+    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let (width, height) = decoder.dimensions();
+    let (width, height) = (width as usize, height as usize);
+    if width * height > MAX_PIXELS {
+        return Err("the picture is too large".into());
+    }
+    let mut data = vec![0u8; decoder.output_buffer_size().ok_or("the picture is too large")?];
+    decoder.read_image(&mut data).map_err(|e| e.to_string())?;
+    let rgb = if decoder.has_alpha() {
+        data.chunks_exact(4).flat_map(|p| [0, 1, 2].map(|i| (p[i] as u32 * p[3] as u32 / 255) as u8)).collect()
+    } else {
+        data
+    };
+    Ok(Picture { width, height, rgb })
+}
+
+/// The picture turned a quarter clockwise.
+pub fn turn(p: &Picture) -> Picture {
+    let mut rgb = vec![0u8; p.rgb.len()];
+    for y in 0..p.height {
+        for x in 0..p.width {
+            let (from, to) = ((y * p.width + x) * 3, (x * p.height + p.height - 1 - y) * 3);
+            rgb[to..to + 3].copy_from_slice(&p.rgb[from..from + 3]);
+        }
+    }
+    Picture { width: p.height, height: p.width, rgb }
 }
 
 /// The picture fitted into `width` x `height` (never enlarged beyond 4x), bilinear.
@@ -137,6 +170,24 @@ mod tests {
     #[test]
     fn names() {
         assert!(is_image("/a/B.PNG") && is_image("x.jpeg") && !is_image("x.txt"));
+    }
+
+    #[test]
+    fn turning_is_clockwise() {
+        // Two pixels side by side become one above the other, the left one on top.
+        let turned = turn(&Picture { width: 2, height: 1, rgb: vec![1, 1, 1, 2, 2, 2] });
+        assert_eq!((turned.width, turned.height, &turned.rgb[..]), (1, 2, &[1, 1, 1, 2, 2, 2][..]));
+        let again = turn(&turned);
+        assert_eq!((again.width, again.height, again.rgb), (2, 1, vec![2, 2, 2, 1, 1, 1]));
+    }
+
+    #[test]
+    fn decodes_a_webp() {
+        // Two lossless pixels, as the encoder of the same library writes them.
+        let mut file = Vec::new();
+        image_webp::WebPEncoder::new(&mut file).encode(&[200, 10, 20, 30, 40, 250], 2, 1, image_webp::ColorType::Rgb8).unwrap();
+        let p = decode_bytes(&file).unwrap();
+        assert_eq!((p.width, p.height, p.rgb), (2, 1, vec![200, 10, 20, 30, 40, 250]));
     }
 
     #[test]

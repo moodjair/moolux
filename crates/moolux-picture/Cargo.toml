@@ -6,4 +6,5 @@ description = "Reading and scaling PNG and JPEG pictures"
 
 [dependencies]
 png = { version = "0.17", default-features = false }
+image-webp = "0.2"
 zune-jpeg = { version = "0.4", default-features = false, features = ["std", "x86"] }

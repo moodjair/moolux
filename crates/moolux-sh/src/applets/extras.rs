@@ -1688,15 +1688,21 @@ pub fn classify_xdg_target(target: &str) -> &'static str {
         || lower.ends_with(".html")
         || lower.ends_with(".htm")
         || lower.ends_with(".svg")
-        || lower.ends_with(".webp")
     {
         return "browser";
     }
     if Path::new(target).is_dir() {
         return "files";
     }
-    if [".png", ".jpg", ".jpeg", ".gif"].iter().any(|ext| lower.ends_with(ext)) {
+    let ends = |all: &[&str]| all.iter().any(|ext| lower.ends_with(ext));
+    if ends(&[".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ppm", ".pgm"]) {
         return "view";
+    }
+    if ends(&[".pdf"]) {
+        return "pdf";
+    }
+    if ends(&[".mp3", ".wav", ".ogg", ".flac", ".sbc", ".mp4", ".mkv", ".webm", ".avi", ".mov"]) {
+        return "play";
     }
     "edit"
 }
@@ -1735,6 +1741,9 @@ mod tests {
         assert_eq!(&pkt[12..25], b"\x07example\x03com\x00");
         assert_eq!(classify_xdg_target("https://example.com"), "browser");
         assert_eq!(classify_xdg_target("/tmp/photo.gif"), "view");
+        assert_eq!(classify_xdg_target("/tmp/photo.webp"), "view");
+        assert_eq!(classify_xdg_target("/tmp/paper.PDF"), "pdf");
+        assert_eq!(classify_xdg_target("/tmp/song.mp3"), "play");
         assert_eq!(classify_xdg_target("/etc/hosts"), "edit");
     }
 }

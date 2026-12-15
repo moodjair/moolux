@@ -14,6 +14,7 @@ mod network;
 mod bluetooth;
 mod editor;
 mod files;
+mod highlight;
 mod find;
 mod logs;
 mod grid;
@@ -53,7 +54,7 @@ fn run() -> Result<(), String> {
         Some("print-dialog") => printdlg::run(&args[1..]),
         Some("term") => term::run(&args[1..]),
         Some("files") => app::run(&mut files::Files::new(args.get(1).map(String::as_str))),
-        Some("edit") => app::run(&mut editor::Editor::new(args.get(1).map(String::as_str))),
+        Some("edit") => app::run(&mut editor::Editors::new(args.get(1).map(String::as_str))),
         Some("calc") => app::run(&mut calc::Calc::default()),
         Some("download-helper") => download::helper(args.get(1).map_or(".", String::as_str)),
         Some("tasks") => app::run(&mut tasks::Tasks::new()),

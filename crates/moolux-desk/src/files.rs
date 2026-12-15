@@ -18,6 +18,7 @@ use crate::{clip, find, ipc};
 
 mod drag;
 mod job;
+mod preview;
 pub use drag::drop_helper;
 
 const TOOL_H: i32 = 44;
@@ -70,6 +71,8 @@ struct Entry {
 enum Do {
     Open,
     OpenWithEditor,
+    /// Another program than the usual one: a `desk` command, or an add-on.
+    OpenWith(&'static str),
     SetBackground(PathBuf),
     OpenTab(PathBuf),
     Go(PathBuf),
@@ -102,6 +105,14 @@ impl Do {
         match self {
             Do::Open => "Open".into(),
             Do::OpenWithEditor => "Open With Text Editor".into(),
+            Do::OpenWith(app) => match *app {
+                "view" => "Open With Image Viewer",
+                "play" => "Open With Media Player",
+                "pdf" => "Open With Document Viewer",
+                "vlc" => "Open With VLC",
+                _ => "Open With OnlyOffice",
+            }
+            .into(),
             Do::SetBackground(_) => "Set as Background".into(),
             Do::OpenTab(_) => "Open in New Tab".into(),
             Do::Go(_) => "Open".into(),
@@ -207,6 +218,8 @@ pub struct Files {
     message: String,
     popup: Option<Popup>,
     properties: Option<Vec<String>>,
+    /// The Quick Look over the window, while it is shown.
+    preview: Option<preview::Preview>,
     /// Paths waiting for a second press before they are destroyed.
     deleting: Vec<PathBuf>,
     shown_sticks: Vec<String>,
@@ -230,7 +243,7 @@ fn base_name(name: &str) -> &str {
     name.rsplit('/').next().unwrap_or(name)
 }
 
-fn human(n: u64) -> String {
+pub fn human(n: u64) -> String {
     match n {
         1 => "1 byte".into(),
         0..=1023 => format!("{} bytes", n),
@@ -400,6 +413,40 @@ pub fn program_for(name: &str) -> &'static str {
     }
 }
 
+/// The add-on a file of this name belongs to, which is used when it is installed.
+fn addon_for(name: &str) -> Option<&'static str> {
+    let ext = extension(name)?.to_ascii_lowercase();
+    if ["doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp"].contains(&ext.as_str()) {
+        Some("onlyoffice")
+    } else if crate::play::is_video(name) {
+        Some("vlc")
+    } else {
+        None
+    }
+}
+
+fn is_addon(app: &str) -> bool {
+    matches!(app, "vlc" | "onlyoffice")
+}
+
+/// What else than the editor can open a file of this name.
+fn others(name: &str) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if moolux_picture::is_image(name) {
+        out.push("view");
+    }
+    if crate::play::is_audio(name) || crate::play::is_video(name) {
+        out.extend(["play", "vlc"]);
+    }
+    if crate::pdf::is_pdf(name) {
+        out.extend(["pdf", "onlyoffice"]);
+    }
+    if addon_for(name) == Some("onlyoffice") {
+        out.push("onlyoffice");
+    }
+    out
+}
+
 /// Names the Files app can unpack (what is inside is then told by its first bytes).
 const ARCHIVES: &[&str] = &[".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tbz", ".tar.zst", ".tzst", ".zip"];
 
@@ -541,6 +588,7 @@ impl Files {
             message: String::new(),
             popup: None,
             properties: None,
+            preview: None,
             deleting: Vec::new(),
             shown_sticks: Self::sticks(),
             finder: None,
@@ -834,6 +882,14 @@ impl Files {
         [Rect { x: self.size.0 - 128, y, w: 20, h: 18 }, Rect { x: self.size.0 - 28, y, w: 20, h: 18 }]
     }
 
+    fn quick_look(&mut self) {
+        let Some(&i) = self.chosen.iter().next() else { return };
+        let Some(e) = self.entries.get(i) else { return };
+        let path = self.dir().join(&e.name);
+        let size = fs::metadata(&path).ok().filter(|m| m.is_file()).map(|m| human(m.len())).unwrap_or_default();
+        self.preview = Some(preview::Preview::new(&path, size, self.size));
+    }
+
     fn set_zoom(&mut self, by: i32) {
         self.zoom = (self.zoom + by).clamp(1, 4);
         self.follow();
@@ -852,6 +908,18 @@ impl Files {
             return;
         }
         let name = e.name.clone();
+        if let Some(addon) = addon_for(&name) {
+            if crate::apps::version(addon).is_some() {
+                if let Err(e) = ipc::open(&["app", addon, &path.to_string_lossy()]) {
+                    self.message = e;
+                }
+                return;
+            }
+            if addon == "onlyoffice" {
+                self.message = "install OnlyOffice from Software to open this".into();
+                return;
+            }
+        }
         let app = match kind {
             Kind::Picture => "view",
             _ if crate::play::is_audio(&name) || crate::play::is_video(&name) => "play",
@@ -991,6 +1059,15 @@ impl Files {
                     }
                 }
             }
+            Do::OpenWith(app) => {
+                for p in paths.iter().filter(|p| p.is_file()) {
+                    let path = p.to_string_lossy();
+                    let sent = if is_addon(app) { ipc::open(&["app", app, &path]) } else { ipc::open(&[app, &path]) };
+                    if let Err(e) = sent {
+                        self.message = e;
+                    }
+                }
+            }
             Do::OpenTab(path) => self.new_tab(path),
             Do::Go(path) => self.go(path, true),
             Do::Copy | Do::Cut => {
@@ -1121,6 +1198,7 @@ impl Files {
             v.push(Some(Do::Terminal));
         } else {
             v.push(Some(Do::OpenWithEditor));
+            v.extend(others(&e.name).into_iter().filter(|a| !is_addon(a) || crate::apps::version(a).is_some()).map(|a| Some(Do::OpenWith(a))));
         }
         if e.kind != Kind::Folder && moolux_picture::is_image(&e.name) {
             v.push(Some(Do::SetBackground(path.clone())));
@@ -1766,6 +1844,9 @@ impl App for Files {
                 }
             }
         }
+        if let Some(look) = &self.preview {
+            look.draw(c);
+        }
         if let Some(lines) = &self.properties {
             let r = Rect { x: w / 2 - 210, y: h / 2 - 120, w: 420, h: 240 };
             c.fill(r.x - 1, r.y - 1, r.w + 2, r.h + 2, ui::BUTTON);
@@ -1837,6 +1918,10 @@ impl App for Files {
     fn key(&mut self, p: Press) {
         let bytes = bytes_for(p.code, p.mods, p.locked, false);
         let (ctrl, shift, alt) = (p.mods & 4 != 0, p.mods & 1 != 0, p.mods & 8 != 0);
+        // Space and Esc close the Quick Look; any other key does its work too.
+        if self.preview.take().is_some() && matches!(p.code, 57 | 1) {
+            return;
+        }
         if self.properties.take().is_some() || (self.popup.take().is_some() && bytes == [0x1b]) {
             return;
         }
@@ -1913,6 +1998,7 @@ impl App for Files {
             return;
         }
         match (p.code, bytes.as_slice()) {
+            (57, _) => self.quick_look(),
             (28, _) | (96, _) => self.act(Do::Open),
             (14, _) => self.up(),
             (60, _) => self.act(Do::Rename),
@@ -1941,7 +2027,7 @@ impl App for Files {
     }
 
     fn click(&mut self, x: i32, y: i32, double: bool) {
-        if self.properties.take().is_some() {
+        if self.preview.take().is_some() || self.properties.take().is_some() {
             return;
         }
         if self.popup.is_some() {
@@ -2115,6 +2201,17 @@ mod tests {
     fn names_are_never_options() {
         let names = ["--directory".to_string(), "-x".to_string(), "a".to_string()];
         assert_eq!(super::archive_operands(&names), ["./--directory", "./-x", "./a"]);
+    }
+
+    #[test]
+    fn files_and_their_programs() {
+        assert_eq!(super::addon_for("a.DOCX"), Some("onlyoffice"));
+        assert_eq!(super::addon_for("film.mkv"), Some("vlc"));
+        assert_eq!(super::addon_for("notes.txt"), None);
+        assert_eq!(super::others("p.webp"), ["view"]);
+        assert_eq!(super::others("s.mp3"), ["play", "vlc"]);
+        assert_eq!(super::others("x.pdf"), ["pdf", "onlyoffice"]);
+        assert!(super::others("notes").is_empty());
     }
 
     #[test]
