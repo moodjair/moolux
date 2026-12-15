@@ -7,9 +7,7 @@
 //! kernel refuses those to a chrooted process, so the bundle is moved over `/` of a private
 //! mount namespace (the initramfs cannot be pivoted away from), as `box` does.
 
-use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::os::fd::IntoRawFd;
 use std::path::Path;
 use std::process::Command;
 
@@ -296,18 +294,16 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         eprintln!("desk: {}: no printing: {}", command, e);
     }
 
-    // A root session's socket is closed to nobody: connect now and pass the connection on.
+    // Expose the Wayland socket via bind-mount for both root and user sessions so GTK3
+    // (Save As / Upload file chooser) can open a second Wayland connection alongside Ozone.
     let socket = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| crate::session::SOCKET.into());
-    let mut passed = None;
     if session_uid == 0 {
-        let fd = UnixStream::connect(&socket).map_err(|e| format!("{}: {}", socket, e))?.into_raw_fd();
-        // SAFETY: let the browser inherit this one descriptor.
-        unsafe { libc::fcntl(fd, libc::F_SETFD, 0) };
-        passed = Some(fd);
-    } else {
-        std::fs::File::create(at("/run/wayland-0")).map_err(|e| e.to_string())?;
-        mount(&socket, &at("/run/wayland-0"), "none", libc::MS_BIND)?;
+        std::os::unix::fs::chown(&socket, None, Some(AUDIO_GROUP))
+            .and_then(|_| std::fs::set_permissions(&socket, std::os::unix::fs::PermissionsExt::from_mode(0o660)))
+            .map_err(|e| format!("{}: {}", socket, e))?;
     }
+    std::fs::File::create(at("/run/wayland-0")).map_err(|e| e.to_string())?;
+    mount(&socket, &at("/run/wayland-0"), "none", libc::MS_BIND)?;
     if browser == Browser::Chrome {
         dir(&at("/opt/google/chrome"))?;
         mount(&format!("{}/chrome", CHROME), &at("/opt/google/chrome"), "none", libc::MS_BIND)?;
@@ -331,13 +327,15 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         .env("PATH", "/usr/bin:/bin")
         .env("LANG", "C.UTF-8")
         .env("XDG_RUNTIME_DIR", "/tmp")
+        .env("XDG_SESSION_TYPE", "wayland")
+        .env("XDG_CURRENT_DESKTOP", "GNOME")
+        .env("XDG_DATA_DIRS", "/usr/share")
+        .env("GDK_BACKEND", "wayland")
+        .env("GTK_USE_PORTAL", "0")
+        .env("WAYLAND_DISPLAY", "/run/wayland-0")
         .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .env("DBUS_SYSTEM_BUS_ADDRESS", "disabled:")
         .env("CUPS_SERVER", moolux_desk::print::cups::SOCKET_IN);
-    match passed {
-        Some(fd) => c.env("WAYLAND_SOCKET", fd.to_string()),
-        None => c.env("WAYLAND_DISPLAY", "/run/wayland-0"),
-    };
     // Use /dev/dri/renderD128 + zwp_linux_dmabuf_v1 when available; keep HTTP cache in RAM (/tmp).
     c.args([
         "--ozone-platform=wayland",

@@ -734,16 +734,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         eprintln!("desk: {}: no printing: {}", app.name, e);
     }
     let socket = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| crate::session::SOCKET.into());
-    let mut passed = None;
     if session_uid == 0 {
-        let fd = UnixStream::connect(&socket).map_err(|e| format!("{}: {}", socket, e))?.into_raw_fd();
-        // SAFETY: let the program inherit this one descriptor.
-        unsafe { libc::fcntl(fd, libc::F_SETFD, 0) };
-        passed = Some(fd);
-    } else {
-        fs::File::create(at("/run/wayland-0")).map_err(|e| e.to_string())?;
-        mount(&socket, &at("/run/wayland-0"), "none", libc::MS_BIND)?;
+        std::os::unix::fs::chown(&socket, None, Some(crate::chromium::AUDIO_GROUP))
+            .and_then(|_| fs::set_permissions(&socket, std::os::unix::fs::PermissionsExt::from_mode(0o660)))
+            .map_err(|e| format!("{}: {}", socket, e))?;
     }
+    fs::File::create(at("/run/wayland-0")).map_err(|e| e.to_string())?;
+    mount(&socket, &at("/run/wayland-0"), "none", libc::MS_BIND)?;
     mount("none", MERGED, "none", libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY)?;
     std::env::set_current_dir(MERGED).map_err(|e| e.to_string())?;
     mount(".", "/", "none", libc::MS_MOVE)?;
@@ -766,14 +763,23 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     let mut c = Command::new(line.first().ok_or("nothing to start")?);
     c.args(&line[1..]);
-    c.env_clear().env("HOME", &home).env("USER", &name).env("LOGNAME", &name).env("PATH", "/usr/local/bin:/usr/bin:/bin").env("LANG", "C.UTF-8").env("XDG_RUNTIME_DIR", "/tmp").env("XDG_SESSION_TYPE", "wayland").env("CUPS_SERVER", moolux_desk::print::cups::SOCKET_IN);
+    c.env_clear()
+        .env("HOME", &home)
+        .env("USER", &name)
+        .env("LOGNAME", &name)
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("LANG", "C.UTF-8")
+        .env("XDG_RUNTIME_DIR", "/tmp")
+        .env("XDG_SESSION_TYPE", "wayland")
+        .env("XDG_CURRENT_DESKTOP", "GNOME")
+        .env("XDG_DATA_DIRS", "/usr/share")
+        .env("GDK_BACKEND", "wayland")
+        .env("GTK_USE_PORTAL", "0")
+        .env("WAYLAND_DISPLAY", "/run/wayland-0")
+        .env("CUPS_SERVER", moolux_desk::print::cups::SOCKET_IN);
     // There is no FUSE: AppImages unpack themselves instead.
     c.env("APPIMAGE_EXTRACT_AND_RUN", "1");
     c.envs(app.env.iter().copied());
-    match passed {
-        Some(fd) => c.env("WAYLAND_SOCKET", fd.to_string()),
-        None => c.env("WAYLAND_DISPLAY", "/run/wayland-0"),
-    };
     Err(format!("{}: {}", app.name, c.exec()))
 }
 
