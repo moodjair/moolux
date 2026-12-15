@@ -73,6 +73,8 @@ enum Do {
     OpenWithEditor,
     /// Another program than the usual one: a `desk` command, or an add-on.
     OpenWith(&'static str),
+    /// A program the ArtCraft Launcher installed: its name and its menu entry.
+    OpenWithEntry(String, PathBuf),
     /// Serve it to phones and computers on the same network.
     Share(PathBuf),
     ConnectServer,
@@ -108,6 +110,7 @@ impl Do {
         match self {
             Do::Open => "Open".into(),
             Do::OpenWithEditor => "Open With Text Editor".into(),
+            Do::OpenWithEntry(name, _) => format!("Open With {}", name),
             Do::Share(_) => "Share on Wi-Fi (QR Code)".into(),
             Do::ConnectServer => "Connect to Server...".into(),
             Do::OpenWith(app) => match *app {
@@ -1130,6 +1133,13 @@ impl Files {
                     }
                 }
             }
+            Do::OpenWithEntry(_, entry) => {
+                for p in paths.iter().filter(|p| p.is_file()) {
+                    if let Err(e) = ipc::open(&["app", "artcraft", "--entry", &entry.to_string_lossy(), &p.to_string_lossy()]) {
+                        self.message = e;
+                    }
+                }
+            }
             Do::OpenTab(path) => self.new_tab(path),
             Do::ConnectServer => self.typing = Typing::Location("sftp://".into()),
             Do::Share(path) => {
@@ -1267,6 +1277,8 @@ impl Files {
         } else {
             v.push(Some(Do::OpenWithEditor));
             v.extend(others(&e.name).into_iter().filter(|a| !is_addon(a) || crate::apps::version(a).is_some()).map(|a| Some(Do::OpenWith(a))));
+            let home = self.home.to_string_lossy().into_owned();
+            v.extend(crate::apps::entries_for_file(&home, &e.name).into_iter().map(|(name, entry)| Some(Do::OpenWithEntry(name, entry))));
         }
         if e.kind != Kind::Folder && moolux_picture::is_image(&e.name) {
             v.push(Some(Do::SetBackground(path.clone())));

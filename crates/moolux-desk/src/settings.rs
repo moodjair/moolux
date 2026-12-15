@@ -614,7 +614,7 @@ impl Settings {
                 }
             }
             "Users" => {
-                let users = moolux_users::all();
+                let users = moolux_users::accounts();
                 let mut x = LEFT;
                 for u in users.iter().take(8) {
                     let label = format!("{}{}", u.name, if moolux_users::is_admin(&u.name) { " *" } else { "" });

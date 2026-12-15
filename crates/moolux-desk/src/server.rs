@@ -1151,7 +1151,7 @@ impl State {
         self.ext.clips.clear();
         (self.menu, self.drag, self.resize, self.held, self.dirty) = (false, None, None, false, true);
         // With only an open root account there is nothing to log in to.
-        let alone = moolux_users::all().len() == 1 && !moolux_users::has_password("root");
+        let alone = moolux_users::accounts().len() == 1 && !moolux_users::has_password("root");
         if !self.boot || alone {
             self.quit = true;
         }
@@ -3252,7 +3252,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
     };
     // Typed at the console, it is the console's root. At boot, ask who is there, unless
     // there is only an open root account.
-    let alone = moolux_users::all().len() == 1 && !moolux_users::has_password("root");
+    let alone = moolux_users::accounts().len() == 1 && !moolux_users::has_password("root");
     if !boot || alone {
         if let Some(root) = moolux_users::lookup("root") {
             state.log_in(root);

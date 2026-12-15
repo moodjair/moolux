@@ -121,6 +121,16 @@ pub(crate) fn user_folder(path: &str, uid: u32, gid: u32) -> Result<(), String> 
     Ok(())
 }
 
+/// In a root session the browser saves to `target` (it runs as nobody and cannot use root's
+/// home). So that the files are found in root's own Downloads, that name leads there; a
+/// Downloads folder (or anything else) that is already there is left alone.
+pub(crate) fn link_downloads(home: &std::path::Path, target: &str) {
+    let link = home.join("Downloads");
+    if std::fs::symlink_metadata(&link).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        let _ = std::os::unix::fs::symlink(target, &link);
+    }
+}
+
 /// Bind a file or folder of the user's onto `to`. It is opened with the user's rights, so
 /// that a link put in its place cannot make root show them something they could not open.
 pub(crate) fn bind_own(from: &str, to: &str, uid: u32, gid: u32) -> Result<(), String> {
@@ -155,6 +165,7 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         // Root's home is closed to nobody.
         dir("/data/downloads")?;
         own("/data/downloads", uid, gid)?;
+        link_downloads(std::path::Path::new("/root"), "/data/downloads");
         "/data/downloads".to_string()
     } else {
         let downloads = format!("{}/Downloads", std::env::var("HOME").map_err(|_| "no HOME".to_string())?);
@@ -360,4 +371,25 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         c.args(["--", u]);
     }
     Err(format!("{}: {}", command, c.exec()))
+}
+
+#[cfg(test)]
+mod downloads_tests {
+    use super::link_downloads;
+
+    #[test]
+    fn roots_downloads_leads_to_where_the_browser_saves_and_nothing_is_replaced() {
+        let home = std::env::temp_dir().join(format!("desk-dl-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        link_downloads(&home, "/data/downloads");
+        assert_eq!(std::fs::read_link(home.join("Downloads")).unwrap().to_str(), Some("/data/downloads"));
+        // A second call, or a folder that is already there, is left as it is.
+        link_downloads(&home, "/elsewhere");
+        assert_eq!(std::fs::read_link(home.join("Downloads")).unwrap().to_str(), Some("/data/downloads"));
+        let other = home.join("other");
+        std::fs::create_dir_all(other.join("Downloads")).unwrap();
+        link_downloads(&other, "/data/downloads");
+        assert!(other.join("Downloads").is_dir() && std::fs::read_link(other.join("Downloads")).is_err());
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

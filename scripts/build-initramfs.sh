@@ -38,6 +38,9 @@ mkdir -p \
     "$ROOTFS_DIR/sys" \
     "$ROOTFS_DIR/tmp"
 
+# Homes live in /data/home (persistent); /home leads there, as programs expect.
+ln -sfn /data/home "$ROOTFS_DIR/home"
+
 cp "$BIN_DIR/init" "$ROOTFS_DIR/init"
 cp "$BIN_DIR/sh" "$ROOTFS_DIR/bin/sh"
 cp "$BIN_DIR/netctl" "$ROOTFS_DIR/bin/netctl"

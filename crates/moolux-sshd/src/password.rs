@@ -90,7 +90,7 @@ pub fn run_login() -> i32 {
         // SAFETY: ignoring a signal installs no handler code.
         unsafe { libc::signal(signal, libc::SIG_IGN) };
     }
-    let several = moolux_users::all().len() > 1;
+    let several = moolux_users::accounts().len() > 1;
     let user = loop {
         let name = if several {
             eprint!("moolux login: ");

@@ -129,6 +129,8 @@ def basic():
             return
         out = vm.run('grep " /media " /proc/self/mountinfo')
         check('/media shares its mounts', 'shared:' in out, out)
+        out = vm.run('ls -ld /home')
+        check('/home leads to the homes in /data', '-> /data/home' in out, out)
         out = vm.run('lsblk')
         check('lsblk shows the disk', 'vda' in out and 'disk' in out and '8M' in out, out)
         out = vm.run('blkid /dev/vda')

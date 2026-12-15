@@ -165,7 +165,7 @@ fn large(c: &mut Canvas, cx: i32, y: i32, text: &str, scale: i32) {
 
 impl Greeter {
     pub fn new() -> Greeter {
-        Greeter { users: users::all(), ..Greeter::default() }
+        Greeter { users: users::accounts(), ..Greeter::default() }
     }
 
     pub fn lock(user: User) -> Greeter {

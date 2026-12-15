@@ -570,13 +570,60 @@ pub fn remove(app: &App) -> Result<(), String> {
 /// The first `Name=` and `Exec=` of a .desktop file's main section. Read with care: the
 /// user can put anything in that folder, and the desktop reads it as root.
 pub fn desktop_file(path: &Path) -> Option<(String, String)> {
+    parse_desktop(&desktop_text(path)?)
+}
+
+fn desktop_text(path: &Path) -> Option<String> {
     let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;
     }
     let mut text = String::new();
     file.take(16 * 1024).read_to_string(&mut text).ok()?;
-    parse_desktop(&text)
+    Some(text)
+}
+
+/// The `MimeType=` list of a .desktop file's main section.
+fn parse_mimes(text: &str) -> Vec<String> {
+    let mut main = false;
+    for line in text.lines() {
+        if line.starts_with('[') {
+            main = line.trim() == "[Desktop Entry]";
+        } else if main {
+            if let Some(v) = line.strip_prefix("MimeType=") {
+                return v.split(';').map(str::trim).filter(|m| !m.is_empty()).map(String::from).collect();
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// The type of a file by its name, for the kinds an installed program is offered for.
+pub fn mime_of(name: &str) -> Option<&'static str> {
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "mp3" | "ogg" | "wav" | "flac" | "m4a" => "audio/x-generic",
+        "mp4" | "mkv" | "webm" | "avi" | "mov" => "video/x-generic",
+        "txt" | "md" => "text/plain",
+        _ => return None,
+    })
+}
+
+/// Whether a program that lists `mimes` takes a file of type `mime` (`image/*` counts).
+pub fn mime_matches(mimes: &[String], mime: &str) -> bool {
+    let group = mime.split('/').next().unwrap_or("");
+    mimes.iter().any(|m| m == mime || m.strip_suffix("/*").is_some_and(|g| g == group))
+}
+
+/// The programs the launcher installed that take the file `name`: their names and entries.
+pub fn entries_for_file(home: &str, name: &str) -> Vec<(String, PathBuf)> {
+    let Some(mime) = mime_of(name) else { return Vec::new() };
+    user_entries(home).into_iter().filter(|(_, path)| desktop_text(path).is_some_and(|t| mime_matches(&parse_mimes(&t), mime))).collect()
 }
 
 fn parse_desktop(text: &str) -> Option<(String, String)> {
@@ -627,21 +674,37 @@ fn words(exec: &str) -> Vec<String> {
     all
 }
 
+/// Whether an `Exec=` line is the launcher itself (it has its own entry): its program with
+/// nothing but options and field codes after it. A line that gives it something to start
+/// (`artcraft-launcher --launch pdfcraft`) is an installed program's.
+fn is_launcher_itself(exec: &str) -> bool {
+    let w = words(exec);
+    w.first().is_some_and(|p| p.rsplit('/').next() == Some("artcraft-launcher")) && w[1..].iter().all(|a| a.starts_with('-') || a.starts_with('%')) && !w[1..].iter().any(|a| a.starts_with("--launch") || a.starts_with("--app") || a.starts_with("--run"))
+}
+
+/// The folders the launcher's entries are in for a session: the user's own, and, in a root
+/// session (whose programs run as nobody, at /data/downloads), the nobody's.
+fn entry_dirs(home: &str) -> Vec<String> {
+    let mut dirs = vec![format!("{}/.local/share/applications", home)];
+    if home == "/root" {
+        dirs.push("/data/downloads/.local/share/applications".into());
+    }
+    dirs
+}
+
 /// What the installed ArtCraft Launcher has put in the user's menu: names and files.
 pub fn user_entries(home: &str) -> Vec<(String, PathBuf)> {
     if version("artcraft").is_none() {
         return Vec::new();
     }
-    let mut found: Vec<(String, PathBuf)> = fs::read_dir(format!("{}/.local/share/applications", home))
+    let mut found: Vec<(String, PathBuf)> = entry_dirs(home)
         .into_iter()
-        .flatten()
-        .flatten()
-        .take(64)
-        .map(|e| e.path())
+        .flat_map(|dir| fs::read_dir(dir).into_iter().flatten().flatten().take(64).map(|e| e.path()).collect::<Vec<_>>())
         .filter(|p| p.extension().is_some_and(|e| e == "desktop"))
-        .filter_map(|p| desktop_file(&p).filter(|(_, exec)| !exec.contains("artcraft-launcher ") && !exec.ends_with("artcraft-launcher")).map(|(name, _)| (name, p)))
+        .filter_map(|p| desktop_file(&p).filter(|(_, exec)| !is_launcher_itself(exec)).map(|(name, _)| (name, p)))
         .collect();
     found.sort();
+    found.dedup_by(|a, b| a.0 == b.0);
     found
 }
 
@@ -769,6 +832,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let file = args.get(2).ok_or("which entry?")?;
             let (_, exec) = desktop_file(Path::new(file)).ok_or_else(|| format!("{}: no program in it", file))?;
             line = words(&exec);
+            // What the entry is to open: the files after it (its %f and %U places).
+            line.extend(args[3..].iter().cloned());
         }
         _ => line.extend(args[1..].iter().cloned()),
     }
@@ -797,6 +862,27 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_launchers_own_entry_is_left_out_of_the_menu() {
+        assert!(is_launcher_itself("/usr/bin/artcraft-launcher"));
+        assert!(is_launcher_itself("artcraft-launcher --no-sandbox %U"));
+        assert!(!is_launcher_itself("artcraft-launcher --launch pdfcraft"));
+        assert!(!is_launcher_itself("/home/u/.local/share/pdfcraft/pdfcraft %U"));
+        assert_eq!(entry_dirs("/data/home/budi"), ["/data/home/budi/.local/share/applications"]);
+        assert_eq!(entry_dirs("/root").len(), 2);
+    }
+
+    #[test]
+    fn a_program_is_offered_for_the_files_it_lists() {
+        let mimes = parse_mimes("[Desktop Entry]\nName=x\nMimeType=application/pdf;image/*;\n[Other]\nMimeType=text/plain;\n");
+        assert_eq!(mimes, ["application/pdf", "image/*"]);
+        assert!(mime_matches(&mimes, mime_of("Report.PDF").unwrap()));
+        assert!(mime_matches(&mimes, mime_of("a.jpg").unwrap()));
+        assert!(!mime_matches(&mimes, mime_of("a.txt").unwrap()));
+        assert_eq!(mime_of("noext"), None);
+        assert_eq!(mime_of("a.unknown"), None);
+    }
 
     #[test]
     fn desktop_entries() {

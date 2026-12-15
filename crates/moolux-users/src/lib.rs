@@ -73,6 +73,17 @@ pub fn all() -> Vec<User> {
     parse(&fs::read_to_string(PASSWD).unwrap_or_default())
 }
 
+/// Whether an account is somebody's: root, or an ordinary user (`adduser` numbers from 1000),
+/// not `nobody` or a service's account that the system keeps for itself.
+pub fn is_person(u: &User) -> bool {
+    u.uid == 0 || (1000..60000).contains(&u.uid)
+}
+
+/// The accounts people log in with: what the login screen and the console ask about.
+pub fn accounts() -> Vec<User> {
+    all().into_iter().filter(is_person).collect()
+}
+
 pub fn lookup(name: &str) -> Option<User> {
     all().into_iter().find(|u| u.name == name)
 }
@@ -381,6 +392,16 @@ pub fn set_password(name: &str, password: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_and_service_accounts_are_not_somebody() {
+        let users = parse("root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/sh\n_apt:x:42:65534::/nonexistent:/usr/sbin/nologin\nbudi:x:1000:1000:budi:/data/home/budi:/bin/sh\n");
+        let people: Vec<&str> = users.iter().filter(|u| is_person(u)).map(|u| u.name.as_str()).collect();
+        assert_eq!(people, ["root", "budi"]);
+        // Only root and nobody (what init writes by default) is the open console, not two accounts.
+        let default = parse("root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/sh\n");
+        assert_eq!(default.iter().filter(|u| is_person(u)).count(), 1);
+    }
 
     #[test]
     fn parsing_and_names() {
