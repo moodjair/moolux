@@ -13,6 +13,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - **Daily update notifier:** the desktop runs `moolux update check --cache` daily and shows a "MooLux Update Available" notification and corner notice that opens Settings → Update.
 - **NUC field-test fixes:** `/home` leads to `/data/home`; root's `~/Downloads` leads to where the browser saves; ArtCraft-installed programs show in the Start Menu of a root session and in Files' Open With; `nobody` is no longer a login account.
 - **Panel clock tools & 3-finger swipe:** countdown timer and stopwatch in the clock popup; a three-finger swipe on the touchpad switches workspaces.
+- **Files split view & properties:** `F3` dual pane with `F6` copy/move between panes, `Alt+Enter` Properties with item count, Copy Path, Make Executable, and used-space bars for drives.
 
 ## [0.8.0] — MooLux CLI (Server & Router Foundation)
 

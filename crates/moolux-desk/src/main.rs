@@ -55,7 +55,7 @@ fn run() -> Result<(), String> {
         Some("cups-bridge") => moolux_desk::print::cups::bridge(args.get(1).map_or(".", String::as_str), args.get(2).map(String::as_str)),
         Some("print-dialog") => printdlg::run(&args[1..]),
         Some("term") => term::run(&args[1..]),
-        Some("files") => app::run(&mut files::Files::new(args.get(1).map(String::as_str))),
+        Some("files") => app::run(&mut files::Dual::new(args.get(1).map(String::as_str))),
         Some("edit") => app::run(&mut editor::Editors::new(args.get(1).map(String::as_str))),
         Some("calc") => app::run(&mut calc::Calc::default()),
         Some("download-helper") => download::helper(args.get(1).map_or(".", String::as_str)),

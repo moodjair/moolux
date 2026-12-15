@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -17,6 +17,8 @@ use crate::ui::{self, Rect};
 use crate::{clip, find, ipc};
 
 mod drag;
+mod dual;
+pub use dual::Dual;
 mod job;
 mod preview;
 pub use drag::drop_helper;
@@ -96,6 +98,10 @@ enum Do {
     NewDocument,
     SelectAll,
     Properties,
+    /// Put the full path of a file or folder on the clipboard.
+    CopyPath(PathBuf),
+    /// Turn the execute bits of a file on or off.
+    ToggleExec(PathBuf),
     Terminal,
     AddBookmark(PathBuf),
     RemoveBookmark(PathBuf),
@@ -139,6 +145,8 @@ impl Do {
             Do::NewDocument => "Create New Document".into(),
             Do::SelectAll => "Select All".into(),
             Do::Properties => "Properties".into(),
+            Do::CopyPath(_) => "Copy Path".into(),
+            Do::ToggleExec(p) => if fs::metadata(p).is_ok_and(|m| m.mode() & 0o111 != 0) { "Make Not Executable" } else { "Make Executable" }.into(),
             Do::Terminal => "Open in Terminal".into(),
             Do::AddBookmark(_) => "Add to Bookmarks".into(),
             Do::RemoveBookmark(_) => "Remove Bookmark".into(),
@@ -421,12 +429,51 @@ fn date(secs: i64) -> String {
 }
 
 fn free_space(path: &Path) -> Option<u64> {
+    space(path).map(|s| s.0)
+}
+
+/// Free and total bytes of the file system a path is on.
+fn space(path: &Path) -> Option<(u64, u64)> {
     let path = std::ffi::CString::new(path.to_str()?).ok()?;
     // SAFETY: statvfs fills the structure for a valid path.
     unsafe {
         let mut s: libc::statvfs = std::mem::zeroed();
-        (libc::statvfs(path.as_ptr(), &mut s) == 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
+        (libc::statvfs(path.as_ptr(), &mut s) == 0).then(|| (s.f_bavail as u64 * s.f_frsize as u64, s.f_blocks as u64 * s.f_frsize as u64))
     }
+}
+
+/// How many of `width` pixels of a drive's bar are used.
+fn used_width(free: u64, total: u64, width: i32) -> i32 {
+    if total == 0 {
+        return 0;
+    }
+    ((total.saturating_sub(free) as f64 / total as f64) * width as f64).round() as i32
+}
+
+/// The permissions with the execute bits turned off when any is on; else on wherever the
+/// file can be read.
+fn toggled_exec(mode: u32) -> u32 {
+    if mode & 0o111 != 0 {
+        mode & !0o111
+    } else {
+        mode | ((mode & 0o444) >> 2)
+    }
+}
+
+/// How many things a tree holds, stopping early like `tree_size`.
+fn tree_count(path: &Path, left: &mut u32) -> u64 {
+    let mut n = 0;
+    for e in fs::read_dir(path).into_iter().flatten().flatten() {
+        if *left == 0 {
+            break;
+        }
+        *left -= 1;
+        n += 1;
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            n += tree_count(&e.path(), left);
+        }
+    }
+    n
 }
 
 
@@ -1235,6 +1282,17 @@ impl Files {
             }
             Do::Eject(path) => self.eject(&path),
             Do::Properties => self.show_properties(paths.first().cloned().unwrap_or_else(|| self.dir())),
+            Do::CopyPath(p) => {
+                crate::clip::copy(&p.to_string_lossy());
+                self.message = "path copied".into();
+            }
+            Do::ToggleExec(p) => {
+                self.message = match fs::metadata(&p).and_then(|m| fs::set_permissions(&p, fs::Permissions::from_mode(toggled_exec(m.mode() & 0o7777)))) {
+                    Ok(()) => "permissions changed".into(),
+                    Err(e) => e.to_string(),
+                };
+                self.reload();
+            }
         }
     }
 
@@ -1257,11 +1315,15 @@ impl Files {
             format!("Type:      {}", kind),
             format!("Location:  {}", path.parent().map_or("/".into(), |p| p.display().to_string())),
             format!("Size:      {}{}", human(size), if left == 0 { " or more" } else { "" }),
+            if m.is_dir() { format!("Items:     {}", tree_count(&path, &mut 20_000)) } else { String::new() },
             format!("Modified:  {}", date(m.mtime())),
             format!("Owner:     {}", owner(m.uid())),
             format!("Rights:    {:o}", m.mode() & 0o7777),
             format!("Free:      {}", free_space(&path).map_or("?".into(), human)),
         ]);
+        if let Some(lines) = self.properties.as_mut() {
+            lines.retain(|l| !l.is_empty());
+        }
     }
 
     fn item_menu(&self, i: usize) -> Vec<Option<Do>> {
@@ -1289,9 +1351,11 @@ impl Files {
         v.push(Some(Do::Compress));
         v.push(Some(Do::CompressZip));
         v.push(Some(Do::Share(path.clone())));
-        v.extend([None, Some(Do::Cut), Some(Do::Copy), None, Some(Do::Rename), Some(Do::Trash), Some(Do::Delete), None]);
+        v.extend([None, Some(Do::Cut), Some(Do::Copy), Some(Do::CopyPath(path.clone())), None, Some(Do::Rename), Some(Do::Trash), Some(Do::Delete), None]);
         if e.kind == Kind::Folder {
             v.push(Some(Do::AddBookmark(path)));
+        } else {
+            v.push(Some(Do::ToggleExec(path)));
         }
         v.push(Some(Do::Properties));
         v
@@ -1300,7 +1364,7 @@ impl Files {
     fn background_menu(&self) -> Vec<Option<Do>> {
         let mut v = vec![Some(Do::NewFolder), Some(Do::NewDocument), None, Some(Do::Paste), Some(Do::SelectAll), None, Some(Do::Terminal), Some(Do::AddBookmark(self.dir())), None];
         v.extend([Sort::Name, Sort::Size, Sort::Type, Sort::Modified].map(|s| Some(Do::SortBy(s))));
-        v.extend([Some(Do::Hidden), Some(Do::ConnectServer), None, Some(Do::Properties)]);
+        v.extend([Some(Do::Hidden), Some(Do::ConnectServer), None, Some(Do::CopyPath(self.dir())), Some(Do::Properties)]);
         if self.in_trash() {
             v.push(Some(Do::EmptyTrash));
         }
@@ -1797,6 +1861,15 @@ impl App for Files {
                     }
                     let room = if matches!(row, Side::Stick(_)) { SIDE - 72 } else { SIDE - 50 };
                     c.text(40, y + 4, &ui::clip(&label, (room / gw) as usize), ui::TEXT);
+                    // How full a drive is: a thin bar under its name.
+                    if matches!(row, Side::Stick(_)) || path == Path::new("/") {
+                        if let Some((free, total)) = space(&path) {
+                            let width = SIDE - 62;
+                            c.fill(40, y + SIDE_ROW - 4, width, 2, ui::BORDER);
+                            let used = used_width(free, total, width);
+                            c.fill(40, y + SIDE_ROW - 4, used, 2, if used * 10 > width * 9 { ui::WARN } else { ui::DIM });
+                        }
+                    }
                     if matches!(row, Side::Stick(_)) {
                         // Eject: a triangle on a bar.
                         let ex = SIDE - 24;
@@ -2096,6 +2169,7 @@ impl App for Files {
         }
         match (p.code, bytes.as_slice()) {
             (57, _) => self.quick_look(),
+            (28, _) | (96, _) if alt => self.act(Do::Properties),
             (28, _) | (96, _) => self.act(Do::Open),
             (14, _) => self.up(),
             (60, _) => self.act(Do::Rename),
@@ -2298,6 +2372,29 @@ impl App for Files {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn drive_bars_and_execute_bits() {
+        assert_eq!(used_width(25, 100, 100), 75);
+        assert_eq!(used_width(0, 100, 50), 50);
+        assert_eq!(used_width(10, 0, 50), 0);
+        assert_eq!(toggled_exec(0o644), 0o755);
+        assert_eq!(toggled_exec(0o600), 0o700);
+        assert_eq!(toggled_exec(0o755), 0o644);
+        assert_eq!(toggled_exec(0o100), 0o000);
+    }
+
+    #[test]
+    fn a_folder_is_counted_through() {
+        let base = std::env::temp_dir().join(format!("desk-count-{}", std::process::id()));
+        fs::create_dir_all(base.join("sub/deep")).unwrap();
+        fs::write(base.join("a"), "x").unwrap();
+        fs::write(base.join("sub/b"), "y").unwrap();
+        // a, sub, sub/b, sub/deep
+        assert_eq!(tree_count(&base, &mut 100), 4);
+        assert_eq!(tree_count(&base, &mut 2), 2);
+        let _ = fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn names_are_never_options() {

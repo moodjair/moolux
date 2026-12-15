@@ -276,7 +276,7 @@
   - *(Already done in `moolux-net` & `moolux-os`: `netctl wg export-qr <name|path.conf>` in `wg.rs` and `moolux live-usb /dev/sdX --iso MOOLUX.iso` in `usb.rs`.)*
   - Add Settings → Network **Export QR** button in `moolux-desk`.
 
-- [ ] **[Q-49] Nemo-Class File Manager Upgrades (`desk files` in `moolux-desk`)**
+- [x] **[Q-49] Nemo-Class File Manager Upgrades (`desk files` in `moolux-desk`)**
   - Multi-tab (`Ctrl+T`) and side-by-side **Split View (`F3`)** dual-pane mode.
   - Clickable breadcrumb path bar (`Ctrl+L` editable path) and instant recursive search/filter (`Ctrl+F`).
   - **Grid vs List/Details View** toggle with sortable columns (Name, Size, Modified, Type).
