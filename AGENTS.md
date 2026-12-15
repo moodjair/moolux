@@ -28,7 +28,7 @@ Read these before making changes:
   - `scripts/run-qemu.sh` — Boots `build/bzImage` + `build/initramfs.cpio.gz` in `qemu-system-x86_64`.
 
 ## Active Queue & Roadmap
-See [TODO.md](./TODO.md) for the active `[Q-01]`–`[Q-48]` engineering queue and release milestones.
+See [TODO.md](./TODO.md) for the active `[Q-01]`–`[Q-62]` engineering queue and release milestones.
 
 ## Verification & Git Standard
 - Run `./tests/run.sh` (unit, host terminal, QEMU and ISO tests) before committing.

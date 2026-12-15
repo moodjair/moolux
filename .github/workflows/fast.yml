@@ -1,0 +1,44 @@
+name: Fast checks
+# A few minutes: the unit tests and the dependency audit. The long QEMU and ISO tests stay in
+# ci.yml (started by hand) and in tests/run.sh before each push.
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add x86_64-unknown-linux-musl
+      - name: Unit tests
+        run: cargo test --workspace --no-fail-fast --target x86_64-unknown-linux-musl
+      - name: Clippy (errors only; the style lints are not enforced yet)
+        run: |
+          rustup component add clippy
+          cargo clippy --workspace --target x86_64-unknown-linux-musl -- -A clippy::all -D clippy::correctness
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories licenses
+  sbom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/make-sbom.py > sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json

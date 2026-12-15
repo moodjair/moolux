@@ -73,3 +73,42 @@ Kernel boots (bzImage + initramfs)
 # Run workspace unit + host + QEMU tests
 ./tests/run.sh
 ```
+
+---
+
+## 5. Editions and the Core / Add-on Boundary
+
+| | **MooLux CLI** | **MooLux** (GUI) |
+| :--- | :--- | :--- |
+| Initramfs | `build/initramfs.cpio.gz` | `build/initramfs-gui.cpio.gz` (adds `desk`, fonts, wallpapers) |
+| Console | `moolux-sh` login on the serial/VT console | Wayland desktop (`desk`) with a graphical login |
+| Kernel | `virt` (VMs, servers) or `lts` (hardware, firmware, modules) | `lts` |
+
+**Core OS** is everything in the initramfs: static `x86_64-unknown-linux-musl` Rust binaries, no shared libraries, no C code of our own. **Add-ons** are optional programs that are not pure Rust and are never part of the core image. They are installed on demand into `/data` and run apart from the core:
+
+- **Debian overlay** (`/data/apps/root`, `crates/moolux-desk/src/apps.rs`): glibc programs (VLC, Firefox, OnlyOffice, VS Code, ArtCraft...) run in a chroot made from a read-only Debian image with a writable overlay. `/dev`, the Wayland socket and the user's home are bound in; they run as the session user. Because it is a real glibc system, musl versus glibc is not what makes them slow or fast.
+- **Chromium / Chrome** (`chromium.rs`): the same idea with its own root, a private `/run`, a print bridge (`print::cups`) and the download folder bound to the user's Downloads.
+- **Servo browser** (`crates/moolux-browser`, not in the workspace because it needs glibc and a C toolchain; `scripts/build-browser.sh` builds it in Docker).
+
+## 6. Desktop (`moolux-desk`)
+
+`desk` is one binary with many roles, chosen by its first argument: the compositor (`desk` / `desk --boot`), and each application (`desk files`, `term`, `edit`, `settings`, ...), all the same program started again as the session user.
+
+- **Compositor** (`server.rs` and `server/*`): a Wayland server over DRM/KMS dumb buffers (software compositing; `linux-dmabuf` buffers from clients are copied). `State` holds windows, popups, the panel and the Classic/Modern layouts. Features that grow it live in `server/` modules (`workspace`, `clocktools`, `updatenote`, `privacy`, `keyleds`...), each with an `impl State` block and its field in `Ext` (`server/proto.rs`).
+- **Applications** implement the `App` trait of `app.rs` (size, draw, key, click, ...) and are drawn by `Canvas` into shared-memory buffers; `app::run` is their event loop. Windows that can be resized keep their size in `.desk.conf` (`winsize.rs`).
+- **IPC**: each session has `desk.sock`; `ipc.rs` lets any program ask the desktop to open a window, show a notification, or power off.
+- **Theme and scaling**: the interface is drawn with the dark palette's colours; `theme::map` turns each into the chosen theme's colour (Dark, Light, Auto, Contrast) and accent. Text is a proportional TTF rasterised at 100/125/150/200 % (`canvas.rs`), a bitmap monospace for terminal and editor. Settings are plain `key=value` lines in `~/.desk.conf` (user) and `/etc/desk.conf` (system).
+- **Input**: `input.rs` reads evdev; `input/touchpad.rs` turns raw touchpad reports into pointer, tap, scroll and three-finger swipe events.
+
+## 7. Applications and Packages (three tiers)
+
+1. **Native, static (`moolux pkg`)**: signed index (`pkg_index.rs`), single static binaries installed to `/data/bin`. Each is pinned by SHA-256 and the index by Ed25519.
+2. **Desktop runtimes (`desk addon`, the Software store)**: Debian-overlay and Chromium add-ons above, pinned by SHA-256 in `apps.rs`.
+3. **Containers (`moolux box`)**: namespaces and `pivot_root`, for server-style workloads.
+
+## 8. Kernel, Updates and Rollback
+
+- The kernel is Alpine's (`virt` or `lts`), with its modules and firmware copied into the initramfs by `scripts/fetch-kernel.sh` / `build-initramfs.sh`.
+- Installed systems have two slots (`moolux.slot=a|b` on the kernel command line, one kernel + initramfs per slot). `moolux update apply` writes the other slot from a **signed bundle** (Ed25519 over the bundle's SHA-256; the public key is baked into the image), flips the default, and reboots once.
+- On the first boot of a new slot, `moolux confirm` (run by init after the health checks of `moolux-health`) marks it good. If the new slot does not confirm before the hardware watchdog bites, GRUB boots the previous slot again.
+- `moolux update check --cache` (run daily by the desktop) leaves its finding in `/run/moolux.update`; the desktop shows a notice. Frugal (folder) installs next to another OS do not have slots yet, so they cannot update this way (see `TODO.md`).

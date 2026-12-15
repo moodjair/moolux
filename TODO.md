@@ -380,16 +380,16 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 
 ### 3. Hardening Fixes in Backup Crypto & Build Permissions
 - **Tasks:**
-  - [ ] **`crates/moolux-os/src/crypt.rs`**:
+  - [x] **`crates/moolux-os/src/crypt.rs`**:
     - Loop `libc::getrandom` on `EINTR` and short reads (match the pattern already used in `crates/moolux-web/src/session.rs`).
     - Zeroize Argon2id derived key bytes on drop (use `zeroize` crate or explicit volatile zeroing).
-  - [ ] **`scripts/build-initramfs.sh`**:
+  - [x] **`scripts/build-initramfs.sh`**:
     - Add missing `chmod 0755 "$ROOTFS_DIR/bin/sound"` (currently inherits host umask, producing `0775` group-writable binary in initramfs).
-  - [ ] **`crates/moolux-init/src/main.rs` (line 449)**:
+  - [x] **`crates/moolux-init/src/main.rs` (line 449)**:
     - Spawn `/bin/bt daemon` via `oom_score(&mut command("/bin/bt"), OOM_HELPER)` instead of raw `Command::new("/bin/bt")` so `bt daemon` does not inherit PID 1's `oom_score_adj = -1000`.
-  - [ ] **`scripts/push-update.sh`**:
+  - [x] **`scripts/push-update.sh`**:
     - Derive the bundle and initramfs filename from `EDITION` (`gui` vs `cli`) and `KERNEL_FLAVOR` (`lts` vs `virt` `-vm`) instead of hardcoding `moolux-$(cat VERSION).bundle` and `build/lts/initramfs-gui.cpio.gz`.
-  - [ ] **`tests/qemu.py` (`sound`, line 1245)**:
+  - [x] **`tests/qemu.py` (`sound`, line 1245)**:
     - Increase `bt audio-test /tmp/buds.sbc 5` duration (e.g. to `7`–`8` seconds) so preceding serial commands do not consume ~4.74s of the 5s window and cause `the rest of the file came out of the speakers` (`seconds: 5.74` > `5.5`) to flake.
   - [ ] **Audit `.unwrap()` / `.expect()` in production daemon code:**
     - Release builds use `panic = "abort"`. Audit non-test `.unwrap()` calls across `moolux-sshd` (152), `moolux-os` (160), `moolux-bt` (120), `moolux-desk` (219), `moolux-web` (70), and `moolux-sh` (278), converting fallible runtime paths to explicit error handling.
@@ -413,25 +413,25 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 ### 1. Update Core Architecture & Handoff Documentation
 - **Context:** `ARCHITECTURE.md` and `AGENTS.md` still describe v0.8.0 CLI / Phase 4, lagging behind the 18-crate OS + Wayland GUI + Bluetooth + Web Admin reality.
 - **Tasks:**
-  - [ ] Rewrite `ARCHITECTURE.md` to document the actual system:
+  - [x] Rewrite `ARCHITECTURE.md` to document the actual system:
     - Two editions (`MooLux CLI` vs `MooLux` GUI) and strict boundary between **Core OS (100% pure-Rust static musl)** and **Optional Add-ons (Debian overlay / Servo / Alpine runtime)**.
     - Full crate dependency map (all 18 crates).
     - **GUI & Theme Architecture** (compositor, IPC protocol, theming/token system, font & scaling pipeline, rendering backend).
     - **App & Package Architecture** (3-tier model: native static `pkg`, sandboxed desktop runtimes, OCI containers).
     - **Kernel, Driver, Firmware & A/B Update Architecture** (including watchdog & rollback contract).
-  - [ ] Refresh `AGENTS.md` and bump `VERSION` / release tagging scheme cleanly.
+  - [x] Refresh `AGENTS.md` and bump `VERSION` / release tagging scheme cleanly.
 
 ### 2. Workspace Consolidation & CI Automation
 - **Tasks:**
   - [ ] Centralize shared crate versions under `[workspace.dependencies]` in root `Cargo.toml` (eliminate duplicate major versions like `sha2 0.10` + `0.11`).
-  - [ ] Evaluate `rsa 0.9` in `moolux-os` (`RUSTSEC-2023-0071`; document verification-only usage or track upgrade).
+  - [x] *(2026-12-15: `rsa` is only used in `apk.rs` to verify Alpine package signatures with a public key (`VerifyingKey`), which does not touch the private-key operation of RUSTSEC-2023-0071; recorded in `deny.toml`.)* Evaluate `rsa 0.9` in `moolux-os` (`RUSTSEC-2023-0071`; document verification-only usage or track upgrade).
   - [ ] Split monolithic source files (>2,000 LOC) into cohesive submodules when touching them:
     - `crates/moolux-sh/src/applets/awk.rs` (3,392 LOC)
     - `crates/moolux-sh/src/shell.rs` (3,179 LOC)
     - `crates/moolux-desk/src/server.rs` (2,676 LOC)
     - `crates/moolux-desk/src/files.rs` (2,113 LOC)
-  - [ ] Enable lightweight **automatic CI on push / PR** in `.github/workflows/ci.yml` (fast job: `cargo clippy`, `cargo test --workspace --target x86_64-unknown-linux-musl`, `cargo-deny` for license & RUSTSEC advisory checks), keeping heavy full QEMU/ISO runs as `workflow_dispatch` or nightly.
-  - [ ] Add a **Binary & ISO Size Budget Guard** in CI (fail or warn if initramfs/ISO regresses significantly beyond the ~39 MB CLI / ~66 MB GUI footprint) and generate a release **SBOM** (`CycloneDX` / `SPDX`).
+  - [x] *(2026-12-15: `.github/workflows/fast.yml` runs unit tests, clippy correctness lints, cargo-deny (`deny.toml`) on push to main and on PRs; `ci.yml` stays manual.)* Enable lightweight **automatic CI on push / PR** in `.github/workflows/ci.yml` (fast job: `cargo clippy`, `cargo test --workspace --target x86_64-unknown-linux-musl`, `cargo-deny` for license & RUSTSEC advisory checks), keeping heavy full QEMU/ISO runs as `workflow_dispatch` or nightly.
+  - [x] *(2026-12-15: `scripts/size-budget.sh` (CLI 45 MiB, GUI 160 MiB with lts firmware, ISO 400 MiB; overridable) and `scripts/make-sbom.py` (CycloneDX 1.5 from Cargo.lock, 406 components, uploaded by fast.yml).)* Add a **Binary & ISO Size Budget Guard** in CI (fail or warn if initramfs/ISO regresses significantly beyond the ~39 MB CLI / ~66 MB GUI footprint) and generate a release **SBOM** (`CycloneDX` / `SPDX`).
 
 ---
 
