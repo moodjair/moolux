@@ -26,6 +26,8 @@ const USER: usize = 1;
 const PASS: usize = 2;
 const PASS2: usize = 3;
 const CONFIRM: usize = 4;
+const PASSPHRASE: usize = 5;
+const PASSPHRASE2: usize = 6;
 
 /// A disk that could be installed on, or the reason it cannot be.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,9 +103,31 @@ pub fn check_answers(host: &str, user: &str, pass: &str, again: &str) -> Result<
     Ok(())
 }
 
-/// What `moolux install` is run with (the password goes through its standard input).
-pub fn install_args(device: &str, host: &str, user: &str) -> Vec<String> {
-    ["install", device, "--yes", "--hostname", host, "--user", user, "--password-stdin"].iter().map(|s| s.to_string()).collect()
+/// The passphrase of an encrypted installation, when one is asked for.
+pub fn check_passphrase(encrypt: bool, pass: &str, again: &str) -> Result<(), String> {
+    if !encrypt {
+        return Ok(());
+    }
+    if pass.chars().count() < moolux_users::MIN_PASSWORD {
+        return Err(format!("the passphrase needs {} characters or more", moolux_users::MIN_PASSWORD));
+    }
+    if pass != again {
+        return Err("the two passphrases are not the same".into());
+    }
+    Ok(())
+}
+
+/// What `moolux install` is run with. The password goes through its standard input, and
+/// after it, on a line of its own, the passphrase of an encrypted installation.
+pub fn install_args(device: &str, host: &str, user: &str, alongside: bool, encrypt: bool) -> Vec<String> {
+    let mut args: Vec<String> = ["install", device, "--yes", "--hostname", host, "--user", user, "--password-stdin"].iter().map(|s| s.to_string()).collect();
+    if alongside {
+        args.push("--alongside".into());
+    }
+    if encrypt {
+        args.extend(["--encrypt".into(), "--passphrase-stdin".into()]);
+    }
+    args
 }
 
 /// A progress line of `moolux install`: how far along, in percent, and what to show.
@@ -139,6 +163,8 @@ enum Do {
     Rescan,
     Next,
     Back,
+    Alongside,
+    Encrypt,
     Network,
     Erase,
     Restart,
@@ -154,8 +180,12 @@ pub struct Installer {
     page: usize,
     disks: Vec<Candidate>,
     chosen: Option<usize>,
-    fields: [String; 5],
+    fields: [String; 7],
     focus: Option<usize>,
+    /// Keep what is on the disk and use its free space, instead of erasing it.
+    alongside: bool,
+    /// Encrypt the personal data with a passphrase asked at every start.
+    encrypt: bool,
     message: String,
     log: Vec<String>,
     percent: u32,
@@ -182,8 +212,10 @@ impl Installer {
             page: 0,
             disks: if live { scan() } else { Vec::new() },
             chosen: None,
-            fields: [fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).unwrap_or_default(), String::new(), String::new(), String::new(), String::new()],
+            fields: [fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).unwrap_or_default(), String::new(), String::new(), String::new(), String::new(), String::new(), String::new()],
             focus: None,
+            alongside: false,
+            encrypt: false,
             message: String::new(),
             log: Vec::new(),
             percent: 0,
@@ -221,7 +253,11 @@ impl Installer {
         match self.page {
             0 => {
                 text(&mut out, 16, "Where should MooLux be installed?", ui::TEXT);
-                text(&mut out, 38, "EVERYTHING on the disk you choose will be ERASED.", ui::WARN);
+                if self.alongside {
+                    text(&mut out, 38, "MooLux is added in the free space; what is on the disk is kept.", ui::NOTE);
+                } else {
+                    text(&mut out, 38, "EVERYTHING on the disk you choose will be ERASED.", ui::WARN);
+                }
                 if self.disks.is_empty() {
                     text(&mut out, 74, "No disk found.", ui::DIM);
                 }
@@ -243,6 +279,8 @@ impl Installer {
                         text(&mut out, 244 + k as i32 * 18, &format!("   {}", c), ui::NOTE);
                     }
                 }
+                let label = if self.alongside { "[x] Install alongside the systems on the disk (needs free space)" } else { "[ ] Install alongside the systems on the disk (needs free space)" };
+                out.push((Rect { x: 16, y: nav_y - 36, w: 470, h: 24 }, Widget::Button(label.into(), Do::Alongside, ui::BUTTON)));
                 out.push((Rect { x: 16, y: nav_y, w: 110, h: 24 }, Widget::Button("Rescan".into(), Do::Rescan, ui::BUTTON)));
                 if self.chosen.is_some() {
                     out.push((Rect { x: W - 126, y: nav_y, w: 110, h: 24 }, Widget::Button("Next".into(), Do::Next, ui::ACCENT)));
@@ -256,6 +294,13 @@ impl Installer {
                 field(&mut out, 160, "Password again", PASS2, true);
                 text(&mut out, 198, "The user may administer the computer (sudo).", ui::DIM);
                 text(&mut out, 216, "There is no other account and no password for root.", ui::DIM);
+                let label = if self.encrypt { "[x] Encrypt personal data" } else { "[ ] Encrypt personal data" };
+                out.push((Rect { x: 16, y: 244, w: 260, h: 24 }, Widget::Button(label.into(), Do::Encrypt, ui::BUTTON)));
+                if self.encrypt {
+                    field(&mut out, 280, "Passphrase", PASSPHRASE, true);
+                    field(&mut out, 316, "Passphrase again", PASSPHRASE2, true);
+                    text(&mut out, 344, "Asked at every start. Lost, the data cannot be read again.", ui::WARN);
+                }
             }
             2 => {
                 text(&mut out, 16, "WiFi (optional)", ui::TEXT);
@@ -273,15 +318,26 @@ impl Installer {
                 text(&mut out, 44, &format!("Disk       : {} {} {}", name, d.map_or(String::new(), |d| disks::human(d.bytes)), d.map_or("", |d| d.model.as_str())), ui::TEXT);
                 text(&mut out, 62, &format!("Computer   : {}", self.fields[HOST]), ui::TEXT);
                 text(&mut out, 80, &format!("First user : {}", self.fields[USER]), ui::TEXT);
-                text(&mut out, 114, &format!("ALL DATA ON {} WILL BE ERASED and cannot be recovered.", name.to_uppercase()), ui::WARN);
-                if let Some(d) = d {
-                    for (k, c) in d.contents.iter().take(4).enumerate() {
-                        text(&mut out, 136 + k as i32 * 18, &format!("   lost: {}", c), ui::NOTE);
+                text(&mut out, 98, &format!("Encrypted  : {}", if self.encrypt { "yes, with the passphrase" } else { "no" }), ui::TEXT);
+                if self.alongside {
+                    text(&mut out, 126, &format!("What is on {} is kept; the partition table gets MooLux's", name), ui::WARN);
+                    text(&mut out, 144, "partitions in the free space. Back up what matters first.", ui::WARN);
+                    if let Some(d) = d {
+                        for (k, c) in d.contents.iter().take(4).enumerate() {
+                            text(&mut out, 168 + k as i32 * 18, &format!("   kept: {}", c), ui::NOTE);
+                        }
+                    }
+                } else {
+                    text(&mut out, 126, &format!("ALL DATA ON {} WILL BE ERASED and cannot be recovered.", name.to_uppercase()), ui::WARN);
+                    if let Some(d) = d {
+                        for (k, c) in d.contents.iter().take(4).enumerate() {
+                            text(&mut out, 148 + k as i32 * 18, &format!("   lost: {}", c), ui::NOTE);
+                        }
                     }
                 }
                 field(&mut out, 232, &format!("Type {} to confirm", name), CONFIRM, false);
                 let ok = self.fields[CONFIRM].trim() == name;
-                out.push((Rect { x: 16, y: 270, w: 260, h: 28 }, Widget::Button(format!("Erase {} and install", name), Do::Erase, if self.armed { ui::WARN } else if ok { ui::WARN } else { ui::BAR })));
+                out.push((Rect { x: 16, y: 270, w: 260, h: 28 }, Widget::Button(if self.alongside { format!("Install alongside on {}", name) } else { format!("Erase {} and install", name) }, Do::Erase, if self.armed { ui::WARN } else if ok { ui::WARN } else { ui::BAR })));
             }
             _ => {
                 let title = match self.run {
@@ -333,7 +389,7 @@ impl Installer {
                 self.wifi = wifi_status();
             }
             Do::Next => match self.page {
-                1 => match check_answers(self.fields[HOST].trim(), self.fields[USER].trim(), &self.fields[PASS], &self.fields[PASS2]) {
+                1 => match check_answers(self.fields[HOST].trim(), self.fields[USER].trim(), &self.fields[PASS], &self.fields[PASS2]).and_then(|()| check_passphrase(self.encrypt, &self.fields[PASSPHRASE], &self.fields[PASSPHRASE2])) {
                     Ok(()) => {
                         self.wifi = wifi_status();
                         self.page = 2;
@@ -354,6 +410,14 @@ impl Installer {
                     self.page = self.page.saturating_sub(1);
                 }
             }
+            Do::Alongside => self.alongside = !self.alongside,
+            Do::Encrypt => {
+                self.encrypt = !self.encrypt;
+                if !self.encrypt {
+                    self.fields[PASSPHRASE].clear();
+                    self.fields[PASSPHRASE2].clear();
+                }
+            }
             Do::Network => {
                 if let Err(e) = ipc::open(&["network"]) {
                     self.message = e;
@@ -372,7 +436,7 @@ impl Installer {
                 }
                 if !self.armed {
                     self.armed = true;
-                    self.message = format!("press again: {} is erased now", d.name);
+                    self.message = if self.alongside { format!("press again: {} gets its partition table changed now", d.name) } else { format!("press again: {} is erased now", d.name) };
                     return;
                 }
                 self.start(&d);
@@ -382,8 +446,9 @@ impl Installer {
 
     /// Run the installer, with its answers; output comes back through a channel.
     fn start(&mut self, d: &Candidate) {
-        let args = install_args(&format!("/dev/{}", d.name), self.fields[HOST].trim(), self.fields[USER].trim());
+        let args = install_args(&format!("/dev/{}", d.name), self.fields[HOST].trim(), self.fields[USER].trim(), self.alongside, self.encrypt);
         let password = self.fields[PASS].clone();
+        let passphrase = self.encrypt.then(|| self.fields[PASSPHRASE].clone());
         let (tx, rx) = channel();
         self.news = Some(rx);
         (self.page, self.run, self.percent, self.log) = (4, Run::Running, 0, vec!["starting".into()]);
@@ -395,6 +460,9 @@ impl Installer {
             };
             if let Some(mut pipe) = child.stdin.take() {
                 let _ = writeln!(pipe, "{}", password);
+                if let Some(p) = passphrase {
+                    let _ = writeln!(pipe, "{}", p);
+                }
             }
             let mut readers = Vec::new();
             for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)].into_iter().flatten() {
@@ -557,9 +625,16 @@ mod tests {
 
     #[test]
     fn the_command_never_carries_the_password() {
-        let args = install_args("/dev/sda", "kantor", "budi");
+        let args = install_args("/dev/sda", "kantor", "budi", false, false);
         assert_eq!(args, ["install", "/dev/sda", "--yes", "--hostname", "kantor", "--user", "budi", "--password-stdin"]);
         assert!(args.iter().all(|a| !a.contains("rahasia")));
+        // The options are flags only: the passphrase too comes through standard input.
+        let more = install_args("/dev/sda", "kantor", "budi", true, true);
+        assert_eq!(more[8..], ["--alongside", "--encrypt", "--passphrase-stdin"]);
+        assert!(check_passphrase(false, "", "x").is_ok());
+        assert!(check_passphrase(true, "pendek", "pendek").unwrap_err().contains("characters"));
+        assert!(check_passphrase(true, "kalimat-panjang", "kalimat-panjang!").unwrap_err().contains("not the same"));
+        assert!(check_passphrase(true, "kalimat-panjang", "kalimat-panjang").is_ok());
     }
 
     #[test]

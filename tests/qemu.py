@@ -916,6 +916,9 @@ def install():
         check('a bad user name is refused before the disk is touched', 'user name' in out and 'ERASED' not in out, out)
         out = vm.run("echo pendek | moolux install /dev/vdb --yes --user budi --password-stdin", 60)
         check('a short password is refused', 'characters or more' in out, out)
+        # The guided installer sends the password, then the passphrase, on separate lines.
+        out = vm.run("printf 'rahasia-123\\npendek\\n' | moolux install /dev/vdb --yes --user budi --password-stdin --encrypt --passphrase-stdin", 60)
+        check('a short passphrase is refused before the disk is touched', 'the passphrase needs' in out and 'ERASED' not in out, out)
         out = vm.run("echo 'rahasia-123' | moolux install /dev/vdb --yes --hostname kantor-dua --user budi --password-stdin", 240)
         check('installs with the first account', '[install] account budi' in out and '[install] done' in out, out)
         vm.poweroff()
