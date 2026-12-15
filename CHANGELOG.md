@@ -12,6 +12,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - **First-boot Welcome wizard & i18n:** `desk welcome` (language ID/EN, keyboard, WiFi, layout, theme, Try or Install), shown once per user, with a `lang=id|en` string table in `moolux-desk`.
 - **Daily update notifier:** the desktop runs `moolux update check --cache` daily and shows a "MooLux Update Available" notification and corner notice that opens Settings → Update.
 - **NUC field-test fixes:** `/home` leads to `/data/home`; root's `~/Downloads` leads to where the browser saves; ArtCraft-installed programs show in the Start Menu of a root session and in Files' Open With; `nobody` is no longer a login account.
+- **Panel clock tools & 3-finger swipe:** countdown timer and stopwatch in the clock popup; a three-finger swipe on the touchpad switches workspaces.
 
 ## [0.8.0] — MooLux CLI (Server & Router Foundation)
 

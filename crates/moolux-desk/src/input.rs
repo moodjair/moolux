@@ -44,6 +44,8 @@ pub enum Event {
     Scroll { down: i32, right: i32 },
     /// A laptop's lid was closed or opened.
     Lid { closed: bool },
+    /// Three fingers swiped across a touchpad: -1 to the left, 1 to the right.
+    Swipe(i32),
 }
 
 pub struct Device {

@@ -24,6 +24,8 @@ const SCROLL: f64 = 24.0;
 /// A tap is shorter than this and stays within this many millimetres.
 const TAP_US: u64 = 200_000;
 const TAP_MM: f64 = 3.0;
+/// Three fingers that travel this far sideways are a swipe between workspaces.
+const SWIPE_MM: f64 = 25.0;
 /// How long after a key the pad is deaf.
 const TYPING_US: u64 = 500_000;
 
@@ -68,6 +70,9 @@ struct Touch {
     fingers: usize,
     /// It cannot be a tap: a button was pressed, or a key.
     no_tap: bool,
+    /// Sideways travel while three fingers were on the pad, and whether it was said.
+    swipe: f64,
+    swiped: bool,
 }
 
 pub struct Touchpad {
@@ -163,10 +168,18 @@ impl Touchpad {
         let (dx, dy) = self.movement();
         if count > 0 {
             let typing = pads.typing_at(time);
-            let t = self.touch.get_or_insert(Touch { since: time, travel: 0.0, fingers: count, no_tap: typing });
+            let t = self.touch.get_or_insert(Touch { since: time, travel: 0.0, fingers: count, no_tap: typing, swipe: 0.0, swiped: false });
             t.fingers = t.fingers.max(count);
             t.travel += dx.hypot(dy);
             t.no_tap |= typing;
+            // Three fingers moving sideways: a swipe, said once for each touch.
+            if count == 3 && !typing {
+                t.swipe += dx;
+                if !t.swiped && t.swipe.abs() >= SWIPE_MM {
+                    t.swiped = true;
+                    out.push(Event::Swipe(if t.swipe < 0.0 { -1 } else { 1 }));
+                }
+            }
         }
         // A press of the pad's own button: with two fingers the right one, three the middle.
         for (code, pressed) in std::mem::take(&mut self.buttons) {
@@ -184,7 +197,7 @@ impl Touchpad {
             }
             out.push(Event::Button { code: code as u32, down: pressed, touch: false });
         }
-        if (dx, dy) != (0.0, 0.0) && !pads.typing_at(time) {
+        if (dx, dy) != (0.0, 0.0) && !pads.typing_at(time) && count != 3 {
             // With the button held a second finger drags; else two fingers scroll.
             if count >= 2 && self.held.is_none() {
                 let way = if pads.natural { -SCROLL } else { SCROLL };
@@ -251,6 +264,31 @@ mod tests {
 
     fn lift(slot: i32) -> [(u16, u16, i32); 2] {
         [(EV_ABS, ABS_MT_SLOT, slot), (EV_ABS, ABS_MT_TRACKING_ID, -1)]
+    }
+
+    #[test]
+    fn three_fingers_swiping_sideways_change_the_workspace_once() {
+        let (mut p, pads) = (pad(), Pads::default());
+        let mut down = Vec::new();
+        for (slot, x) in [(0, 1000), (1, 1200), (2, 1400)] {
+            down.extend(finger(slot, slot + 1, x, 1000));
+        }
+        down.extend([key(BTN_TOUCH, true), key(BTN_TOOL_TRIPLETAP, true), SYN]);
+        feed(&mut p, &pads, MS, &down);
+        let mut said = Vec::new();
+        // 1000 units are 25 mm: slide the three of them 40 mm to the left.
+        for step in 1..=8 {
+            let mut moves = Vec::new();
+            for (slot, x) in [(0, 1000), (1, 1200), (2, 1400)] {
+                moves.extend([(EV_ABS, ABS_MT_SLOT, slot), (EV_ABS, ABS_MT_POSITION_X, x - step * 200), (EV_ABS, ABS_MT_POSITION_Y, 1000)]);
+            }
+            moves.push(SYN);
+            said.extend(feed(&mut p, &pads, MS * (1 + step as u64) * 50, &moves));
+        }
+        let swipes: Vec<&Event> = said.iter().filter(|e| matches!(e, Event::Swipe(_))).collect();
+        assert!(matches!(swipes[..], [Event::Swipe(-1)]), "{:?}", said);
+        // The three fingers did not scroll or move the pointer meanwhile.
+        assert!(said.iter().all(|e| matches!(e, Event::Swipe(_))), "{:?}", said);
     }
 
     #[test]

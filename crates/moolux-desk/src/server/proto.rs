@@ -71,6 +71,7 @@ pub struct Extra {
     pub quick: super::quick::Quick,
     pub portal: super::portal::Portal,
     pub update: super::updatenote::UpdateNote,
+    pub clock: super::clocktools::ClockTools,
     pub search: super::search::Search,
     pub activation: super::activation::Activation,
     /// Kept here, beside the clipboard, so that the compositor's state needs no new fields:

@@ -267,7 +267,7 @@
   - Add **Settings → Keyboard Shortcuts** allowing users to bind/edit custom global hotkeys (`Super+E`, `Super+B`, custom commands) persisted in `/etc/desk.conf`.
   - Extend Screen Recorder (`[Q-30]`) with optional microphone/system audio capture toggle.
 
-- [ ] **[Q-47] Panel Calendar & Timer, Do Not Disturb Mode & Virtual Workspaces (`moolux-desk`)**
+- [x] **[Q-47] Panel Calendar & Timer, Do Not Disturb Mode & Virtual Workspaces (`moolux-desk`)**
   - Clickable panel clock popup showing a monthly calendar and quick countdown timer/stopwatch.
   - 1-click **Do Not Disturb (DND)** / Presentation toggle in Quick Settings & panel to suppress notification toasts during calls/presentations.
   - Taskbar **Virtual Workspaces** (`1 | 2 | 3 | 4`) indicator with `Ctrl+Alt+Left/Right` and 3-finger touchpad swipe switching.

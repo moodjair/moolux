@@ -29,6 +29,7 @@ mod primary;
 mod portal;
 mod quick;
 mod updatenote;
+mod clocktools;
 mod record;
 mod search;
 mod activation;
@@ -596,7 +597,7 @@ impl State {
         let (w, _) = self.screen;
         let top = self.floor();
         let classic = match p {
-            Popup::Calendar(..) => ui::Rect { x: w - 274, y: top - 270, w: 268, h: 264 },
+            Popup::Calendar(..) => ui::Rect { x: w - 274, y: top - 6 - clocktools::POPUP_H, w: 268, h: clocktools::POPUP_H },
             Popup::Volume(..) => ui::Rect { x: (w - self.link_w() - SOUND_W - 110).max(0), y: top - 140, w: 260, h: 134 },
             Popup::Network => {
                 let h = NET_ACTIONS + 2 * POP_ROW + 6;
@@ -659,6 +660,9 @@ impl State {
                 };
                 let (year, month) = panel::next_month(year, month, step);
                 self.popup = Some(Popup::Calendar(year, month));
+                if let Some((_, act)) = clocktools::buttons(r).into_iter().find(|(b, _)| b.has(x, y)) {
+                    self.ext.clock.act(act, Instant::now());
+                }
             }
             Popup::Volume(level, muted) => {
                 self.popup = Some(p);
@@ -1833,6 +1837,13 @@ impl State {
                 }
             }
             Event::Lid { closed } => self.lid_closed = closed,
+            // Three fingers across the touchpad: a swipe to the left brings the next workspace, as the content moves with the fingers.
+            Event::Swipe(way) => {
+                let to = workspace::step(self.ext.desks.current, -way);
+                if to != self.ext.desks.current {
+                    self.switch_desk(to, None);
+                }
+            }
             Event::Wheel(steps) => {
                 self.touch = false;
                 self.wheel(steps * 120, 0);
@@ -1980,6 +1991,7 @@ impl State {
         self.clip_tick();
         self.portal_tick();
         self.update_tick();
+        self.clock_tools_tick();
     }
 
     /// How long the main loop may sleep: less while a finger may become a long press.
@@ -2284,6 +2296,7 @@ impl State {
                     let colour = if today { 0xffffff } else if k % 7 >= 5 { 0xd0a0a0 } else { ui::TEXT };
                     c.text(cx + (cell_w - crate::canvas::text_width(&text)) / 2, cy + 2, &text, colour);
                 }
+                self.draw_clock_tools(c, r);
             }
             Popup::Volume(level, muted) => {
                 c.text(r.x + 16, r.y + 12, "Volume", ui::TEXT);
