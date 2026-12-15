@@ -506,7 +506,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
             wl_pointer::Event::Button { button: 0x110, state: WEnum::Value(wl_pointer::ButtonState::Pressed), serial, .. } => {
                 s.press_serial = serial;
                 let (x, y) = s.at;
-                let double = s.last_click.is_some_and(|(t, px, py)| t.elapsed() < Duration::from_millis(500) && (px - x).abs() < 5 && (py - y).abs() < 5);
+                let double = s.last_click.is_some_and(|(t, px, py)| t.elapsed() < Duration::from_millis(500) && (px - x).abs() <= 6 && (py - y).abs() <= 6);
                 s.last_click = (!double).then(|| (Instant::now(), x, y));
                 s.clicks.push((x, y, double));
                 s.button_down = true;

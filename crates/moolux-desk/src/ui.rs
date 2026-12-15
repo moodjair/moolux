@@ -52,8 +52,10 @@ pub fn caret_drawn() -> bool {
 pub struct TextInput {
     /// The character the caret is before; `None` is the end.
     at: Option<usize>,
-    /// Everything selected (Ctrl+A): typing replaces it.
-    all: bool,
+    /// Other end of the selection (when `Some(a)` and `a != pos`).
+    anchor: Option<usize>,
+    /// Last click time, x-offset, and streak (1 = single, 2 = double, 3 = triple).
+    last_click: Option<(std::time::Instant, i32, u8)>,
 }
 
 impl TextInput {
@@ -66,23 +68,35 @@ impl TextInput {
         self.at = (at < text.chars().count()).then_some(at);
     }
 
+    /// Selected character range `(from, to)` with `from < to`, if any.
+    pub fn selection(&self, len: usize) -> Option<(usize, usize)> {
+        let a = self.anchor?.min(len);
+        let b = self.pos_of(len);
+        (a != b).then(|| (a.min(b), a.max(b)))
+    }
+
     /// A key, as the bytes it sends (see `keys::bytes_for`) and whether Ctrl was down.
     /// `max` bytes of text are taken at most. True when the key was for the field.
     pub fn key(&mut self, text: &mut String, bytes: &[u8], ctrl: bool, max: usize) -> bool {
         let mut chars: Vec<char> = text.chars().collect();
         let mut at = self.pos(text);
-        let all = std::mem::take(&mut self.all) && !chars.is_empty();
+        let sel = self.selection(chars.len());
+        let prev_anchor = self.anchor.take();
         let word = |chars: &[char], at: usize, back: bool| word_step(chars, at, back);
         match bytes {
             [1] => {
-                (self.all, self.at) = (true, None);
+                (self.anchor, self.at) = (Some(0), None);
                 return true;
             }
-            b"\x1b[D" => at = if all { 0 } else if ctrl { word(&chars, at, true) } else { at.saturating_sub(1) },
-            b"\x1b[C" => at = if all { chars.len() } else if ctrl { word(&chars, at, false) } else { (at + 1).min(chars.len()) },
+            b"\x1b[D" => at = if let Some((s, _)) = sel { s } else if ctrl { word(&chars, at, true) } else { at.saturating_sub(1) },
+            b"\x1b[C" => at = if let Some((_, e)) = sel { e } else if ctrl { word(&chars, at, false) } else { (at + 1).min(chars.len()) },
             b"\x1b[H" => at = 0,
             b"\x1b[F" => at = chars.len(),
-            [0x7f] | b"\x1b[3~" if all => (chars, at) = (Vec::new(), 0),
+            [0x7f] | b"\x1b[3~" if sel.is_some() => {
+                let (s, e) = sel.unwrap();
+                chars.drain(s..e);
+                at = s;
+            }
             [0x7f] => {
                 let from = if ctrl { word(&chars, at, true) } else { at.saturating_sub(1) };
                 chars.drain(from..at);
@@ -93,8 +107,9 @@ impl TextInput {
                 chars.drain(at..to);
             }
             [b] if (32..127).contains(b) => {
-                if all {
-                    (chars, at) = (Vec::new(), 0);
+                if let Some((s, e)) = sel {
+                    chars.drain(s..e);
+                    at = s;
                 }
                 if chars.iter().map(|c| c.len_utf8()).sum::<usize>() < max {
                     chars.insert(at, *b as char);
@@ -102,7 +117,7 @@ impl TextInput {
                 }
             }
             _ => {
-                self.all = all;
+                self.anchor = prev_anchor;
                 return false;
             }
         }
@@ -146,8 +161,16 @@ impl TextInput {
             }
             shown.push(ch);
         }
-        if self.all && typing && !shown.is_empty() {
-            c.fill(x, y, text_width(&shown), GLYPH_H, SELECT);
+        if typing && !shown.is_empty() {
+            if let Some((s, e)) = self.selection(chars.len()) {
+                let vis_end = from + shown.chars().count();
+                let (vs, ve) = (s.max(from), e.min(vis_end));
+                if vs < ve {
+                    let lead: String = chars[from..vs].iter().collect();
+                    let mid: String = chars[vs..ve].iter().collect();
+                    c.fill(x + text_width(&lead), y, text_width(&mid), GLYPH_H, SELECT);
+                }
+            }
         }
         c.text(x, y, &shown, TEXT);
         if typing && focused() && caret_lit() {
@@ -157,6 +180,7 @@ impl TextInput {
     }
 
     /// Put the caret where the field was clicked, `dx` pixels from the start of its text.
+    /// A double click selects the word under the pointer; a triple click selects all.
     pub fn click(&mut self, dx: i32, room: usize, text: &str, secret: bool) {
         let chars: Vec<char> = text.chars().map(|ch| if secret { '*' } else { ch }).collect();
         let mut at = self.from(&chars, room.max(1));
@@ -169,9 +193,51 @@ impl TextInput {
             x += w;
             at += 1;
         }
-        self.all = false;
-        self.put(text, at);
+        let streak = match self.last_click {
+            Some((t, prev_dx, n)) if t.elapsed().as_millis() < 500 && (prev_dx - dx).abs() <= 8 => (n % 3) + 1,
+            _ => 1,
+        };
+        self.last_click = Some((std::time::Instant::now(), dx, streak));
+        if streak == 3 || (streak == 2 && secret) {
+            self.anchor = (!chars.is_empty()).then_some(0);
+            self.at = None;
+        } else if streak == 2 && !chars.is_empty() {
+            let raw: Vec<char> = text.chars().collect();
+            let (from, to) = word_bounds(&raw, at);
+            self.anchor = Some(from);
+            self.put(text, to);
+        } else {
+            self.anchor = None;
+            self.put(text, at);
+        }
     }
+}
+
+/// Start and end (exclusive) of the word or run around `at`.
+pub fn word_bounds(chars: &[char], at: usize) -> (usize, usize) {
+    if chars.is_empty() {
+        return (0, 0);
+    }
+    let idx = at.min(chars.len() - 1);
+    let class = |c: char| -> u8 {
+        if c.is_alphanumeric() || c == '_' {
+            1
+        } else if c.is_whitespace() {
+            2
+        } else {
+            3
+        }
+    };
+    let k = class(chars[idx]);
+    let mut from = idx;
+    while from > 0 && class(chars[from - 1]) == k {
+        from -= 1;
+    }
+    let mut to = idx + 1;
+    while to < chars.len() && class(chars[to]) == k {
+        to += 1;
+    }
+    (from, to)
 }
 
 fn width_of(ch: char) -> i32 {
@@ -861,6 +927,24 @@ mod input_tests {
         // A shorter text put in its place keeps the caret inside it.
         t = "a".into();
         assert_eq!(f.pos(&t), 1);
+    }
+
+    #[test]
+    fn double_and_triple_click_select_word_and_all() {
+        let mut f = TextInput::default();
+        let mut t = String::from("hello world test");
+        // Click twice inside "world".
+        let dx = text_width("hello wo");
+        f.click(dx, 40, &t, false);
+        assert_eq!(f.selection(t.chars().count()), None);
+        f.click(dx, 40, &t, false);
+        assert_eq!(f.selection(t.chars().count()), Some((6, 11)));
+        // Third click selects all.
+        f.click(dx, 40, &t, false);
+        assert_eq!(f.selection(t.chars().count()), Some((0, 16)));
+        // Typing replaces the selection.
+        assert!(f.key(&mut t, b"X", false, 64));
+        assert_eq!(t, "X");
     }
 
     #[test]

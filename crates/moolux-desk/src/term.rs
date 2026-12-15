@@ -181,6 +181,8 @@ struct Terminal {
     size: (i32, i32),
     zoom: i32,
     selecting: bool,
+    /// Last double click (time, line): a third click right after takes the whole line.
+    doubled: Option<(std::time::Instant, usize)>,
     mods: u32,
     /// Where the menu of the right button is.
     menu: Option<(i32, i32)>,
@@ -193,7 +195,7 @@ struct Terminal {
 impl Terminal {
     fn new(command: Option<&str>, dir: Option<&str>, settings: &str) -> std::io::Result<Terminal> {
         let (size, zoom) = kept(settings);
-        let mut t = Terminal { tabs: Vec::new(), active: 0, closed: Vec::new(), bar: Default::default(), grab: None, cols: COLS, rows: ROWS, size: (0, 0), zoom, selecting: false, mods: 0, menu: None, find: None, found: 0 };
+        let mut t = Terminal { tabs: Vec::new(), active: 0, closed: Vec::new(), bar: Default::default(), grab: None, cols: COLS, rows: ROWS, size: (0, 0), zoom, selecting: false, doubled: None, mods: 0, menu: None, find: None, found: 0 };
         t.size = size.unwrap_or_else(|| (COLS as i32 * t.cell().0 + 2 * PAD + ui::SCROLL_W, ROWS as i32 * t.cell().1 + 2 * PAD + TAB_H));
         (t.cols, t.rows) = t.room(t.size);
         t.tabs.push(Tab::open(command, dir, t.cols, t.rows)?);
@@ -316,6 +318,32 @@ impl Terminal {
         let tab = self.tab();
         let first = tab.grid.history.len() - tab.back.min(tab.grid.history.len());
         (first + row.min(self.rows - 1), col.min(self.cols - 1))
+    }
+
+    fn word_span(&self, line: usize, col: usize) -> (usize, usize) {
+        let tab = self.tab();
+        let first = tab.grid.history.len() - tab.back.min(tab.grid.history.len());
+        let row = line.saturating_sub(first).min(self.rows - 1);
+        let class = |c: char| -> u8 {
+            if c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':' | '@' | '~' | '+' | '%') {
+                1
+            } else if c.is_whitespace() || c == '\0' {
+                2
+            } else {
+                3
+            }
+        };
+        let col = col.min(self.cols.saturating_sub(1));
+        let k = class(tab.grid.seen(col, row, tab.back).c);
+        let mut from = col;
+        while from > 0 && class(tab.grid.seen(from - 1, row, tab.back).c) == k {
+            from -= 1;
+        }
+        let mut to = col;
+        while to + 1 < self.cols && class(tab.grid.seen(to + 1, row, tab.back).c) == k {
+            to += 1;
+        }
+        (from, to)
     }
 
     fn selected(&self, line: usize, col: usize) -> bool {
@@ -525,7 +553,14 @@ impl App for Terminal {
         self.tab_mut().select = Some((at, at));
         self.selecting = true;
         if double {
-            // The whole line.
+            // Double click selects the word under the pointer.
+            let (from, to) = self.word_span(at.0, at.1);
+            self.tab_mut().select = Some(((at.0, from), (at.0, to)));
+            self.selecting = false;
+            self.doubled = Some((std::time::Instant::now(), at.0));
+            clip::copy(&self.selected_text());
+        } else if self.doubled.take().is_some_and(|(t, line)| line == at.0 && t.elapsed().as_millis() < 500) {
+            // Triple click selects the whole line.
             self.tab_mut().select = Some(((at.0, 0), (at.0, last)));
             self.selecting = false;
             clip::copy(&self.selected_text());
