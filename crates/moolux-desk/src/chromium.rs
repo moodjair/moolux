@@ -233,6 +233,24 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         }
     }
     crate::session::give_cameras(uid, gid);
+    let render_node = "/dev/dri/renderD128";
+    let has_gpu = std::env::var_os("MOOLUX_SW_GL").is_none() && Path::new(render_node).exists() && {
+        let perm = if session_uid == 0 {
+            std::os::unix::fs::chown(render_node, None, Some(AUDIO_GROUP))
+                .and_then(|_| std::fs::set_permissions(render_node, std::os::unix::fs::PermissionsExt::from_mode(0o660)))
+        } else {
+            std::os::unix::fs::chown(render_node, Some(uid), Some(gid))
+                .and_then(|_| std::fs::set_permissions(render_node, std::os::unix::fs::PermissionsExt::from_mode(0o660)))
+        };
+        if let Err(e) = perm {
+            eprintln!("desk: {}: {}: {}", command, render_node, e);
+            false
+        } else {
+            dir(&at("/dev/dri"))?;
+            let _ = std::fs::File::create(at(render_node));
+            mount(render_node, &at(render_node), "none", libc::MS_BIND).is_ok()
+        }
+    };
     let _ = moolux_sound::enable_mic();
     if Path::new(BRIDGE).exists() {
         // The loopback card may have come after the login that handed the devices out.
@@ -320,10 +338,9 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         Some(fd) => c.env("WAYLAND_SOCKET", fd.to_string()),
         None => c.env("WAYLAND_DISPLAY", "/run/wayland-0"),
     };
-    // Software drawing over wl_shm; keep HTTP cache in RAM (/tmp) to avoid /data I/O stalls.
+    // Use /dev/dri/renderD128 + zwp_linux_dmabuf_v1 when available; keep HTTP cache in RAM (/tmp).
     c.args([
         "--ozone-platform=wayland",
-        "--disable-gpu",
         "--no-first-run",
         "--no-default-browser-check",
         "--password-store=basic",
@@ -335,6 +352,11 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         "--disable-features=MediaRouter",
         "--num-raster-threads=4",
     ]);
+    if has_gpu {
+        c.args(["--enable-gpu-rasterization", "--ignore-gpu-blocklist"]);
+    } else {
+        c.arg("--disable-gpu");
+    }
     if let Some(u) = url {
         // After "--" an address is never read as an option.
         c.args(["--", u]);

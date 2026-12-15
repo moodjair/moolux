@@ -22,6 +22,7 @@ mod menu;
 mod osk;
 mod cliphist;
 mod cursors;
+mod dmabuf;
 mod desktop;
 mod dnd;
 mod primary;
@@ -2874,7 +2875,10 @@ impl Dispatch<wl_surface::WlSurface, SurfaceData> for State {
                             b.width, b.height, b.stride, b.offset, have, Pool::real_size(&b.pool.fd)
                         );
                     }
-                    let alpha = buffer.as_ref().and_then(|b| b.data::<BufferData>()).is_some_and(|b| b.alpha);
+                    let alpha = buffer.as_ref().is_some_and(|b| {
+                        b.data::<BufferData>().is_some_and(|d| d.alpha)
+                            || b.data::<dmabuf::DmabufBuffer>().is_some_and(|d| d.alpha)
+                    });
                     data.alpha.store(alpha, std::sync::atomic::Ordering::Relaxed);
                     let first = Self::size_of(surface).0 == 0 && image.0 > 0;
                     if let Ok(mut i) = data.image.lock() {
@@ -2900,9 +2904,12 @@ impl Dispatch<wl_surface::WlSurface, SurfaceData> for State {
     }
 }
 
-/// Copy the pixels of a client's buffer into `px` (reusing its allocation when the size matches),
-/// or return `None` if its description does not fit its file.
+/// Copy the pixels of a client's buffer (`wl_shm` or `dmabuf`) into `px` (reusing its allocation
+/// when the size matches), or return `None` if its description does not fit its file.
 fn copy_buffer_into(buffer: &wl_buffer::WlBuffer, px: &mut Vec<u32>) -> Option<(i32, i32)> {
+    if let Some(d) = buffer.data::<dmabuf::DmabufBuffer>() {
+        return d.copy_into(px);
+    }
     let b = buffer.data::<BufferData>()?;
     let map = b.pool.map.lock().ok()?;
     let (w, h) = (b.width, b.height);
@@ -3144,6 +3151,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
     dh.create_global::<State, wl_seat::WlSeat, _>(8, ());
     dh.create_global::<State, xdg_wm_base::XdgWmBase, _>(3, ());
     proto::globals(&dh);
+    dmabuf::globals(&dh);
     osk::globals(&dh);
 
     let mut screen = (output.width, output.height);
