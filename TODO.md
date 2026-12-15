@@ -313,16 +313,18 @@
   - *(Already done in `moolux-browser/src/privacy.rs`: `resolve_bang` (`!g`, `!gh`, `!yt`, `!w`, `!id`), `user_agent_for` (`Default`/`Chrome`/`Firefox`/`Mobile`), and `CookieWhitelist`.)*
   - Wire **`Ctrl+U`** View Source, **`Ctrl+Shift+S`** Page Screenshot, blocked-request log popover, and per-site User-Agent / Cookie Whitelist toggles into `moolux-browser`.
 
-- [ ] **[Q-57] Chrome / Chromium / Electron Speed, File Chooser (`Save As`/`Upload`) & Hardware GPU Compositing (`moolux-desk`)**
-  - *(Short-term done in `chromium.rs`: RAM `--disk-cache-dir=/tmp/chrome-cache`, `DBUS_*=disabled:` to eliminate D-Bus spam, `--disable-background-networking`, `--disable-component-update`, `--num-raster-threads=4`.)*
-  - **File Chooser (`Save As` & `Upload File`):** support native file open/save dialogs for Chrome/Chromium/Electron (e.g. Microsoft Teams, Gmail, WhatsApp Web) via GTK3 schemas or a lightweight pure-Rust `org.freedesktop.portal.FileChooser` bridge to `desk` dialog.
-  - **Long-term GPU Acceleration:** expose `/dev/dri/renderD128` safely inside the browser/app sandbox and implement Wayland **`zwp_linux_dmabuf_v1`** + DRM/GBM zero-copy GPU compositing in `moolux-desk` so Chrome, Chromium, Firefox, VS Code, ArtCraft, and VLC run at native 60 FPS with VA-API video decode and minimal CPU usage.
+- [x] **[Q-57] Chrome / Chromium / Electron Speed, File Chooser (`Save As`/`Upload`) & Hardware GPU Compositing (`moolux-desk`)**
+  - *(Done in `45ebc7f`, `5e21365`, `2880198`: RAM `--disk-cache-dir=/tmp/chrome-cache`, `DBUS_*=disabled:`, `--disable-background-networking`, `--disable-component-update`, `--disable-features=MediaRouter`, `--num-raster-threads=4`, Wayland `zwp_linux_dmabuf_v1` v3 + `/dev/dri/renderD128` sandbox bind-mount, and `/run/wayland-0` + GTK3 Wayland env for `Save As`/`Upload` file chooser in Chrome/Chromium/apps.)*
 
-- [ ] **[Q-58] NUC / Bare-Metal System & Compositor Performance Tuning (`scripts/sysctl.conf`, `moolux-init`, `moolux-health`, `moolux-desk`)**
-  - **VM & Writeback Defaults (`scripts/sysctl.conf`):** set `vm.vfs_cache_pressure = 50`, `vm.dirty_background_ratio = 5`, and `vm.dirty_ratio = 10` to keep dentry/inode caches warm in RAM and avoid I/O stalls on USB/flash `/data` partitions.
-  - **Storage Mount & I/O (`crates/moolux-init/src/storage.rs`):** evaluate/enable `MS_NOATIME` on `/data` (`ext4`) to cut metadata writes on USB/SSD media, and tune block scheduler (`bfq` for slow USB/HDD, `none`/`kyber` for fast SSD/NVMe).
-  - **ZRAM & CPU Power Profile (`crates/moolux-health/src/swap.rs`, Settings → Power):** allow selecting `lz4` / `lzo-rle` alongside `zstd` for lower CPU latency on 4-thread CPUs when swap is active, and expose `intel_pstate` EPP presets (`performance` / `balance_performance` / `balance_power` / `power`).
-  - **Compositor CPU Reduction (`moolux-desk`):** profile and cut `desk` single-thread CPU (~75% observed on 1080p NUC while Chrome streams/renders via `wl_shm`) via damage-rect clipping, opaque-surface fast-path blits, and skipping redundant redraws; also migrate `desk` Wi-Fi status polling off legacy Wireless Extensions (`nl80211`) and include `coretemp` / `x86_pkg_temp_thermal` in `fetch-kernel.sh` so CPU package thermals are exposed in `/sys/class/thermal`.
+- [x] **[Q-58] NUC / Bare-Metal System & Compositor Performance Tuning (`scripts/sysctl.conf`, `moolux-init`, `moolux-health`, `moolux-desk`, `moolux-wifi`)**
+  - *(Done in `b83d3f5`, `5859c67`, `5ca2616`: VM writeback tuning in `scripts/sysctl.conf`, `MS_NOATIME` on `/persist` `ext4`, `coretemp`/`x86_pkg_temp_thermal` in `fetch-kernel.sh`, `moolux swap algo zstd|lz4|lzo-rle`, `nl80211` `/run/wifi.signal` reporting, and `wl_shm` buffer reuse + opaque-row fast-path `blit` in `moolux-desk`.)*
+
+- [x] **[Q-59] NUC Live-Test UX & Wi-Fi Auto-Connect Fixes (`moolux-wifi`, `moolux-desk`, `moolux-init`)**
+  - *(Done in `c76c1cb`, `4d7111f`: fixed `wifi daemon` treating AP timeout hint as 1-hour wrong-password lockout; fixed sticky Volume OSD expiry; native sharp `Size16`/`20`/`24`/`32` Terminal zoom glyphs; visible **Empty Trash** button in Files; Start Menu group icons + **Screenshot / Snip** entry; Software Store FIFO install queue; default `/etc/passwd` & `/etc/group` at boot fixing `tn5250` `getpwuid`.)*
+
+- [ ] **[Q-60] `tn5250j` Install Error & Software Store Progress Percentage Polish (`moolux-desk`)**
+  - Investigate and fix `tn5250j` installation error in `crates/moolux-desk/src/apps.rs` (`default-jre` / tarball extract).
+  - Show real download/install percentage & stage text in `crates/moolux-desk/src/store.rs` instead of only an indeterminate bar.
 ---
 
 ## Release Milestones (Execution Cut-Line)
