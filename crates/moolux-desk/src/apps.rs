@@ -598,6 +598,20 @@ fn parse_mimes(text: &str) -> Vec<String> {
     Vec::new()
 }
 
+/// The types a program takes when its entry does not say (the launcher's do not): told by its
+/// name. `PdfCraft` has no `MimeType=` line, only `Categories=Office;Viewer;`.
+fn mimes_by_name(name: &str) -> Vec<String> {
+    let n = name.to_ascii_lowercase();
+    let list: &[&str] = if n.contains("pdf") {
+        &["application/pdf"]
+    } else if n.contains("photo") || n.contains("light") || n.contains("image") {
+        &["image/*"]
+    } else {
+        &[]
+    };
+    list.iter().map(|m| m.to_string()).collect()
+}
+
 /// The type of a file by its name, for the kinds an installed program is offered for.
 pub fn mime_of(name: &str) -> Option<&'static str> {
     let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
@@ -623,7 +637,16 @@ pub fn mime_matches(mimes: &[String], mime: &str) -> bool {
 /// The programs the launcher installed that take the file `name`: their names and entries.
 pub fn entries_for_file(home: &str, name: &str) -> Vec<(String, PathBuf)> {
     let Some(mime) = mime_of(name) else { return Vec::new() };
-    user_entries(home).into_iter().filter(|(_, path)| desktop_text(path).is_some_and(|t| mime_matches(&parse_mimes(&t), mime))).collect()
+    user_entries(home)
+        .into_iter()
+        .filter(|(name, path)| {
+            let mut mimes = desktop_text(path).map(|t| parse_mimes(&t)).unwrap_or_default();
+            if mimes.is_empty() {
+                mimes = mimes_by_name(name);
+            }
+            mime_matches(&mimes, mime)
+        })
+        .collect()
 }
 
 fn parse_desktop(text: &str) -> Option<(String, String)> {
@@ -871,6 +894,19 @@ mod tests {
         assert!(!is_launcher_itself("/home/u/.local/share/pdfcraft/pdfcraft %U"));
         assert_eq!(entry_dirs("/data/home/budi"), ["/data/home/budi/.local/share/applications"]);
         assert_eq!(entry_dirs("/root").len(), 2);
+    }
+
+    #[test]
+    fn pdfcraft_has_no_mimetype_and_is_still_offered_for_pdfs() {
+        // The entry as the launcher wrote it on a real machine.
+        let text = "[Desktop Entry]\nType=Application\nName=PdfCraft\nComment=Reading, organizing and protecting PDFs\nExec=\"/data/home/moodjair/Applications/pdfcraft-0.23.2-linux-x86_64.AppImage\" %F\nIcon=ai.storyteller.pdfcraft\nTerminal=false\nCategories=Office;Viewer;\nStartupWMClass=pdfcraft\nX-ArtCraft-Launcher=true\n";
+        assert!(parse_mimes(text).is_empty());
+        let (name, exec) = parse_desktop(text).unwrap();
+        assert_eq!(name, "PdfCraft");
+        assert!(!is_launcher_itself(&exec));
+        assert!(mime_matches(&mimes_by_name(&name), mime_of("Regression Test.pdf").unwrap()));
+        assert!(!mime_matches(&mimes_by_name(&name), mime_of("a.png").unwrap()));
+        assert!(mimes_by_name("DesignCraft").is_empty());
     }
 
     #[test]
