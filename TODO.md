@@ -217,7 +217,7 @@
   - Teach `Payload::find` in `slots.rs` to locate `moolux*.iso` inside Ventoy / exFAT / NTFS / FAT32 / ext4 partitions when no raw `"CD001"` block device is present, and draw a minimalist pure-Rust **MooLux** boot splash on `/dev/fb0` early in `moolux-init` during GUI boot (no-op on serial/headless/rescue).
   - *Verify:* `cargo test -p moolux-os -p moolux-init --target x86_64-unknown-linux-musl` and QEMU boot/trial/rollback check (`python3 tests/qemu.py`).
 
-- [ ] **[Q-35] Safe Dual-Boot Installer (Alongside Windows) & Optional Laptop Disk Encryption (`moolux install --encrypt`) (`moolux-os`, `moolux-init` & `moolux-desk`)**
+- [x] **[Q-35] Safe Dual-Boot Installer (Alongside Windows) & Optional Laptop Disk Encryption (`moolux install --encrypt`) (`moolux-os`, `moolux-init` & `moolux-desk`)**
   - *(Already done in `moolux-os` & `moolux-init`: `moolux install --alongside` free-space GPT allocator + existing ESP `EFI/moolux/` install + `Windows Boot Manager` chainload in `slots.rs`, and `moolux install --encrypt` `MOOCRYPT1` `dm-crypt` AES-XTS + `moolux-init` early-boot passphrase unlock.)*
   - Expose **"Install Alongside Existing OS"** and **"Encrypt personal data"** checkboxes in the desktop Guided Installer (`crates/moolux-desk/src/installer.rs`) forwarding `--alongside` and `--encrypt --passphrase-stdin` to `moolux install`.
   - *Verify:* `cargo test -p moolux-os -p moolux-init -p moolux-desk --target x86_64-unknown-linux-musl`.
