@@ -403,14 +403,15 @@ Show or set interface addresses."),
     ("ifup ifdown dhclient", "ifup IF | ifdown IF | dhclient [-r] [IF]
 Bring an interface up with its configuration / down; dhclient asks for (-r releases) a
 DHCP address."),
-    ("ping", "ping [-q] [-c COUNT] [-i SECONDS] [-W TIMEOUT] [-w DEADLINE] [-s SIZE] [-t TTL] HOST
-Check that a host answers. Ctrl+C stops and shows statistics.
+    ("ping", "ping [-q] [-4|-6] [-c COUNT] [-i SECONDS] [-W TIMEOUT] [-w DEADLINE] [-s SIZE] [-t TTL] HOST
+Check that a host answers, over IPv4 or IPv6 (-4 and -6 pick one). Ctrl+C stops and shows statistics.
 Example:
-  ping -c 3 1.1.1.1"),
+  ping -c 3 1.1.1.1
+  ping -6 -c 3 example.com"),
     ("traceroute", "traceroute [-n] [-m MAX_HOPS] HOST
 The routers on the way to a host."),
-    ("nslookup dns", "nslookup NAME
-Look up a name's addresses with the configured DNS servers."),
+    ("nslookup dns", "nslookup [-type=A|AAAA] NAME [SERVER]
+Look up a name's IPv4 (A) and IPv6 (AAAA) addresses with the configured DNS servers, or with SERVER (an IPv4 or IPv6 address)."),
     ("wget http", "wget [-q] [--no-check-certificate] [-O FILE|-] URL   |   http URL
 Download over HTTP or HTTPS."),
     ("curl", "curl [-o FILE] [-O] [-L] [-s] [-f] [-i] [-I] [-k] [-X METHOD] [-H HEADER] [-d DATA]
@@ -429,7 +430,7 @@ The neighbours' hardware (MAC) addresses."),
 Show or set the machine's name (-i its addresses)."),
     ("telnet", "telnet HOST [PORT]
 Plain TCP terminal session, handy to test a port."),
-    ("nc", "nc [-uklzv] [-w SEC] [-p PORT] HOST PORT   |   nc -l [-uk] PORT   |   nc -z HOST 20-80
+    ("nc", "nc [-46uklzv] [-w SEC] [-p PORT] HOST PORT   |   nc -l [-uk] PORT   |   nc -z HOST 20-80
 Netcat: connect, listen, or scan TCP ports."),
     ("ntp ntpdate", "ntpdate [-q] [SERVER...]   |   ntp [status] | ntp sync [SERVER]
 Set the clock from time servers (-q only shows the offset). The ntp service keeps it in

@@ -2,6 +2,18 @@
 
 All notable changes to **MooLux OS** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **IPv6 in the network tools:** `ping -6` (ICMPv6), `nslookup` asks for A and AAAA (`-type=`, optional server), `nc -6`, and `telnet`/`http` take IPv6 addresses (`[::1]:80`).
+- `kernel.lock` pins the Alpine kernel and firmware; `scripts/bump-kernel.sh` moves it after the tests.
+- `.github/workflows/release.yml` (draft releases from tags), `fast.yml` (unit tests, clippy, cargo-deny), SBOM and size-budget scripts.
+
+### Fixed
+- `awk` did not start on a small machine (it asked for a 256 MiB stack and said "Resource temporarily unavailable").
+- `nc -l` started without a terminal closed the connection at once, so a client that quit on that lost what it was sending (the TCP `nc` test failed because of it).
+- A huge `{1..99999999999}` in the shell no longer fills the memory.
+
 ## [7.0.0] — MooLux OS (Desktop & CLI/Router)
 
 ### Added

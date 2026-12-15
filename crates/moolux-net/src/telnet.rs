@@ -1,11 +1,11 @@
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, SocketAddrV4, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::diag::resolve_host_v4;
+use crate::diag::{resolve_host, Family};
 
 const IAC: u8 = 255;
 const DONT: u8 = 254;
@@ -48,7 +48,12 @@ fn filter_telnet_iac(input: &[u8], reply_out: &mut Vec<u8>) -> Vec<u8> {
     clean
 }
 
-fn stream_duplex(stream: TcpStream, is_telnet: bool) -> Result<(), String> {
+/// Copy between the terminal (stdin and stdout) and `stream` until the peer closes.
+/// When stdin ends, the sending side is closed too if `close_on_eof`. A listener started
+/// without a terminal (stdin is /dev/null) must not do that: it would tell the peer at
+/// once that it has nothing to say, and a peer that quits on that loses what it was about
+/// to send.
+fn stream_duplex(stream: TcpStream, is_telnet: bool, close_on_eof: bool) -> Result<(), String> {
     let mut reader = stream
         .try_clone()
         .map_err(|e| format!("clone socket: {}", e))?;
@@ -66,7 +71,9 @@ fn stream_duplex(stream: TcpStream, is_telnet: bool) -> Result<(), String> {
         while !done_tx.load(Ordering::Relaxed) {
             match stdin.read(&mut buf) {
                 Ok(0) | Err(_) => {
-                    let _ = writer.shutdown(std::net::Shutdown::Write);
+                    if close_on_eof {
+                        let _ = writer.shutdown(std::net::Shutdown::Write);
+                    }
                     break;
                 }
                 Ok(n) => {
@@ -128,16 +135,16 @@ pub fn run_telnet_cli(args: &[String]) -> Result<(), String> {
         None => 23,
     };
 
-    let ip = resolve_host_v4(host)?;
-    let addr = SocketAddr::V4(SocketAddrV4::new(ip, port));
-    println!("Trying {}:{}...", ip, port);
+    let ip = resolve_host(host, Family::Any)?;
+    let addr = SocketAddr::new(ip, port);
+    println!("Trying {}...", addr);
     let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
         .map_err(|e| format!("connect {}: {}", addr, e))?;
     println!("Connected to {} ({}). Escape character is '^]'.", host, ip);
-    stream_duplex(stream, true)
+    stream_duplex(stream, true, true)
 }
 
-const NC_USAGE: &str = "usage: nc [-uklzv] [-w sec] [-p port] host port      connect
+const NC_USAGE: &str = "usage: nc [-46uklzv] [-w sec] [-p port] host port      connect
        nc -l [-uk] [-p] port                         listen
        nc -z host 20-80                              scan TCP ports (open ones are printed)";
 
@@ -202,6 +209,7 @@ fn udp_duplex(sock: std::net::UdpSocket, wait: Option<u64>) -> Result<(), String
 pub fn run_nc_cli(args: &[String]) -> Result<(), String> {
     let (mut listen, mut udp, mut keep, mut zero_io, mut verbose) = (false, false, false, false, false);
     let (mut timeout, mut local_port) = (None::<u64>, None::<u16>);
+    let mut family = Family::Any;
     let mut pos: Vec<&str> = Vec::new();
 
     let mut i = 0;
@@ -219,6 +227,8 @@ pub fn run_nc_cli(args: &[String]) -> Result<(), String> {
                     'k' => keep = true,
                     'z' => zero_io = true,
                     'v' => verbose = true,
+                    '4' => family = Family::V4,
+                    '6' => family = Family::V6,
                     'w' | 'p' => {
                         // The value is the rest of this word, or the next word.
                         let rest = &a[1 + n + 1..];
@@ -246,9 +256,11 @@ pub fn run_nc_cli(args: &[String]) -> Result<(), String> {
 
     if listen {
         // nc -l [-p] port, or nc -l address port
+        // `-6` listens on `::`, which takes IPv4 connections too.
+        let any = if family == Family::V6 { "::" } else { "0.0.0.0" };
         let (bind, port) = match (pos.as_slice(), local_port) {
-            ([], Some(p)) => ("0.0.0.0", p),
-            ([p], None) => ("0.0.0.0", p.parse().map_err(|_| format!("invalid port '{}'", p))?),
+            ([], Some(p)) => (any, p),
+            ([p], None) => (any, p.parse().map_err(|_| format!("invalid port '{}'", p))?),
             ([b, p], _) => (*b, p.parse().map_err(|_| format!("invalid port '{}'", p))?),
             _ => return Err(NC_USAGE.to_string()),
         };
@@ -274,7 +286,7 @@ pub fn run_nc_cli(args: &[String]) -> Result<(), String> {
             if verbose {
                 eprintln!("Connection from {}", peer);
             }
-            let result = stream_duplex(stream, false);
+            let result = stream_duplex(stream, false, false);
             if !keep {
                 return result;
             }
@@ -286,17 +298,17 @@ pub fn run_nc_cli(args: &[String]) -> Result<(), String> {
     }
     let host = pos[0];
     let (first, last) = nc_port_range(pos[1])?;
-    let ip = resolve_host_v4(host)?;
+    let ip = resolve_host(host, family)?;
     let wait = Duration::from_secs(timeout.unwrap_or(5));
 
     if zero_io {
         let mut open = 0;
         for port in first..=last {
-            let addr = SocketAddr::V4(SocketAddrV4::new(ip, port));
+            let addr = SocketAddr::new(ip, port);
             let start = Instant::now();
             if udp {
                 // UDP has no handshake: report only that the packet could be sent.
-                let sock = std::net::UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+                let sock = std::net::UdpSocket::bind(if ip.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" }).map_err(|e| e.to_string())?;
                 if sock.connect(addr).and_then(|()| sock.send(&[]).map(|_| ())).is_ok() {
                     open += 1;
                     println!("Connection to {} ({}) {} port [udp] sent", host, ip, port);
@@ -317,12 +329,12 @@ pub fn run_nc_cli(args: &[String]) -> Result<(), String> {
         return Err("a port range only works with -z".to_string());
     }
     if udp {
-        let sock = std::net::UdpSocket::bind(("0.0.0.0", local_port.unwrap_or(0))).map_err(|e| e.to_string())?;
+        let sock = std::net::UdpSocket::bind((if ip.is_ipv6() { "::" } else { "0.0.0.0" }, local_port.unwrap_or(0))).map_err(|e| e.to_string())?;
         sock.connect((ip, first)).map_err(|e| e.to_string())?;
         return udp_duplex(sock, timeout);
     }
-    let addr = SocketAddr::V4(SocketAddrV4::new(ip, first));
+    let addr = SocketAddr::new(ip, first);
     let stream = TcpStream::connect_timeout(&addr, wait)
         .map_err(|e| format!("connect to {} ({}) port {} failed: {}", host, ip, first, e))?;
-    stream_duplex(stream, false)
+    stream_duplex(stream, false, true)
 }

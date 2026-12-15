@@ -740,6 +740,12 @@ def box():
         check('nc listens and connects (TCP)', 'hello-tcp' in out, out)
         out = vm.run('(nc -ul 19101 > /tmp/u.out &); sleep 1; echo hello-udp | nc -u 127.0.0.1 19101; sleep 2; cat /tmp/u.out')
         check('nc listens and connects (UDP)', 'hello-udp' in out, out)
+        out = vm.run('(nc -6l 19104 > /tmp/n6.out &); sleep 1; echo hello-v6 | nc -6 ::1 19104; sleep 1; cat /tmp/n6.out')
+        check('nc listens and connects over IPv6', 'hello-v6' in out, out)
+        out = vm.run('ping -c 1 -6 ::1; echo rc=$?')
+        check('ping works over IPv6', '1 received' in out and 'rc=0' in out, out)
+        out = vm.run('ping -4 -c 1 ::1; echo rc=$?')
+        check('ping -4 refuses an IPv6 address', 'is an IPv6 address' in out and 'rc=1' in out, out)
         out = vm.run('(nc -l 19102 >/dev/null &); sleep 1; nc -z 127.0.0.1 19100-19103; echo rc=$?')
         check('nc scans a port range', 'port [tcp] succeeded' in out and out.count('succeeded') == 1 and 'rc=0' in out, out)
         vm.run('mkdir -p /root/.ssh; ssh-keygen /root/.ssh/id_ed25519 > /dev/null;'

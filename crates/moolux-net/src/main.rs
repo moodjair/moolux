@@ -25,7 +25,41 @@ use std::process;
 use rtnetlink::{new_connection, Handle};
 
 const PING_USAGE: &str =
-    "usage: ping [-q] [-c count] [-i seconds] [-W timeout] [-w deadline] [-s size] [-t ttl] host";
+    "usage: ping [-q] [-4|-6] [-c count] [-i seconds] [-W timeout] [-w deadline] [-s size] [-t ttl] host";
+
+const NSLOOKUP_USAGE: &str = "usage: nslookup [-type=A|AAAA] <domain> [server]";
+
+fn run_nslookup(args: &[String]) -> Result<(), String> {
+    let mut qtype = None;
+    let mut positional = Vec::new();
+    for a in args {
+        match a.as_str() {
+            "help" | "-h" | "--help" => {
+                println!("{}", NSLOOKUP_USAGE);
+                return Ok(());
+            }
+            _ => {
+                if let Some(t) = a.strip_prefix("-type=").or_else(|| a.strip_prefix("-q=")) {
+                    qtype = Some(match t.to_ascii_uppercase().as_str() {
+                        "A" => diag::TYPE_A,
+                        "AAAA" => diag::TYPE_AAAA,
+                        other => return Err(format!("unsupported record type '{}'\n{}", other, NSLOOKUP_USAGE)),
+                    });
+                } else if a.starts_with('-') {
+                    return Err(format!("unknown option {}\n{}", a, NSLOOKUP_USAGE));
+                } else {
+                    positional.push(a.as_str());
+                }
+            }
+        }
+    }
+    let host = positional.first().ok_or_else(|| NSLOOKUP_USAGE.to_string())?;
+    let server = match positional.get(1) {
+        Some(s) => Some(diag::parse_literal(s).ok_or_else(|| format!("server must be an IP address, not '{}'", s))?),
+        None => None,
+    };
+    diag::cmd_dns(host, qtype, server)
+}
 
 fn run_ping_cli(args: &[String]) -> Result<(), String> {
     let mut host = None;
@@ -38,6 +72,10 @@ fn run_ping_cli(args: &[String]) -> Result<(), String> {
         };
         if flag == "q" {
             o.quiet = true;
+            continue;
+        }
+        if flag == "4" || flag == "6" {
+            o.family = if flag == "4" { diag::Family::V4 } else { diag::Family::V6 };
             continue;
         }
         let (name, attached) = flag.split_at(1);
@@ -92,14 +130,7 @@ Bake one into the image with NETWORK_CONF=file ./scripts/build-initramfs.sh";
 fn run_plain(cmd: &str, args: &[String]) -> Option<Result<(), String>> {
     Some(match cmd {
         "ping" => run_ping_cli(args),
-        "dns" | "nslookup" => match args.first() {
-            Some(h) if matches!(h.as_str(), "help" | "-h" | "--help") => {
-                println!("usage: nslookup <domain>");
-                Ok(())
-            }
-            Some(h) => diag::cmd_dns(h),
-            None => Err("usage: nslookup <domain>".into()),
-        },
+        "dns" | "nslookup" => run_nslookup(args),
         "http" => match args.first() {
             Some(u) if matches!(u.as_str(), "help" | "-h" | "--help") => {
                 println!("usage: http <http://host[:port][/path]>");

@@ -506,7 +506,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 
 ### 3. Modern Linux Networking
 - **Tasks:**
-  - [ ] **IPv6 Support:** SLAAC / DHCPv6 client in `moolux-net`, `inet` family nftables rules in `firewall.rs` and `nft.rs`, dual-stack DNS forwarder, and dual-stack LAN router mode.
+  - [~] 2026-12-16 *(Done: the kernel does SLAAC (checked in QEMU: `fec0::` address and RA default route); the firewall already uses `inet` tables, so IPv6 is filtered; `ping -4/-6`, `nslookup` A+AAAA with a v4 or v6 server, `nc -4/-6`, `telnet`/`http` with IPv6 addresses, with unit tests and QEMU checks (`box` group). Not done: DHCPv6, DNS server from router advertisements (RDNSS), the dual-stack DNS forwarder (`dnsfwd`), IPv6 NAT/forwarding and prefix delegation in router mode, `ifconfig` add/del for IPv6, zone ids (`fe80::1%eth0`). DNS over an IPv6 transport was not proved here: QEMU's `fec0::3` does not answer without a host IPv6 resolver.)* **IPv6 Support:** SLAAC / DHCPv6 client in `moolux-net`, `inet` family nftables rules in `firewall.rs` and `nft.rs`, dual-stack DNS forwarder, and dual-stack LAN router mode.
   - [ ] **WireGuard VPN:** Ship `wireguard.ko` module + pure-Rust Generic Netlink configuration (`wg` CLI in `moolux-net`) + VPN profile management in Settings & MooLux Web.
   - [ ] **Advanced Router / Server L2-L3:** VLANs (802.1Q), Linux bridges, PPPoE WAN client, DNS-over-HTTPS / DNS-over-TLS upstream option for `dnsfwd.rs`, and DHCPv4 lease persistence across reboot.
   - [ ] **System-wide mDNS (`.local`)** & **WiFi Captive Portal Detection** (probe endpoint on WiFi join and prompt to open browser).
