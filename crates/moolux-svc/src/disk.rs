@@ -29,8 +29,10 @@ const STATE: &str = "/run/moolux/disk.state";
 const WATCHED: [&str; 4] = ["/persist", "/data", "/var/log", "/"];
 /// What is left of a log trimmed because the disk is full.
 pub const TRIM_KEEP: u64 = 256 << 10;
-/// Logs written by programs other than svcd (mostly through init), rotated here.
-const ROTATED: [&str; 12] = ["desk", "bluetooth", "wifi", "kernel", "update", "sshd", "router", "modprobe", "svcd", "login", "disk", "boot-fs"];
+/// Compressed older copies kept of each log (`NAME.log.1.gz` is the newest).
+pub const GENERATIONS: u32 = 4;
+/// Older copies not touched for this long are deleted, whatever their number.
+pub const KEEP_DAYS: u64 = 30;
 /// A disk counts as better again only this many points below a threshold, so one that
 /// hovers around 90 % does not write a line every minute.
 const HYSTERESIS: u64 = 2;
@@ -241,24 +243,100 @@ pub fn trim_logs(dir: &str, keep: u64, mut still_full: impl FnMut() -> bool) -> 
 /// Over `limit`: copy to NAME.log.1 and empty the log. Copying (rather than renaming)
 /// matters because the writer keeps the file open in append mode: it simply goes on
 /// writing at the start of the emptied file. Returns whether it rotated.
+fn archive(path: &Path, n: u32) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".{}.gz", n));
+    name.into()
+}
+
+/// Gzip `from` into `to`, through a temporary file so that a full disk leaves nothing half.
+fn pack(from: &Path, to: &Path) -> io::Result<()> {
+    let mut temporary = to.as_os_str().to_owned();
+    temporary.push(".new");
+    let temporary = std::path::PathBuf::from(temporary);
+    let result = (|| {
+        let mut input = fs::File::open(from)?;
+        let mut encoder = flate2::write::GzEncoder::new(fs::File::create(&temporary)?, flate2::Compression::new(6));
+        io::copy(&mut input, &mut encoder)?;
+        encoder.finish()?.sync_all()?;
+        fs::rename(&temporary, to)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// Move the older copies one place on, dropping the oldest, to free the first place.
+fn shift(path: &Path) {
+    let _ = fs::remove_file(archive(path, GENERATIONS));
+    for n in (1..GENERATIONS).rev() {
+        let _ = fs::rename(archive(path, n), archive(path, n + 1));
+    }
+}
+
+/// When `path` is over `limit` bytes, keep it as the newest compressed copy and empty it
+/// (copy and truncate: a program that has the file open goes on appending to it).
 pub fn rotate(path: &Path, limit: u64) -> bool {
     if !fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > limit) {
         return false;
     }
-    let mut old = path.as_os_str().to_owned();
-    old.push(".1");
-    if fs::copy(path, &old).is_err() {
+    // A plain NAME.log.1 is what init leaves at boot; it becomes a compressed copy first.
+    let mut plain = path.as_os_str().to_owned();
+    plain.push(".1");
+    let plain = std::path::PathBuf::from(plain);
+    if plain.is_file() {
+        shift(path);
+        if pack(&plain, &archive(path, 1)).is_ok() {
+            let _ = fs::remove_file(&plain);
+        }
+    }
+    shift(path);
+    if pack(path, &archive(path, 1)).is_err() {
         // No room for the copy: keep the recent part instead.
-        let _ = fs::remove_file(&old);
         return trim(path, TRIM_KEEP).is_ok();
     }
     fs::OpenOptions::new().write(true).open(path).and_then(|f| f.set_len(0)).is_ok()
 }
 
-pub fn rotate_logs() {
-    for name in ROTATED {
-        rotate(&Path::new(LOG_DIR).join(format!("{}.log", name)), LOG_LIMIT);
+/// Delete the older copies in `dir` that nobody has written for `days` days.
+pub fn expire(dir: &Path, days: u64) -> usize {
+    let limit = Duration::from_secs(days * 86400);
+    let mut removed = 0;
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // NAME.log.N or NAME.log.N.gz
+        let Some((stem, tail)) = name.split_once(".log.") else { continue };
+        let number = tail.strip_suffix(".gz").unwrap_or(tail);
+        if stem.is_empty() || number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > limit);
+        if old && fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
     }
+    removed
+}
+
+/// The logs in `dir`: every plain file called NAME.log.
+fn logs_in(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut logs: Vec<_> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".log") && e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.path())
+        .collect();
+    logs.sort();
+    logs
+}
+
+pub fn rotate_logs() {
+    for path in logs_in(Path::new(LOG_DIR)) {
+        rotate(&path, LOG_LIMIT);
+    }
+    expire(Path::new(LOG_DIR), KEEP_DAYS);
 }
 
 /// One look at the disks: log changes, update the desktop's notice, trim logs if
@@ -431,9 +509,21 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    fn unpack(path: &Path) -> Vec<u8> {
+        let mut out = Vec::new();
+        flate2::read::GzDecoder::new(fs::File::open(path).unwrap()).read_to_end(&mut out).unwrap();
+        out
+    }
+
     #[test]
-    fn bluetooth_log_is_rotated() {
-        assert!(ROTATED.contains(&"bluetooth"));
+    fn every_log_is_found() {
+        let dir = temp("find");
+        for name in ["bluetooth.log", "x.log", "x.log.1", "x.log.1.gz", "notes.txt"] {
+            fs::write(dir.join(name), "a").unwrap();
+        }
+        let found: Vec<String> = logs_in(&dir).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(found, ["bluetooth.log", "x.log"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -445,11 +535,58 @@ mod tests {
         let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
         assert!(!rotate(&path, 5000));
         assert!(rotate(&path, 2000));
-        assert_eq!(fs::metadata(dir.join("wifi.log.1")).unwrap().len(), 3000);
+        let first = dir.join("wifi.log.1.gz");
+        assert_eq!(unpack(&first), "x".repeat(3000).as_bytes());
+        assert!(fs::metadata(&first).unwrap().len() < 200, "compressed");
         assert_eq!(fs::metadata(&path).unwrap().len(), 0);
         writer.write_all(b"after\n").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "after\n");
         assert!(!rotate(&dir.join("missing.log"), 10));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_so_many_copies_are_kept_newest_first() {
+        let dir = temp("generations");
+        let path = dir.join("svcd.log");
+        for round in 1..=6u8 {
+            fs::write(&path, vec![b'0' + round; 100]).unwrap();
+            assert!(rotate(&path, 10));
+        }
+        for n in 1..=GENERATIONS {
+            // The newest copy has the last round's digit.
+            assert_eq!(unpack(&dir.join(format!("svcd.log.{}.gz", n)))[0], b'0' + 7 - n as u8, "copy {}", n);
+        }
+        assert!(!dir.join("svcd.log.5.gz").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plain_copy_from_init_is_compressed_not_lost() {
+        let dir = temp("plain");
+        let path = dir.join("update.log");
+        fs::write(dir.join("update.log.1"), "before boot").unwrap();
+        fs::write(&path, "x".repeat(100)).unwrap();
+        assert!(rotate(&path, 10));
+        assert!(!dir.join("update.log.1").exists());
+        assert_eq!(unpack(&dir.join("update.log.1.gz")), "x".repeat(100).as_bytes());
+        assert_eq!(unpack(&dir.join("update.log.2.gz")), b"before boot");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_copies_expire_but_current_logs_do_not() {
+        let dir = temp("expire");
+        for name in ["a.log", "a.log.1.gz", "a.log.2", "b.log.1.gz", "c.txt.1"] {
+            fs::write(dir.join(name), "a").unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(40 * 86400);
+        for name in ["a.log", "a.log.1.gz", "a.log.2", "c.txt.1"] {
+            fs::File::options().write(true).open(dir.join(name)).unwrap().set_modified(long_ago).unwrap();
+        }
+        assert_eq!(expire(&dir, 30), 2);
+        assert!(dir.join("a.log").exists() && dir.join("b.log.1.gz").exists() && dir.join("c.txt.1").exists());
+        assert!(!dir.join("a.log.1.gz").exists() && !dir.join("a.log.2").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

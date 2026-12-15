@@ -1840,6 +1840,7 @@ dependencies = [
 name = "moolux-svc"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "libc",
  "moolux-health",
  "moolux-ntp",
