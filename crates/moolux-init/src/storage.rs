@@ -13,6 +13,7 @@ use rustix::mount::{mount, mount_bind, mount_remount, unmount, MountFlags, Unmou
 
 const LABEL: &[u8] = b"MOOPERSIST";
 const MOUNT_POINT: &str = "/persist";
+const HOST_MOUNT: &str = "/run/moolux-host";
 const KEPT: [&str; 2] = ["etc", "root"];
 /// Plain directories on the disk: (name there, where it appears).
 const BOUND: [(&str, &str); 2] = [("data", "/data"), ("log", "/var/log")];
@@ -55,17 +56,23 @@ fn record(device: &str, findings: &[ext4::Finding]) {
     }
 }
 
-/// True if `superblock` (the 1 KiB at offset 1024) is ext2/3/4 with our label.
-fn is_ours(superblock: &[u8]) -> bool {
+/// True if `superblock` (the 1 KiB at offset 1024) is ext2/3/4 with `want` label.
+fn has_label(superblock: &[u8], want: &[u8]) -> bool {
     if superblock.len() < 136 || superblock[56..58] != [0x53, 0xEF] {
         return false;
     }
     let label = &superblock[120..136];
     let end = label.iter().position(|&b| b == 0).unwrap_or(label.len());
-    &label[..end] == LABEL
+    &label[..end] == want
 }
 
-fn find_device() -> Option<String> {
+/// True if `superblock` (the 1 KiB at offset 1024) is ext2/3/4 with our label.
+#[cfg(test)]
+fn is_ours(superblock: &[u8]) -> bool {
+    has_label(superblock, LABEL)
+}
+
+fn find_device_by_label(want: &[u8]) -> Option<String> {
     let mut names: Vec<String> = fs::read_dir("/sys/class/block")
         .ok()?
         .flatten()
@@ -79,8 +86,50 @@ fn find_device() -> Option<String> {
                 f.seek(SeekFrom::Start(1024))?;
                 f.read_exact(&mut superblock)
             })
-            .is_ok_and(|()| is_ours(&superblock))
+            .is_ok_and(|()| has_label(&superblock, want))
     })
+}
+
+fn find_device() -> Option<String> {
+    find_device_by_label(LABEL)
+}
+
+/// Parse `moolux.persist=<dev|LABEL=name>[:/subdir]` from `/proc/cmdline` for frugal
+/// no-repartition dual-boot (e.g. `moolux.persist=nvme0n1p2:/moolux7`).
+fn parse_persist(cmdline: &str) -> Option<(String, Option<String>)> {
+    let raw = cmdline.split_whitespace().find_map(|w| w.strip_prefix("moolux.persist="))?;
+    if raw.is_empty() {
+        return None;
+    }
+    let (dev, sub) = match raw.split_once(':') {
+        Some((d, s)) => {
+            let clean = s.trim_start_matches('/');
+            if clean.is_empty() || clean.split('/').any(|p| p == ".." || p.is_empty()) {
+                return None;
+            }
+            (d, Some(clean.to_string()))
+        }
+        None => (raw, None),
+    };
+    if dev.is_empty() {
+        return None;
+    }
+    let spec = if dev.starts_with("LABEL=") || dev.starts_with("/dev/") {
+        dev.to_string()
+    } else {
+        format!("/dev/{}", dev)
+    };
+    Some((spec, sub))
+}
+
+fn resolve_persist_device(spec: &str) -> Option<String> {
+    if let Some(label) = spec.strip_prefix("LABEL=") {
+        find_device_by_label(label.as_bytes())
+    } else if std::path::Path::new(spec).exists() {
+        Some(spec.to_string())
+    } else {
+        None
+    }
 }
 
 /// Seconds to wait for a slow (USB) disk: `moolux.wait=N` on the kernel command line.
@@ -164,30 +213,53 @@ pub fn mount_persistent() -> Option<String> {
         return None;
     }
     let deadline = Instant::now() + wait_time(&cmdline);
-    let device = loop {
-        if let Some(d) = find_device() {
-            break d;
-        }
-        if let Some(enc) = find_encrypted_device() {
-            if unlock_encrypted_device(&enc) {
-                if let Some(d) = find_device() {
-                    break d;
-                }
+    let custom = parse_persist(&cmdline);
+    let (device, subdir) = if let Some((spec, sub)) = custom {
+        let dev = loop {
+            if let Some(d) = resolve_persist_device(&spec) {
+                break d;
             }
-            return None;
-        }
-        if Instant::now() >= deadline {
-            return None;
-        }
-        thread::sleep(Duration::from_millis(200));
+            if Instant::now() >= deadline {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(200));
+        };
+        (dev, sub)
+    } else {
+        let dev = loop {
+            if let Some(d) = find_device() {
+                break d;
+            }
+            if let Some(enc) = find_encrypted_device() {
+                if unlock_encrypted_device(&enc) {
+                    if let Some(d) = find_device() {
+                        break d;
+                    }
+                }
+                return None;
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(200));
+        };
+        (dev, None)
     };
     let findings = inspect(&device);
     let flags = MountFlags::NOSUID | MountFlags::NODEV | MountFlags::NOATIME;
-    let result = fs::create_dir_all(MOUNT_POINT)
-        .map_err(|e| e.to_string())
-        .and_then(|()| {
-            mount(&device, MOUNT_POINT, "ext4", flags, "").map_err(|e| e.to_string())
-        });
+    let result = if let Some(ref sub) = subdir {
+        let host_sub = format!("{}/{}", HOST_MOUNT, sub);
+        fs::create_dir_all(HOST_MOUNT)
+            .and_then(|()| fs::create_dir_all(MOUNT_POINT))
+            .map_err(|e| e.to_string())
+            .and_then(|()| mount(&device, HOST_MOUNT, "ext4", flags, "").map_err(|e| e.to_string()))
+            .and_then(|()| fs::create_dir_all(&host_sub).map_err(|e| format!("{}: {}", host_sub, e)))
+            .and_then(|()| mount_bind(&host_sub, MOUNT_POINT).map_err(|e| e.to_string()))
+    } else {
+        fs::create_dir_all(MOUNT_POINT)
+            .map_err(|e| e.to_string())
+            .and_then(|()| mount(&device, MOUNT_POINT, "ext4", flags, "").map_err(|e| e.to_string()))
+    };
     if let Err(e) = result {
         eprintln!("[init] cannot mount {}: {}", device, e);
         let why = findings.iter().find(|f| f.serious).map_or(String::new(), |f| format!(" ({})", f.text));
@@ -250,6 +322,7 @@ pub fn unmount_persistent() {
             eprintln!("[init] unmount {}: {}", MOUNT_POINT, e);
         }
     }
+    let _ = unmount(HOST_MOUNT, UnmountFlags::empty());
     // Whatever else is still mounted from a disk (USB sticks, leftovers of the above): take
     // it off, or at least make it read-only, so that the journal is closed and the next
     // boot finds the filesystem clean.
@@ -300,5 +373,15 @@ mod tests {
         assert_eq!(wait_time("console=ttyS0").as_secs(), 1);
         assert_eq!(wait_time("a moolux.wait=7 b").as_secs(), 7);
         assert_eq!(wait_time("moolux.wait=999").as_secs(), 60);
+    }
+
+    #[test]
+    fn persist_option() {
+        assert_eq!(parse_persist("quiet moolux.persist=nvme0n1p2:/moolux7"), Some(("/dev/nvme0n1p2".into(), Some("moolux7".into()))));
+        assert_eq!(parse_persist("moolux.persist=/dev/nvme0n1p2:/a/b"), Some(("/dev/nvme0n1p2".into(), Some("a/b".into()))));
+        assert_eq!(parse_persist("moolux.persist=LABEL=root:/moolux7"), Some(("LABEL=root".into(), Some("moolux7".into()))));
+        assert_eq!(parse_persist("moolux.persist=nvme0n1p3"), Some(("/dev/nvme0n1p3".into(), None)));
+        assert_eq!(parse_persist("moolux.persist=nvme0n1p2:/../etc"), None);
+        assert_eq!(parse_persist("quiet loglevel=3"), None);
     }
 }
