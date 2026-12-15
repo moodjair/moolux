@@ -44,6 +44,16 @@ fn parse(table: &str) -> Vec<Package> {
         .collect()
 }
 
+struct Job {
+    /// Package key (`addon` id, `moolux pkg` name, or `"__check__"`).
+    key: String,
+    rx: mpsc::Receiver<Result<String, String>>,
+}
+
+fn job_key(p: &Package) -> String {
+    p.addon.map(String::from).unwrap_or_else(|| p.name.clone())
+}
+
 #[derive(Default)]
 pub struct Store {
     packages: Vec<Package>,
@@ -63,8 +73,8 @@ pub struct Store {
     grab: Option<i32>,
     glide: ui::Glide,
     since: Option<std::time::Instant>,
-    /// Waiting for the command that runs in the background.
-    working: Option<mpsc::Receiver<Result<String, String>>>,
+    /// Commands currently running in the background (can run in parallel).
+    jobs: Vec<Job>,
 }
 
 fn button(row: usize) -> Rect {
@@ -135,11 +145,16 @@ impl Store {
         self.packages = offers().chain(parse(&table.unwrap_or_default())).collect();
     }
 
+    fn is_busy(&self, key: &str) -> bool {
+        self.jobs.iter().any(|j| j.key == key)
+    }
+
     fn change(&mut self, i: usize, renewing: bool) {
-        if self.working.is_some() {
+        let Some(p) = self.packages.get(i) else { return };
+        let key = job_key(p);
+        if self.is_busy(&key) {
             return;
         }
-        let Some(p) = self.packages.get(i) else { return };
         // The first button removes what is installed, or updates what is behind; the second
         // one is "Reinstall", or "Remove" while there is an update.
         let removing = match p.have.as_str() {
@@ -180,12 +195,17 @@ impl Store {
             }
         };
         self.asked = None;
-        self.message = format!("{} {}... this can take several minutes", if action == "install" { "installing" } else { "removing" }, p.name);
-        self.run(args);
+        let name = p.name.clone();
+        self.run(key, args);
+        self.message = if self.jobs.len() > 1 {
+            format!("{} {}... ({} tasks running)", if action == "install" { "installing" } else { "removing" }, name, self.jobs.len())
+        } else {
+            format!("{} {}... this can take several minutes", if action == "install" { "installing" } else { "removing" }, name)
+        };
     }
 
     fn check(&mut self) {
-        if self.working.is_some() {
+        if self.is_busy("__check__") {
             return;
         }
         if !admin::am_root() && self.password.is_empty() {
@@ -193,19 +213,21 @@ impl Store {
             return;
         }
         self.message = "asking the publishers for newer versions...".into();
-        self.run(["/bin/desk", "addon", "check"].map(String::from).to_vec());
+        self.run("__check__".into(), ["/bin/desk", "addon", "check"].map(String::from).to_vec());
     }
 
-    /// Run a command as root without holding up the window.
-    fn run(&mut self, args: Vec<String>) {
+    /// Run a command as root in the background without blocking other installs.
+    fn run(&mut self, key: String, args: Vec<String>) {
         let password = self.password.clone();
-        let (send, receive) = mpsc::channel();
+        let (send, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            send.send(as_root(&password, &args, ""))
+            let _ = send.send(as_root(&password, &args, ""));
         });
-        self.working = Some(receive);
-        self.since = Some(std::time::Instant::now());
+        self.jobs.push(Job { key, rx });
+        if self.since.is_none() {
+            self.since = Some(std::time::Instant::now());
+        }
     }
 
     fn shown(&self) -> Vec<usize> {
@@ -242,17 +264,22 @@ impl App for Store {
             let y = LIST + row * ROW + offset;
             c.fill(8, y + 2, W - 28, ROW - 4, ui::FIELD);
             c.text(18, y + 6, &format!("{}  {}", p.name, p.version), ui::TEXT);
-            let both = p.addon.is_some() && !p.have.is_empty();
+            let busy = self.is_busy(&job_key(p));
+            let both = !busy && p.addon.is_some() && !p.have.is_empty();
             let room = if both { W - 262 } else { W - 162 };
             c.text(18, y + 23, &ui::clip(&p.about, (room / glyph_w()) as usize), ui::DIM);
             let slot = |r: Rect| Rect { y: y + 8, ..r };
             if both {
                 ui::button(c, slot(renew(0)), if p.have == "old" { "Remove" } else { "Reinstall" }, ui::BUTTON);
             }
-            let (label, colour) = match p.have.as_str() {
-                "yes" => ("Remove", ui::BUTTON),
-                "old" => ("Update", ui::ACCENT),
-                _ => ("Install", ui::ACCENT),
+            let (label, colour) = if busy {
+                ("Working...", ui::BUTTON)
+            } else {
+                match p.have.as_str() {
+                    "yes" => ("Remove", ui::BUTTON),
+                    "old" => ("Update", ui::ACCENT),
+                    _ => ("Install", ui::ACCENT),
+                }
             };
             ui::button(c, slot(button(0)), label, colour);
         }
@@ -273,7 +300,7 @@ impl App for Store {
         }
         self.bar = ui::Scrollbar { track: Rect { x: W - 16, y: LIST, w: ui::SCROLL_W, h: end - LIST }, total: list.len(), shown: SHOWN, top: self.top };
         self.bar.draw(c);
-        if let (true, Some(since)) = (self.working.is_some(), self.since) {
+        if let (false, Some(since)) = (self.jobs.is_empty(), self.since) {
             // How long it takes is not known: a light that goes to and fro says it is alive.
             let (track, lamp) = (W - 32, 140);
             let at = (since.elapsed().as_millis() as i32 / 4) % (2 * (track - lamp));
@@ -287,7 +314,7 @@ impl App for Store {
             let room = ((f.w - 12) / glyph_w()).max(1) as usize;
             self.input.draw(c, (f.x + 6, f.y + 4), room, &self.password, true, !self.searching);
         }
-        ui::button(c, check_button(), "Check for updates", ui::BUTTON);
+        ui::button(c, check_button(), if self.is_busy("__check__") { "Checking..." } else { "Check for updates" }, ui::BUTTON);
         c.text(16, H - 28, &ui::clip(&self.message, ((W - 24) / glyph_w()) as usize), ui::NOTE);
     }
 
@@ -357,16 +384,36 @@ impl App for Store {
         if self.glide.active() {
             Some(Duration::from_millis(16))
         } else {
-            self.working.is_some().then(|| Duration::from_millis(50))
+            (!self.jobs.is_empty()).then(|| Duration::from_millis(50))
         }
     }
 
     fn ready(&mut self) -> bool {
-        let moving = self.glide.step() || self.working.is_some();
-        let Some(result) = self.working.as_ref().and_then(|r| r.try_recv().ok()) else { return moving };
-        self.working = None;
+        let moving = self.glide.step() || !self.jobs.is_empty();
+        let mut finished: Vec<Result<String, String>> = Vec::new();
+        self.jobs.retain(|job| match job.rx.try_recv() {
+            Ok(res) => {
+                finished.push(res);
+                false
+            }
+            Err(mpsc::TryRecvError::Empty) => true,
+            Err(mpsc::TryRecvError::Disconnected) => false,
+        });
+        if finished.is_empty() {
+            return moving;
+        }
+        if self.jobs.is_empty() {
+            self.since = None;
+        }
         self.reload();
-        self.message = result.unwrap_or_else(|e| e);
+        if let Some(last) = finished.pop() {
+            let text = last.unwrap_or_else(|e| e);
+            self.message = if self.jobs.is_empty() {
+                text
+            } else {
+                format!("{} ({} still running)", text, self.jobs.len())
+            };
+        }
         true
     }
 }

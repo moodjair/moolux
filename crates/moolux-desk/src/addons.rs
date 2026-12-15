@@ -339,7 +339,8 @@ pub fn command(args: &[String]) -> Result<(), String> {
         return Err("this needs an administrator: sudo desk addon ...".into());
     }
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let staging = "/data/.addon-new";
+    let staging = format!("/data/.addon-new-{}", std::process::id());
+    let staging = staging.as_str();
     let fresh = || {
         let _ = fs::remove_dir_all(staging);
         fs::create_dir_all(staging).map_err(|e| format!("{}: {}", staging, e))

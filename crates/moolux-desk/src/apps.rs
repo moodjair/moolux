@@ -378,7 +378,7 @@ fn artcraft_version(name: &str) -> &str {
 
 /// The name and checksum of ArtCraft's newest package, from its signed list.
 fn latest_artcraft() -> Result<(String, String), String> {
-    let staging = format!("{}/download", DATA);
+    let staging = format!("{}/download-{}", DATA, std::process::id());
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
     let (sums, signature) = (format!("{}/SHA256SUMS.txt", staging), format!("{}/SHA256SUMS.txt.asc", staging));
@@ -448,7 +448,7 @@ pub fn updates() -> Result<Vec<(&'static str, String)>, String> {
     }
     mount_root()?;
     prepare()?;
-    inside(&["/usr/bin/apt-get", "update"])?;
+    inside(&["/usr/bin/apt-get", "-o", "DPkg::Lock::Timeout=300", "update"])?;
     // Without a list (no network, no update key) the built-in versions still count.
     if mine.iter().any(|a| matches!(a.source, Source::Archive { .. })) {
         let _ = Command::new("/bin/moolux").args(["pkg", "check"]).stdin(Stdio::null()).output();
@@ -490,10 +490,10 @@ pub fn install(app: &App) -> Result<(), String> {
         write(&keyring, key, 0o644)?;
         write(&list, &format!("deb [arch=amd64 signed-by={}] {}\n", keyring, line), 0o644)?;
     }
-    inside(&["/usr/bin/apt-get", "update"])?;
+    inside(&["/usr/bin/apt-get", "-o", "DPkg::Lock::Timeout=300", "update"])?;
     // Other packages ask it questions while they are unpacked, so it goes first.
-    inside(&["/usr/bin/apt-get", "install", "-y", "debconf"])?;
-    let mut args = vec!["/usr/bin/apt-get", "install", "-y"];
+    inside(&["/usr/bin/apt-get", "-o", "DPkg::Lock::Timeout=300", "install", "-y", "debconf"])?;
+    let mut args = vec!["/usr/bin/apt-get", "-o", "DPkg::Lock::Timeout=300", "install", "-y"];
     let mut packages = app.packages.to_vec();
     if let Source::ArtCraft = app.source {
         packages[0] = fetch_artcraft()?;
@@ -509,7 +509,7 @@ pub fn install(app: &App) -> Result<(), String> {
             write("/usr/local/bin/tn5250j", TN5250J, 0o755)?;
         }
     }
-    let _ = inside(&["/usr/bin/apt-get", "clean"]);
+    let _ = inside(&["/usr/bin/apt-get", "-o", "DPkg::Lock::Timeout=300", "clean"]);
     let _ = fs::remove_file(format!("{}/var/cache/artcraft-launcher.deb", MERGED));
     // The repository's own package may add a second line for the same repository.
     if matches!(app.source, Source::Repository { .. }) {
@@ -551,7 +551,7 @@ pub fn remove(app: &App) -> Result<(), String> {
     }
     let mine: Vec<&str> = app.packages.iter().copied().filter(|p| !others.iter().any(|o| o.packages.contains(p))).collect();
     let _ = fs::remove_file(format!("{}/etc/apt/sources.list.d/{}.list", MERGED, app.id));
-    let mut args = vec!["/usr/bin/apt-get", "remove", "--purge", "--autoremove", "-y"];
+    let mut args = vec!["/usr/bin/apt-get", "-o", "DPkg::Lock::Timeout=300", "remove", "--purge", "--autoremove", "-y"];
     args.extend(mine);
     inside(&args).map(|_| ())
 }
