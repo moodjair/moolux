@@ -2951,6 +2951,9 @@ pub fn glob_expand(pat: &str) -> Vec<String> {
     cur
 }
 
+/// The most words one `{a..b}` may make.
+const BRACE_LIMIT: i128 = 100_000;
+
 pub fn brace_expand(s: &str) -> Vec<String> {
     let c: Vec<char> = s.chars().collect();
     // find first top-level '{' with matching '}' containing ',' or '..'
@@ -2989,8 +2992,11 @@ pub fn brace_expand(s: &str) -> Vec<String> {
                 } else if let Some((a, b)) = inner.split_once("..") {
                     if let (Ok(x), Ok(y)) = (a.parse::<i64>(), b.parse::<i64>()) {
                         let width = if a.starts_with('0') && a.len() > 1 { a.len() } else { 0 };
-                        let range: Vec<i64> = if x <= y { (x..=y).collect() } else { (y..=x).rev().collect() };
-                        variants = range.iter().map(|n| format!("{:0w$}", n, w = width)).collect();
+                        // A range of billions is left as written instead of filling the memory.
+                        if (i128::from(x) - i128::from(y)).abs() < BRACE_LIMIT {
+                            let range: Vec<i64> = if x <= y { (x..=y).collect() } else { (y..=x).rev().collect() };
+                            variants = range.iter().map(|n| format!("{:0w$}", n, w = width)).collect();
+                        }
                     } else if a.chars().count() == 1 && b.chars().count() == 1 {
                         let (x, y) = (a.chars().next().unwrap() as u32, b.chars().next().unwrap() as u32);
                         let range: Vec<u32> = if x <= y { (x..=y).collect() } else { (y..=x).rev().collect() };
@@ -3175,5 +3181,18 @@ impl<'a> ArithParser<'a> {
                 0
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod brace_tests {
+    use super::brace_expand;
+
+    #[test]
+    fn a_huge_brace_range_stays_as_written() {
+        assert_eq!(brace_expand("x{1..9999999999999}"), vec!["x{1..9999999999999}".to_string()]);
+        assert_eq!(brace_expand("{-9223372036854775808..9223372036854775807}").len(), 1);
+        assert_eq!(brace_expand("a{1..3}"), vec!["a1", "a2", "a3"]);
+        assert_eq!(brace_expand("{03..05}"), vec!["03", "04", "05"]);
     }
 }

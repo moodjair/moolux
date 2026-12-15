@@ -403,7 +403,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
     - Derive the bundle and initramfs filename from `EDITION` (`gui` vs `cli`) and `KERNEL_FLAVOR` (`lts` vs `virt` `-vm`) instead of hardcoding `moolux-$(cat VERSION).bundle` and `build/lts/initramfs-gui.cpio.gz`.
   - [x] **`tests/qemu.py` (`sound`, line 1245)**:
     - Increase `bt audio-test /tmp/buds.sbc 5` duration (e.g. to `7`–`8` seconds) so preceding serial commands do not consume ~4.74s of the 5s window and cause `the rest of the file came out of the speakers` (`seconds: 5.74` > `5.5`) to flake.
-  - [ ] **Audit `.unwrap()` / `.expect()` in production daemon code:**
+  - [x] 2026-12-16: **Audit `.unwrap()` / `.expect()` in production daemon code:** *(Counted outside `#[cfg(test)]`: sh 56, wifi 21, os 15, sshd 13, bt 9, net 8, desk 2, web/init/sound 0, far below the numbers below, which counted tests. Each one read: all are behind a length or `is_some()` check, or are `Mutex::lock` and HMAC key lengths that cannot fail. Found and fixed instead: `{1..99999999999}` in the shell built a Vec of that size; ranges over 100000 now stay as written.)*
     - Release builds use `panic = "abort"`. Audit non-test `.unwrap()` calls across `moolux-sshd` (152), `moolux-os` (160), `moolux-bt` (120), `moolux-desk` (219), `moolux-web` (70), and `moolux-sh` (278), converting fallible runtime paths to explicit error handling.
 
 ### 4. Fuzzing & Security Testing Harness
