@@ -731,6 +731,57 @@ pub fn user_entries(home: &str) -> Vec<(String, PathBuf)> {
     found
 }
 
+/// Where an AppImage is unpacked to be run: one folder per file and version, so a newer
+/// AppImage is unpacked afresh and the old folder can go.
+fn appimage_clean(name: &str) -> String {
+    name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect()
+}
+
+fn appimage_key(name: &str, size: u64, mtime: i64) -> String {
+    format!("{}-{}-{}", appimage_clean(name), size, mtime)
+}
+
+/// The part of an AppImage's name before its version ("pdfcraft-"), which its unpackings share.
+fn appimage_program(name: &str) -> String {
+    appimage_clean(name.split(|c: char| c.is_ascii_digit()).next().unwrap_or(name))
+}
+
+/// An AppImage cannot be mounted here (no FUSE), and running it with
+/// `APPIMAGE_EXTRACT_AND_RUN` unpacks it into /tmp, which is memory, at every start. Unpack
+/// it once, into the user's cache, and give the `AppRun` to start. Done with the user's rights.
+fn appimage_unpacked(image: &str, home: &str) -> Result<PathBuf, String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::metadata(image).map_err(|e| format!("{}: {}", image, e))?;
+    let name = Path::new(image).file_name().and_then(|n| n.to_str()).unwrap_or("app");
+    let base = PathBuf::from(format!("{}/.cache/moolux-appimage", home));
+    let key = appimage_key(name, meta.len(), meta.mtime());
+    let ready = base.join(&key).join("squashfs-root");
+    if ready.join("AppRun").exists() {
+        return Ok(ready);
+    }
+    fs::create_dir_all(&base).map_err(|e| format!("{}: {}", base.display(), e))?;
+    // Older unpackings of the same program go; a half-done one is started again.
+    let program = appimage_program(name);
+    if program.len() >= 3 {
+        for old in fs::read_dir(&base).into_iter().flatten().flatten() {
+            let n = old.file_name().to_string_lossy().into_owned();
+            if n.starts_with(&program) && n != key {
+                let _ = fs::remove_dir_all(old.path());
+            }
+        }
+    }
+    let part = base.join(format!("{}.part", key));
+    let _ = fs::remove_dir_all(&part);
+    fs::create_dir_all(&part).map_err(|e| e.to_string())?;
+    let status = Command::new(image).arg("--appimage-extract").current_dir(&part).env("APPIMAGE_EXTRACT_AND_RUN", "1").stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| format!("{}: {}", image, e))?;
+    if !status.success() || !part.join("squashfs-root/AppRun").exists() {
+        let _ = fs::remove_dir_all(&part);
+        return Err(format!("{}: could not be unpacked", name));
+    }
+    fs::rename(&part, base.join(&key)).map_err(|e| e.to_string())?;
+    Ok(ready)
+}
+
 /// `desk app ID [FILE...]`, or `desk app artcraft --entry FILE.desktop` for what the
 /// launcher installed.
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -860,6 +911,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         _ => line.extend(args[1..].iter().cloned()),
     }
+    // An AppImage is unpacked once and started from there; when that fails, it runs as before.
+    let mut appimage_env: Vec<(&str, String)> = Vec::new();
+    if line.first().is_some_and(|p| p.to_ascii_lowercase().ends_with(".appimage")) {
+        let image = line[0].clone();
+        match appimage_unpacked(&image, &home) {
+            Ok(dir) => {
+                line[0] = dir.join("AppRun").to_string_lossy().into_owned();
+                appimage_env = vec![("APPIMAGE", image), ("APPDIR", dir.to_string_lossy().into_owned())];
+            }
+            Err(e) => eprintln!("desk: {} (starting it the slow way)", e),
+        }
+    }
     let mut c = Command::new(line.first().ok_or("nothing to start")?);
     c.args(&line[1..]);
     c.env_clear()
@@ -878,6 +941,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .env("CUPS_SERVER", moolux_desk::print::cups::SOCKET_IN);
     // There is no FUSE: AppImages unpack themselves instead.
     c.env("APPIMAGE_EXTRACT_AND_RUN", "1");
+    c.envs(appimage_env);
     c.envs(app.env.iter().copied());
     Err(format!("{}: {}", app.name, c.exec()))
 }
@@ -894,6 +958,18 @@ mod tests {
         assert!(!is_launcher_itself("/home/u/.local/share/pdfcraft/pdfcraft %U"));
         assert_eq!(entry_dirs("/data/home/budi"), ["/data/home/budi/.local/share/applications"]);
         assert_eq!(entry_dirs("/root").len(), 2);
+    }
+
+    #[test]
+    fn each_appimage_version_has_its_own_unpacking() {
+        let a = appimage_key("pdfcraft-0.23.2-linux-x86_64.AppImage", 151_304_696, 1_765_000_000);
+        assert_eq!(a, "pdfcraft-0.23.2-linux-x86_64.AppImage-151304696-1765000000");
+        assert_ne!(a, appimage_key("pdfcraft-0.24.0-linux-x86_64.AppImage", 151_304_696, 1_765_000_000));
+        assert_ne!(a, appimage_key("pdfcraft-0.23.2-linux-x86_64.AppImage", 151_304_697, 1_765_000_000));
+        // Nothing in a name can leave the cache folder.
+        assert!(!appimage_key("../../etc/x y", 1, 2).contains('/'));
+        assert_eq!(appimage_program("pdfcraft-0.23.2-linux-x86_64.AppImage"), "pdfcraft-");
+        assert_eq!(appimage_program("42.AppImage"), "");
     }
 
     #[test]
