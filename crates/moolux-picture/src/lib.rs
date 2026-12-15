@@ -2,6 +2,9 @@
 
 mod bmp;
 mod gif;
+mod jpeg;
+
+pub use jpeg::encode_jpeg;
 
 use std::fs::File;
 use std::io::Read;

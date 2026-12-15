@@ -449,6 +449,15 @@ def desktop():
         key('meta_l-dot', wait=2)
         screen('symbols')
         key('esc', wait=2)
+        # Choosing a part of the screen dims the rest; a recording makes a video file.
+        key('shift-print', wait=2)
+        screen('choose-part')
+        key('esc', wait=2)
+        key('ctrl-alt-shift-r', wait=4)
+        screen('recording')
+        key('ctrl-alt-shift-r', wait=8)
+        expect(vm, 'a recording of the screen is saved, with its index',
+               'ls -l /data/home/budi/Videos; grep -c idx1 /data/home/budi/Videos/*.avi && echo finished-""ok', 'finished-ok')
         type_text('desk settings Touchpad &\n', 5)
         screen('touchpad-settings')
         key('alt-f4')

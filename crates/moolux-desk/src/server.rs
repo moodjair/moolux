@@ -26,6 +26,7 @@ mod desktop;
 mod dnd;
 mod primary;
 mod quick;
+mod record;
 mod search;
 mod activation;
 mod proto;
@@ -305,6 +306,8 @@ struct State {
     last_input: Instant,
     /// Picking the part of the screen to save: where the button went down.
     selecting: Option<Option<(i32, i32)>>,
+    /// The screen recording going on.
+    recording: Option<record::Recording>,
     /// Save this part of the next picture drawn.
     shot: Option<ui::Rect>,
     /// Subsurfaces, popups, cursors and the clipboard of outside applications.
@@ -1067,6 +1070,8 @@ impl State {
         }
         self.greeter = Greeter::lock(user);
         self.focus_on(None);
+        // Nothing of the lock, or of what is typed there, is recorded.
+        self.stop_recording();
         (self.screen_locked, self.menu, self.drag, self.resize, self.held, self.selecting, self.shot, self.dirty) = (true, false, None, None, false, None, None, true);
         self.notes.clear();
     }
@@ -1112,6 +1117,7 @@ impl State {
     }
 
     fn log_out(&mut self) {
+        self.stop_recording();
         for mut child in self.children.drain(..) {
             let _ = child.kill();
             let _ = child.wait();
@@ -1641,6 +1647,11 @@ impl State {
                 self.launch(&[app]);
                 return;
             }
+            // Ctrl+Alt+Shift+R: record the screen, or stop.
+            if code == 19 && self.mods & 13 == 13 {
+                self.toggle_recording();
+                return;
+            }
             // Super+Space or Alt+Space: find a program; Super+.: a symbol.
             if code == 57 && self.mods & 72 != 0 {
                 self.toggle_search(false);
@@ -1962,6 +1973,7 @@ impl State {
         let wait = self.tip_wait().map_or(wait, |t| t.min(wait));
         let wait = if self.leave_waits() { wait.min(100) } else { wait };
         let wait = if self.fade.is_some() { wait.min(16) } else if self.starting.is_some() { wait.min(120) } else { wait };
+        let wait = if self.recording.is_some() { wait.min(100) } else { wait };
         let wait = if self.frames_due { wait.min(FRAME.saturating_sub(self.framed.elapsed()).as_millis() as i32 + 1) } else { wait };
         let wait = match self.osd {
             Some((_, since)) => wait.min(OSD_TIME.saturating_sub(since.elapsed()).as_millis() as i32 + 10),
@@ -2109,6 +2121,7 @@ impl State {
                 c.text(x + left, top + 9, &title, if win.minimized { 0x8a8a8a } else { 0xdadada });
             }
         }
+        self.draw_recording(c);
         if self.awake {
             c.circle(self.bell_x() - 8, top + PANEL_H / 2, 4, ui::NOTE);
         }
@@ -2201,12 +2214,8 @@ impl State {
         if let Some(p) = self.popup {
             self.draw_popup(c, p);
         }
-        if let Some(Some((sx, sy))) = self.selecting {
-            let (x, y) = self.pointer;
-            let (l, t, w, h) = (x.min(sx), y.min(sy), (x - sx).abs(), (y - sy).abs());
-            for (a, b, cw, ch) in [(l, t, w, 1), (l, t + h, w, 1), (l, t, 1, h), (l + w, t, 1, h)] {
-                c.fill(a, b, cw.max(1), ch.max(1), 0xffd75f);
-            }
+        if let Some(start) = self.selecting {
+            self.draw_selection(c, start);
         }
         self.draw_desk_label(c);
         self.draw_alt_tab(c);
@@ -2496,6 +2505,39 @@ impl State {
             return;
         }
         cursors::draw(c, at.0, at.1, &cursors::ARROW, cursors::Turn::None);
+    }
+
+    /// Choosing a part of the screen to save: the rest is dimmed, with lines through the
+    /// pointer and, once the button is down, the size of what is chosen.
+    fn draw_selection(&self, c: &mut Canvas, start: Option<(i32, i32)>) {
+        let (x, y) = self.pointer;
+        let (w, h) = (c.w, c.h);
+        let part = start.map(|(sx, sy)| ui::Rect { x: x.min(sx), y: y.min(sy), w: (x - sx).abs(), h: (y - sy).abs() });
+        let keep = part.unwrap_or(ui::Rect { x: 0, y: 0, w: 0, h: 0 });
+        for around in [
+            ui::Rect { x: 0, y: 0, w, h: keep.y },
+            ui::Rect { x: 0, y: keep.y + keep.h, w, h: h - keep.y - keep.h },
+            ui::Rect { x: 0, y: keep.y, w: keep.x, h: keep.h },
+            ui::Rect { x: keep.x + keep.w, y: keep.y, w: w - keep.x - keep.w, h: keep.h },
+        ] {
+            tint(c, around, 0x000000, 90);
+        }
+        match part {
+            Some(r) => {
+                for (a, b, cw, ch) in [(r.x, r.y, r.w, 1), (r.x, r.y + r.h, r.w, 1), (r.x, r.y, 1, r.h), (r.x + r.w, r.y, 1, r.h)] {
+                    c.fill(a, b, cw.max(1), ch.max(1), 0xffd75f);
+                }
+                let label = format!("{} × {}", r.w, r.h);
+                let width = crate::canvas::text_width(&label) + 16;
+                let (bx, by) = ((x + 14).min(w - width - 2), (y + 18).min(h - 26));
+                c.round(bx, by, width, 24, 6, 0x202020);
+                c.text(bx + 8, by + 4, &label, 0xffffff);
+            }
+            None => {
+                c.fill(x, 0, 1, h, 0xffd75f);
+                c.fill(0, y, w, 1, 0xffd75f);
+            }
+        }
     }
 
     /// The pointer's picture for a cursor plane `side` pixels square, with its hot spot.
@@ -3155,6 +3197,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         last_input: Instant::now(),
         selecting: None,
         shot: None,
+        recording: None,
         ext: proto::Extra::default(),
         popup: None,
         search: String::new(),
@@ -3374,7 +3417,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         state.tip_tick();
         // The pointer goes on the cursor plane unless someone watches from afar, who would
         // not see it there.
-        let side = output.pointer_side().filter(|_| !remote.connected());
+        // The cursor plane is not in the picture: a recording has the pointer drawn into it.
+        let side = output.pointer_side().filter(|_| !remote.connected() && state.recording.is_none());
         let image = side.and_then(|side| state.pointer_image(side));
         let hw = match image {
             Some((image, hot)) => output.pointer(image, hot, (state.pointer.0 - hot.0, state.pointer.1 - hot.1), state.warm),
@@ -3397,6 +3441,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             state.fade = output.is_on().then(|| (back.clone(), Instant::now()));
             state.dirty = true;
         }
+        state.record_tick(&back);
         state.dirty |= state.fade.is_some() || state.starting.is_some();
         let drew = state.dirty;
         if state.dirty {

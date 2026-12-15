@@ -188,7 +188,7 @@
     - **Emoji & Symbol Picker (`Super+.`)**: searchable common symbols (`✓`, `×`, `→`, `•`, `°`, `±`, `€`, `£`, `¥`) and popular emoji categories.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-30] Screen Capture Suite: Interactive Region Screenshot (`Shift+PrintScreen`) & Screen Recorder (`Ctrl+Alt+Shift+R`) (`moolux-desk`)**
+- [x] **[Q-30] Screen Capture Suite: Interactive Region Screenshot (`Shift+PrintScreen`) & Screen Recorder (`Ctrl+Alt+Shift+R`) (`moolux-desk`)**
   - Upgrade `Shift+PrintScreen` in `server.rs` and `screenshot.rs` to an interactive dimmed-screen drag-box overlay with crosshair cursor, live `W×H` badge, `Esc` cancel, and instant save + `image/png` clipboard copy on release.
   - Add a lightweight built-in screen recorder (`Ctrl+Alt+Shift+R` start/stop, saving to `~/Videos/recording-YYYYMMDD-HHMMSS.avi` or `.webm`/MJPEG with a blinking red recording dot + elapsed timer in the panel).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.

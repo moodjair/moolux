@@ -30,6 +30,7 @@ mod session;
 mod settings;
 mod store;
 mod tasks;
+mod recorder;
 mod screenshot;
 mod term;
 mod viewer;
@@ -59,6 +60,7 @@ fn run() -> Result<(), String> {
         Some("kill") => tasks::kill_command(&args[1..]),
         Some("screenshot") => ipc::screenshot(),
         // Run for the user by the desktop: things it does from the panel and the desktop menu.
+        Some("record") => recorder::run(&args[1..]),
         Some("set-setting") if args.len() == 3 => settings::save_setting(&args[1], &args[2]),
         Some("new-folder") => files::new_folder_in_home(),
         Some("remote") => server::remote::command(&args[1..]),
