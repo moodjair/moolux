@@ -580,7 +580,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 
 ### 2. Release Pipeline, Trust Chain & VM/Cloud Images
 - **Tasks:**
-  - [ ] Create `.github/workflows/release.yml` triggered on version tags (`v*`) to build and publish official release artifacts on GitHub Releases:
+  - [~] 2026-12-16 *(`.github/workflows/release.yml` written, YAML parses, **never run on GitHub**. On a `v*` tag equal to `VERSION` it builds the four ISOs from `kernel.lock`, the signed bundle and `SHA256SUMS` (+ `.sig`, public key) and makes a DRAFT release; signing happens only if the repository secret `UPDATE_KEY` is set, which is the owner's decision (it puts the private update key on GitHub). NOT done: `.qcow2`/`.vmdk`/`.ova` images and `moolux disk grow` (needs an installed-disk image builder), and no key other than the update key signs SHA256SUMS. Try with a tag `v0.0.0-test` before trusting it.)* Create `.github/workflows/release.yml` triggered on version tags (`v*`) to build and publish official release artifacts on GitHub Releases:
     - `moolux-X.Y.Z.iso` (GUI Desktop, LTS drivers)
     - `moolux-cli-X.Y.Z.iso` (CLI/Server/Router, LTS drivers)
     - `moolux-cli-X.Y.Z-vm.iso` (lean VM edition)

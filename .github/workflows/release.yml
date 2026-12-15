@@ -1,0 +1,67 @@
+name: Release
+# Runs when a version tag is pushed (git tag v7.0.1 && git push origin v7.0.1).
+# It builds the four ISOs, the signed update bundle and SHA256SUMS, and puts them in a DRAFT
+# release: nothing is public until the owner reads it and presses Publish.
+# Signing needs the repository secret UPDATE_KEY (the PEM of the Ed25519 update key, the one
+# whose public half is in the images). Without it the bundle is not made and the release
+# says so. Nothing here has been run on GitHub yet: try it with a tag like v0.0.0-test first.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools cpio zstd grub-pc-bin grub-efi-amd64-bin xorriso mtools openssl
+          rustup target add x86_64-unknown-linux-musl
+      - name: The tag must be the version in VERSION
+        run: |
+          [ "${GITHUB_REF_NAME#v}" = "$(cat VERSION)" ] || { echo "::error::tag ${GITHUB_REF_NAME} but VERSION is $(cat VERSION)"; exit 1; }
+      - name: Update key
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          if [ -n "$UPDATE_KEY" ]; then
+            mkdir -p ~/.config/moolux
+            (umask 077; printf '%s\n' "$UPDATE_KEY" > ~/.config/moolux/update.key)
+            echo SIGN=1 >> "$GITHUB_ENV"
+          else
+            echo "::warning::no UPDATE_KEY secret: the release will have no signed bundle"
+          fi
+      - name: Kernels (pinned by kernel.lock)
+        run: |
+          KERNEL_FLAVOR=virt ./scripts/fetch-kernel.sh
+          KERNEL_FLAVOR=lts ./scripts/fetch-kernel.sh
+      - name: Images
+        run: |
+          for flavor in virt lts; do for edition in cli gui; do
+            KERNEL_FLAVOR=$flavor EDITION=$edition ./scripts/make-iso.sh
+          done; done
+      - name: Signed bundle
+        if: env.SIGN == '1'
+        run: KERNEL_FLAVOR=lts EDITION=gui ./scripts/make-bundle.sh
+      - name: Checksums and their signature
+        run: |
+          mkdir -p dist
+          cp build/moolux-*.iso dist/
+          [ -f build/moolux-$(cat VERSION).bundle ] && cp build/moolux-$(cat VERSION).bundle dist/ || true
+          cp kernel.lock dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+          if [ "$SIGN" = 1 ]; then
+            openssl pkeyutl -sign -rawin -inkey ~/.config/moolux/update.key -in dist/SHA256SUMS -out dist/SHA256SUMS.sig
+            openssl pkey -in ~/.config/moolux/update.key -pubout -out dist/update.pub.pem
+          fi
+          ls -l dist
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --title "MooLux ${GITHUB_REF_NAME#v}" \
+            --notes "Verify: sha256sum -c SHA256SUMS. SHA256SUMS.sig is an Ed25519 signature (openssl pkeyutl -verify -rawin -pubin -inkey update.pub.pem -in SHA256SUMS -sigfile SHA256SUMS.sig). kernel.lock lists the exact Alpine kernel and firmware packages (GPL source: see THIRD_PARTY_LICENSES.md)."
