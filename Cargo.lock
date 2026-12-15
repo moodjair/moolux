@@ -1804,7 +1804,7 @@ dependencies = [
  "moolux-users",
  "rustix 0.38.44",
  "ruzstd",
- "sha2 0.11.3",
+ "sha2 0.10.9",
  "tar",
  "zip",
 ]

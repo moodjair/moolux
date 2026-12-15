@@ -12,4 +12,4 @@ name = "sound"
 path = "src/main.rs"
 
 [dependencies]
-libc = "0.2"
+libc = { workspace = true }

@@ -5,4 +5,4 @@ edition = "2021"
 description = "MooLux accounts: /etc/passwd, password files and administrators"
 
 [dependencies]
-argon2 = { version = "0.5", features = ["std"] }
+argon2 = { workspace = true }

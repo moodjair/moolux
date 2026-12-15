@@ -9,6 +9,6 @@ name = "svc"
 path = "src/main.rs"
 
 [dependencies]
-libc = "0.2"
+libc = { workspace = true }
 moolux-health = { path = "../moolux-health" }
 moolux-ntp = { path = "../moolux-ntp" }

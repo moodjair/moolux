@@ -435,7 +435,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 
 ### 2. Workspace Consolidation & CI Automation
 - **Tasks:**
-  - [ ] Centralize shared crate versions under `[workspace.dependencies]` in root `Cargo.toml` (eliminate duplicate major versions like `sha2 0.10` + `0.11`).
+  - [x] 2026-12-16 *(libc, sha2, sha1, tar, flate2, rustix, tokio, argon2, des, zip, webpki-roots, rustls-rustcrypto, rustls-pki-types are in `[workspace.dependencies]`; `moolux-sh` moved from sha2 0.11 to 0.10, so one sha2 in `Cargo.lock`. The other duplicates (aes, hmac, digest, rand, getrandom, ...) come in through RustCrypto crates and are not ours to pick; `rustls` differs on purpose: the browser builds with aws-lc-rs, outside the workspace.)* Centralize shared crate versions under `[workspace.dependencies]` in root `Cargo.toml` (eliminate duplicate major versions like `sha2 0.10` + `0.11`).
   - [x] *(2026-12-15: `rsa` is only used in `apk.rs` to verify Alpine package signatures with a public key (`VerifyingKey`), which does not touch the private-key operation of RUSTSEC-2023-0071; recorded in `deny.toml`.)* Evaluate `rsa 0.9` in `moolux-os` (`RUSTSEC-2023-0071`; document verification-only usage or track upgrade).
   - [ ] Split monolithic source files (>2,000 LOC) into cohesive submodules when touching them:
     - `crates/moolux-sh/src/applets/awk.rs` (3,392 LOC)

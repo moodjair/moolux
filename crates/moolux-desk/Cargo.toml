@@ -9,7 +9,7 @@ name = "desk"
 path = "src/main.rs"
 
 [dependencies]
-libc = "0.2"
+libc = { workspace = true }
 moolux-users = { path = "../moolux-users" }
 moolux-health = { path = "../moolux-health" }
 moolux-picture = { path = "../moolux-picture" }
@@ -25,6 +25,6 @@ symphonia = { version = "0.6", default-features = false, features = ["mp3", "ogg
 hayro = "0.10"
 # IPP to printers is HTTP (and HTTPS for ipps://).
 moolux-fetch = { path = "../moolux-fetch" }
-des = "0.8"
+des = { workspace = true }
 miniz_oxide = { version = "0.8", default-features = false }
 fontdue = "0.9"
