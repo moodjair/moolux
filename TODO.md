@@ -366,6 +366,8 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 
 - [x] 2026-12-15: **awk did not start on a small machine.** It ran the interpreter on a thread with a 256 MiB stack; in a 256 MB VM the kernel refused that map and every `awk` said "Resource temporarily unavailable" (QEMU `basic`: `awk sums a column`, `awk -F and printf`). It now tries 256, 64, 16, 4 MiB and then the main thread. `tests/qemu.py basic`: 0 failures.
 
+- [x] 2026-12-15 QEMU run on this server (virt kernel, loaded host): `basic storage router firewall usb datadisk eject` 0 failures. Still red, and not from code of this session: `server` (3 zram checks: the kernel here has no zram module; `nc` TCP, flaky under load), `box` (the same `nc` TCP), `sound` (4) and `microphone` (2) ("no sound card": the QEMU sound device or its modules are missing here). `wifi` was not run. `tests/desktop.py` still 39 red here (tests that type into a terminal); Q-33 is not proven green.
+
 ## P0 — Security, Cryptography & Correctness (Fix First)
 
 ### 0. Stop Auto-Bundling Host SSH Public Keys into Release Images (`scripts/build-initramfs.sh`)
