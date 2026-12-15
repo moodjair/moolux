@@ -543,6 +543,13 @@ fn main() {
     splash::draw();
     // Before anything reads /etc.
     let disk = storage::mount_persistent();
+    // Ensure minimal /etc/passwd and /etc/group exist so C/musl binaries (e.g. tn5250 getpwuid) succeed.
+    if !std::path::Path::new("/etc/passwd").exists() {
+        let _ = fs::write("/etc/passwd", "root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/sh\n");
+    }
+    if !std::path::Path::new("/etc/group").exists() {
+        let _ = fs::write("/etc/group", "root:x:0:\naudio:x:29:\nnobody:x:65534:\n");
+    }
     let bootlog = bootlog::BootLog::begin();
     load_listed_modules();
     if let Ok(name) = fs::read_to_string("/etc/hostname") {

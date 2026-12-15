@@ -1,6 +1,7 @@
 //! Software: the add-ons (browsers, programs, developer tools) and what `moolux pkg` offers, to install and remove with
 //! a click.
 
+use std::collections::VecDeque;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -47,7 +48,15 @@ fn parse(table: &str) -> Vec<Package> {
 struct Job {
     /// Package key (`addon` id, `moolux pkg` name, or `"__check__"`).
     key: String,
+    name: String,
     rx: mpsc::Receiver<Result<String, String>>,
+}
+
+struct QueuedJob {
+    key: String,
+    name: String,
+    action: &'static str,
+    args: Vec<String>,
 }
 
 fn job_key(p: &Package) -> String {
@@ -73,8 +82,10 @@ pub struct Store {
     grab: Option<i32>,
     glide: ui::Glide,
     since: Option<std::time::Instant>,
-    /// Commands currently running in the background (can run in parallel).
-    jobs: Vec<Job>,
+    /// Currently running install/remove/check job.
+    active: Option<Job>,
+    /// Queued installs/removals executed sequentially so add-on overlays/dpkg never collide.
+    queue: VecDeque<QueuedJob>,
 }
 
 fn button(row: usize) -> Rect {
@@ -145,8 +156,16 @@ impl Store {
         self.packages = offers().chain(parse(&table.unwrap_or_default())).collect();
     }
 
+    fn is_running(&self, key: &str) -> bool {
+        self.active.as_ref().is_some_and(|j| j.key == key)
+    }
+
+    fn is_queued(&self, key: &str) -> bool {
+        self.queue.iter().any(|j| j.key == key)
+    }
+
     fn is_busy(&self, key: &str) -> bool {
-        self.jobs.iter().any(|j| j.key == key)
+        self.is_running(key) || self.is_queued(key)
     }
 
     fn change(&mut self, i: usize, renewing: bool) {
@@ -196,12 +215,7 @@ impl Store {
         };
         self.asked = None;
         let name = p.name.clone();
-        self.run(key, args);
-        self.message = if self.jobs.len() > 1 {
-            format!("{} {}... ({} tasks running)", if action == "install" { "installing" } else { "removing" }, name, self.jobs.len())
-        } else {
-            format!("{} {}... this can take several minutes", if action == "install" { "installing" } else { "removing" }, name)
-        };
+        self.enqueue(QueuedJob { key, name: name.clone(), action, args });
     }
 
     fn check(&mut self) {
@@ -212,22 +226,43 @@ impl Store {
             self.message = "type your password first".into();
             return;
         }
-        self.message = "asking the publishers for newer versions...".into();
-        self.run("__check__".into(), ["/bin/desk", "addon", "check"].map(String::from).to_vec());
+        self.enqueue(QueuedJob {
+            key: "__check__".into(),
+            name: "updates".into(),
+            action: "check",
+            args: ["/bin/desk", "addon", "check"].map(String::from).to_vec(),
+        });
     }
 
-    /// Run a command as root in the background without blocking other installs.
-    fn run(&mut self, key: String, args: Vec<String>) {
+    /// Queue a root command and start it immediately if nothing else is running.
+    fn enqueue(&mut self, job: QueuedJob) {
+        if self.active.is_none() {
+            self.start_job(job);
+        } else {
+            let name = job.name.clone();
+            self.queue.push_back(job);
+            let running = self.active.as_ref().map(|j| j.name.as_str()).unwrap_or("");
+            self.message = format!("queued {} (working on {}, {} in queue)", name, running, self.queue.len());
+        }
+    }
+
+    fn start_job(&mut self, job: QueuedJob) {
         let password = self.password.clone();
         let (send, rx) = mpsc::channel();
+        let args = job.args;
         std::thread::spawn(move || {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
             let _ = send.send(as_root(&password, &args, ""));
         });
-        self.jobs.push(Job { key, rx });
-        if self.since.is_none() {
-            self.since = Some(std::time::Instant::now());
-        }
+        self.message = if job.action == "check" {
+            "asking the publishers for newer versions...".into()
+        } else if self.queue.is_empty() {
+            format!("{} {}... this can take several minutes", if job.action == "install" { "installing" } else { "removing" }, job.name)
+        } else {
+            format!("{} {}... ({} more in queue)", if job.action == "install" { "installing" } else { "removing" }, job.name, self.queue.len())
+        };
+        self.active = Some(Job { key: job.key, name: job.name, rx });
+        self.since = Some(std::time::Instant::now());
     }
 
     fn shown(&self) -> Vec<usize> {
@@ -264,7 +299,10 @@ impl App for Store {
             let y = LIST + row * ROW + offset;
             c.fill(8, y + 2, W - 28, ROW - 4, ui::FIELD);
             c.text(18, y + 6, &format!("{}  {}", p.name, p.version), ui::TEXT);
-            let busy = self.is_busy(&job_key(p));
+            let key = job_key(p);
+            let running = self.is_running(&key);
+            let queued = self.is_queued(&key);
+            let busy = running || queued;
             let both = !busy && p.addon.is_some() && !p.have.is_empty();
             let room = if both { W - 262 } else { W - 162 };
             c.text(18, y + 23, &ui::clip(&p.about, (room / glyph_w()) as usize), ui::DIM);
@@ -272,8 +310,10 @@ impl App for Store {
             if both {
                 ui::button(c, slot(renew(0)), if p.have == "old" { "Remove" } else { "Reinstall" }, ui::BUTTON);
             }
-            let (label, colour) = if busy {
+            let (label, colour) = if running {
                 ("Working...", ui::BUTTON)
+            } else if queued {
+                ("Queued", ui::BUTTON)
             } else {
                 match p.have.as_str() {
                     "yes" => ("Remove", ui::BUTTON),
@@ -300,7 +340,7 @@ impl App for Store {
         }
         self.bar = ui::Scrollbar { track: Rect { x: W - 16, y: LIST, w: ui::SCROLL_W, h: end - LIST }, total: list.len(), shown: SHOWN, top: self.top };
         self.bar.draw(c);
-        if let (false, Some(since)) = (self.jobs.is_empty(), self.since) {
+        if let (Some(_), Some(since)) = (&self.active, self.since) {
             // How long it takes is not known: a light that goes to and fro says it is alive.
             let (track, lamp) = (W - 32, 140);
             let at = (since.elapsed().as_millis() as i32 / 4) % (2 * (track - lamp));
@@ -384,35 +424,30 @@ impl App for Store {
         if self.glide.active() {
             Some(Duration::from_millis(16))
         } else {
-            (!self.jobs.is_empty()).then(|| Duration::from_millis(50))
+            self.active.is_some().then(|| Duration::from_millis(50))
         }
     }
 
     fn ready(&mut self) -> bool {
-        let moving = self.glide.step() || !self.jobs.is_empty();
-        let mut finished: Vec<Result<String, String>> = Vec::new();
-        self.jobs.retain(|job| match job.rx.try_recv() {
-            Ok(res) => {
-                finished.push(res);
-                false
-            }
-            Err(mpsc::TryRecvError::Empty) => true,
-            Err(mpsc::TryRecvError::Disconnected) => false,
-        });
-        if finished.is_empty() {
-            return moving;
-        }
-        if self.jobs.is_empty() {
-            self.since = None;
-        }
+        let moving = self.glide.step() || self.active.is_some();
+        let finished = match &self.active {
+            Some(job) => match job.rx.try_recv() {
+                Ok(res) => Some(res),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err("task stopped unexpectedly".into())),
+            },
+            None => None,
+        };
+        let Some(res) = finished else { return moving };
+        self.active = None;
         self.reload();
-        if let Some(last) = finished.pop() {
-            let text = last.unwrap_or_else(|e| e);
-            self.message = if self.jobs.is_empty() {
-                text
-            } else {
-                format!("{} ({} still running)", text, self.jobs.len())
-            };
+        let text = res.unwrap_or_else(|e| e);
+        if let Some(next) = self.queue.pop_front() {
+            self.start_job(next);
+            self.message = format!("{} | {}", text, self.message);
+        } else {
+            self.since = None;
+            self.message = text;
         }
         true
     }

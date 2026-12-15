@@ -204,7 +204,7 @@ impl Terminal {
 
     /// The room one character takes.
     fn cell(&self) -> (i32, i32) {
-        ((glyph_w() * self.zoom + 50) / 100, (GLYPH_H * self.zoom + 50) / 100)
+        crate::canvas::cell_size(self.zoom)
     }
 
     /// Columns and lines in a window of that size.
@@ -682,6 +682,9 @@ impl Terminal {
     fn draw_char(&self, c: &mut Canvas, (x, y): (i32, i32), ch: char, fg: u32, bold: bool, cells: i32) {
         if self.zoom == 100 {
             return c.glyph_cells(x, y, ch, fg, bold, cells);
+        }
+        if cells == 1 && c.glyph_zoom(x, y, ch, fg, bold, self.zoom) {
+            return;
         }
         // Drawn white on black at the plain size, then enlarged as a mask.
         let (w, h) = (cells * glyph_w(), GLYPH_H);

@@ -906,6 +906,12 @@ impl State {
             self.open_quick();
             return;
         }
+        if args == ["snip"] {
+            self.menu = false;
+            self.selecting = Some(None);
+            self.dirty = true;
+            return;
+        }
         if args == ["suspend"] {
             self.suspend();
             return;
@@ -3382,10 +3388,10 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         }
         if state.notes.iter().any(|(_, t)| t.elapsed().as_secs() >= 5) {
             state.notes.retain(|(_, t)| t.elapsed().as_secs() < 5);
-            if state.osd.is_some_and(|(_, t)| t.elapsed() >= OSD_TIME) {
-                (state.osd, state.dirty) = (None, true);
-            }
             state.dirty = true;
+        }
+        if state.osd.is_some_and(|(_, t)| t.elapsed() >= OSD_TIME) {
+            (state.osd, state.dirty) = (None, true);
         }
         display.dispatch_clients(&mut state).map_err(|e| e.to_string())?;
         state.tick();

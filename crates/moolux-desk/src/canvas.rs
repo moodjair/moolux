@@ -15,6 +15,24 @@ pub fn glyph_w() -> i32 {
     get_raster_width(FontWeight::Regular, RasterHeight::Size16) as i32
 }
 
+fn raster_height(zoom: i32) -> Option<RasterHeight> {
+    match zoom {
+        100 => Some(RasterHeight::Size16),
+        125 => Some(RasterHeight::Size20),
+        150 => Some(RasterHeight::Size24),
+        200 => Some(RasterHeight::Size32),
+        _ => None,
+    }
+}
+
+/// Exact character cell size for a terminal zoom percentage (matching native bitmap sizes).
+pub fn cell_size(zoom: i32) -> (i32, i32) {
+    match raster_height(zoom) {
+        Some(h) => (get_raster_width(FontWeight::Regular, h) as i32, h.val() as i32),
+        None => ((glyph_w() * zoom + 50) / 100, (GLYPH_H * zoom + 50) / 100),
+    }
+}
+
 pub struct Canvas<'a> {
     pub px: &'a mut [u32],
     pub w: i32,
@@ -48,6 +66,20 @@ impl Canvas<'_> {
     /// emoji) take two cells.
     pub fn glyph(&mut self, x: i32, y: i32, c: char, fg: u32, bold: bool) {
         self.glyph_cells(x, y, c, fg, bold, char_width(c).max(1) as i32);
+    }
+
+    /// Draw a native-resolution bitmap glyph at `zoom`% (100/125/150/200) without blurry upscaling.
+    /// Returns `true` if a native glyph was drawn, `false` if the caller should fall back to scaling.
+    pub fn glyph_zoom(&mut self, x: i32, y: i32, c: char, fg: u32, bold: bool, zoom: i32) -> bool {
+        let Some(h) = raster_height(zoom) else { return false };
+        let weight = if bold { FontWeight::Bold } else { FontWeight::Regular };
+        let Some(r) = get_raster(c, weight, h) else { return false };
+        for (dy, line) in r.raster().iter().enumerate() {
+            for (dx, &a) in line.iter().enumerate() {
+                self.blend(x + dx as i32, y + dy as i32, fg, a as u32);
+            }
+        }
+        true
     }
 
     /// As `glyph`, in `cells` cells: a terminal gives a wide character one cell

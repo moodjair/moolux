@@ -26,7 +26,7 @@ const GROUPS: [&str; 5] = ["Internet", "Office", "Programming", "Media", "System
 
 /// Menu entries: label, group (none for the two below the groups) and the arguments `desk`
 /// is started with.
-pub const MENU: [(&str, &str, &[&str]); 26] = [
+pub const MENU: [(&str, &str, &[&str]); 27] = [
     ("Web browser", "Internet", &["browser"]),
     // Only listed when their add-ons are installed.
     ("Chromium", "Internet", &["chromium"]),
@@ -34,6 +34,7 @@ pub const MENU: [(&str, &str, &[&str]); 26] = [
     ("File explorer", "System", &["files"]),
     ("Text editor", "Office", &["edit"]),
     ("Image viewer", "Media", &["view"]),
+    ("Screenshot / Snip", "Media", &["snip"]),
     ("Media player", "Media", &["play"]),
     ("Document viewer", "Office", &["pdf"]),
     ("Terminal", "System", &["term"]),
@@ -102,6 +103,7 @@ fn icon(args: &[String]) -> &str {
         [] => "logout",
         ["restart"] => "restart",
         ["keepawake"] | ["suspend"] | ["quick"] => "monitor",
+        ["snip"] => "view",
         ["poweroff"] => "poweroff",
         _ => args[0].as_str(),
     }
@@ -408,12 +410,21 @@ impl State {
         let (px, py) = self.pointer;
         let over = |x: i32, w: i32, y: i32| px >= x && px < x + w && py >= y && py < y + ITEM_H;
         let text_y = (ITEM_H - GLYPH_H) / 2;
+        let group_icon = |g: &str| match g {
+            "Internet" => "browser",
+            "Office" => "edit",
+            "Programming" => "term",
+            "Media" => "view",
+            "System" => "settings",
+            _ => "files",
+        };
         for (row, &group) in l.groups.iter().enumerate() {
             let y = top + row as i32 * ITEM_H;
             if self.search.is_empty() && group == self.start_menu.group {
                 c.round(4, y + 1, CAT_W - 8, ITEM_H - 2, 4, ui::SELECT);
             }
-            c.text(12, y + text_y, group, 0xdadada);
+            ui::icon(c, group_icon(group), 8, y + 4, 20);
+            c.text(32, y + text_y, group, 0xdadada);
         }
         for (k, (label, kind)) in FOOTER.into_iter().enumerate() {
             let y = top + (l.rows - FOOTER.len() + k) as i32 * ITEM_H;

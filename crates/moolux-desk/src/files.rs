@@ -1015,6 +1015,10 @@ impl Files {
         Rect { x: self.size.0 - 80, y: self.size.1 - STATUS_H + 3, w: 72, h: STATUS_H - 6 }
     }
 
+    fn empty_trash_rect(&self) -> Rect {
+        Rect { x: self.size.0 - 252, y: self.size.1 - STATUS_H + 3, w: 96, h: STATUS_H - 6 }
+    }
+
     /// Unpack into a new folder, so that nothing existing is overwritten.
     fn extract(&mut self, path: &Path) {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -1887,7 +1891,14 @@ impl App for Files {
             ui::button(c, self.cancel_rect(), "Cancel", ui::BUTTON);
         }
         if self.job.is_none() {
-            c.text(10, sy + 5, &ui::clip(&status, ((w - 160) / gw).max(4) as usize), ui::TEXT);
+            let show_empty = self.in_trash() && !self.entries.is_empty();
+            let reserve = if show_empty { 270 } else { 160 };
+            c.text(10, sy + 5, &ui::clip(&status, ((w - reserve) / gw).max(4) as usize), ui::TEXT);
+            if show_empty {
+                let er = self.empty_trash_rect();
+                ui::button(c, er, "Empty Trash", ui::WARN);
+                ui::spot(er, ui::Cursor::Hand);
+            }
             let [minus, plus] = self.zoom_rects();
             c.text(minus.x + 7, sy + 5, "-", ui::TEXT);
             c.text(plus.x + 7, sy + 5, "+", ui::TEXT);
@@ -2185,6 +2196,10 @@ impl App for Files {
                 if self.cancel_rect().has(x, y) {
                     job.cancel();
                 }
+                return;
+            }
+            if self.in_trash() && !self.entries.is_empty() && self.empty_trash_rect().has(x, y) {
+                self.act(Do::EmptyTrash);
                 return;
             }
             let [minus, plus] = self.zoom_rects();
