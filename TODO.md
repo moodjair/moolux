@@ -329,6 +329,19 @@
   - *(Done in `crates/moolux-desk/src/server/menu.rs`: 560 px wide 3-column Mint Cinnamon layout with 52 px left icon rail, 176 px categories starting with `"All Applications"`, 332 px scrollable app list with 34 px rows & 24 px icons, and wide top search bar.)*
 ---
 
+- [ ] **[Q-62] NUC Field Test Round 1 (dual-boot folder install, `moolux.persist=<dev>:/subdir`): Windows Resize, Clock Font, Light Theme, Chrome Downloads, ArtCraft/PDFCraft (`moolux-desk`)**
+  - *Reported from a NUC test (2026-12-15). Core OS is musl, but every add-on (Chromium, ArtCraft, VLC, Firefox, ...) already runs on a Debian glibc overlay (`apps.rs`), so glibc is NOT the cause of slowness; see the analysis in the Q-62h item.*
+  - **(a) Login/lock clock font garbled** ("16:22" looks broken: glyph scaling of the big clock in the greeter). Find the scaled-text path in `server.rs`/`canvas.rs`, render at integer scale or with a proper large face. *Verify:* a pixel test on the greeter clock, plus a screenshot on a real screen.
+  - **(b) Light theme looks poor** (`theme.rs` `LIGHT`): audit contrast for panel, windows, buttons, fields and text in every app; fix with a contrast check in unit tests (WCAG ratio >= 4.5 for text on its background).
+  - **(c) Window size is remembered only by the Terminal** (`term_size=`); Text Editor, File Explorer, Save As and other windows go back to the default after closing. Add one generic `win_size.<app>=WxH` setting saved when a window closes and used when it opens (clamped to the screen), and use it for every `desk` app, including the Save As dialog.
+  - **(d) Chrome Save As / downloads in a root session** go to `/data/downloads` (the browser runs as `nobody`, `chromium.rs`), so `~/Downloads` (root's `/root/Downloads`) stays empty and the file manager does not show them. Make root's Downloads folder the same place the browser saves to (for example `~/Downloads` as a link to `/data/downloads`, or bind it), keep the browser unable to read the rest of root's home, and show it in Files' sidebar.
+  - **(e) ArtCraft: "installing system-wide needs polkit (pkexec), which isn't installed"** and **"Update and restart" does nothing.** Provide what the launcher needs: a minimal `pkexec` that runs the one allowed helper as root (no general privilege escalation), or make it install per user; and make its self-update path work in the overlay.
+  - **(f) PDFCraft installed but missing from the Start Menu** (`apps.rs` `user_entries` lists only `~/.local/share/applications`; system-wide installs land in `/usr/share/applications` of the overlay and the entry may be hidden by the `artcraft-launcher` filter). Scan both, refresh the menu after an install.
+  - **(g) Files has no "Open With..." for a PDF in PDFCraft** (`files.rs` has a fixed list). Build "Open With" from the `.desktop` files' `MimeType=` of the installed add-ons, so PDFCraft, VLC, OnlyOffice, ... appear for the files they handle.
+  - **(h) Opening a PDF in PDFCraft is slow.** Evidence: `apps.rs` starts ArtCraft with no `/dev/dri` render node and no GPU flags (only Chrome got `renderD128` and dmabuf in Q-57), so it renders in software. Bind the render node for add-ons and pass the Wayland/GPU flags; then measure on the NUC (`top` while opening, same PDF in Chromium) before and after. Not a glibc problem: the add-on already is glibc.
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`, then a NUC test of each item above.
+
+
 ## Release Milestones (Execution Cut-Line)
 
 Do not block early public releases on long-horizon items. Ship iteratively:
