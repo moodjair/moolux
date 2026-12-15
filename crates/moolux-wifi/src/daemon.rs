@@ -245,7 +245,7 @@ pub fn run() -> Result<(), String> {
             Err(e) => {
                 status(&format!("failed: {}", e));
                 // Never hammer a server with a rejected password: accounts get locked.
-                let rejected = e.contains("wrong password") || e.contains("wrong user name");
+                let rejected = is_rejected(&e);
                 repeats = if e == last_error { repeats + 1 } else { 0 };
                 let wait = retry_wait(rejected, &e, repeats);
                 last_error = e;
@@ -253,6 +253,12 @@ pub fn run() -> Result<(), String> {
             }
         }
     }
+}
+
+/// True only for genuine authentication rejections — not AP timeouts whose hint mentions password.
+fn is_rejected(error: &str) -> bool {
+    !error.contains("no answer from the access point")
+        && (error.contains("wrong password") || error.contains("wrong user name"))
 }
 
 /// Seconds to wait after a failure that has now come `repeats` times in a row after the first.
@@ -270,7 +276,7 @@ fn retry_wait(rejected: bool, error: &str, repeats: u32) -> u64 {
 
 #[cfg(test)]
 mod retry_tests {
-    use super::retry_wait;
+    use super::{is_rejected, retry_wait};
 
     #[test]
     fn a_channel_not_yet_allowed_is_retried_soon() {
@@ -278,5 +284,14 @@ mod retry_tests {
         assert_eq!((retry_wait(false, e, 0), retry_wait(false, e, 3), retry_wait(false, e, 9)), (5, 5, 60));
         assert_eq!(retry_wait(false, "net: no answer", 1), 60);
         assert_eq!(retry_wait(true, e, 0), 3600);
+    }
+
+    #[test]
+    fn timeout_is_not_treated_as_wrong_password_rejection() {
+        let timeout = "terbatas: no answer from the access point (weak signal, or wrong password)";
+        assert!(!is_rejected(timeout));
+        assert_eq!(retry_wait(is_rejected(timeout), timeout, 0), 5);
+        assert!(is_rejected("terbatas: wrong password (the access point ended the handshake)"));
+        assert!(is_rejected("corp: wrong user name or password"));
     }
 }
