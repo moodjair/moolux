@@ -4,11 +4,27 @@
 //! when asked for, and unpacked only if Google's signature on its package list holds.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::chromium::{Browser, CHROME, ROOT};
+
+const PROGRESS: &str = "/run/desk-store.progress";
+
+/// Publish install/download progress (`0..=100`, stage text) for Software Store to display.
+pub fn set_progress(pct: u32, stage: &str) {
+    let tmp = format!("{}.new", PROGRESS);
+    if fs::write(&tmp, format!("{} {}\n", pct.min(100), stage)).is_ok() {
+        let _ = fs::set_permissions(&tmp, PermissionsExt::from_mode(0o644));
+        let _ = fs::rename(&tmp, PROGRESS);
+    }
+}
+
+pub fn clear_progress() {
+    let _ = fs::remove_file(PROGRESS);
+}
 
 /// Google's Linux package signing key (https://dl.google.com/linux/linux_signing_key.pub),
 /// primary EB4C 1BFD 4F04 2F6D DDCC EC91 7721 F63B D38B 4796. Google adds signing subkeys
@@ -369,6 +385,7 @@ pub fn command(args: &[String]) -> Result<(), String> {
         _ => return Err("usage: desk addon list | check | install chromium FILE|URL | install NAME | remove NAME\nNAME: chrome artcraft vscode agy claude devtools remmina vlc onlyoffice firefox tn5250j antigravity".into()),
     };
     let _ = fs::remove_dir_all(staging);
+    clear_progress();
     result?;
     // Whatever was said about it is now out of date.
     let mut left = updates();

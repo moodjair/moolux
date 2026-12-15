@@ -3,25 +3,33 @@
 //! with the mouse, the arrow keys and Enter, and by touch; a list too long for the screen
 //! has a "More" row.
 
-use super::{State, ITEM_H, PANEL_H};
+use super::{State, PANEL_H};
 use crate::apps;
 use crate::canvas::{Canvas, GLYPH_H};
 use crate::chromium::Browser;
 use crate::panel;
 use crate::ui;
 
-const CAT_W: i32 = 130;
+const RAIL_W: i32 = 52;
+const CAT_W: i32 = 176;
 /// The modern layout's grid of applications: the size of a place in it, where the search
 /// field and the first row are below the top bar.
 const CELL: (i32, i32) = (128, 112);
 const SEARCH_Y: i32 = 22;
 const GRID_Y: i32 = 82;
-const LIST_W: i32 = 220;
-pub const MENU_W: i32 = CAT_W + LIST_W;
-/// Above the entries: the user's name and the search field.
-const HEAD: i32 = 66;
+const LIST_W: i32 = 332;
+pub const MENU_W: i32 = RAIL_W + CAT_W + LIST_W;
+/// Above the entries: the search field.
+const HEAD: i32 = 54;
+/// Spacious Mint-style row height for categories and applications.
+const ROW_H: i32 = 34;
+
+/// Top quick-launch icons and bottom session/power icons on the left rail.
+const RAIL_TOP: [(&str, &str); 4] = [("Settings", "settings"), ("Terminal", "term"), ("File explorer", "files"), ("Web browser", "browser")];
+const RAIL_BOT: [(&str, &str); 4] = [("Lock screen", "lock"), ("Log out", "logout"), ("Restart", "restart"), ("Power off", "poweroff")];
 
 /// The groups, in the order shown; empty ones are left out.
+const ALL_GROUP: &str = "All Applications";
 const GROUPS: [&str; 5] = ["Internet", "Office", "Programming", "Media", "System"];
 
 /// Menu entries: label, group (none for the two below the groups) and the arguments `desk`
@@ -82,14 +90,9 @@ struct Layout {
     groups: Vec<&'static str>,
     list: Vec<Entry>,
     rows: usize,
-    /// Entries on a page; with more than one page the last row turns them.
     page_size: usize,
-    pages: usize,
     top: i32,
 }
-
-/// What is at the foot of the menu, whatever group is shown.
-const FOOTER: [(&str, &str); 4] = [("Lock screen", "lock"), ("Log out", "logout"), ("Restart", "restart"), ("Power off", "poweroff")];
 
 fn icon(args: &[String]) -> &str {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -138,26 +141,32 @@ impl State {
         self.menu = true;
         self.search.clear();
         let home = self.session.as_ref().map_or_else(String::new, |s| s.user.home.clone());
-        self.start_menu = Menu { entries: entries(&home), group: GROUPS[0], chosen: 0, page: 0, input: Default::default() };
+        self.start_menu = Menu { entries: entries(&home), group: ALL_GROUP, chosen: 0, page: 0, input: Default::default() };
         ui::caret_show();
     }
 
     fn menu_layout(&self) -> Layout {
         let all = &self.start_menu.entries;
-        let groups: Vec<&str> = GROUPS.into_iter().filter(|g| all.iter().any(|e| e.group == *g)).collect();
-        let list: Vec<Entry> = if self.search.is_empty() {
-            all.iter().filter(|e| e.group == self.start_menu.group).cloned().collect()
+        let mut groups: Vec<&str> = vec![ALL_GROUP];
+        groups.extend(GROUPS.into_iter().filter(|g| all.iter().any(|e| e.group == *g)));
+        let mut list: Vec<Entry> = if self.search.is_empty() {
+            if self.start_menu.group == ALL_GROUP {
+                all.iter().filter(|e| !e.group.is_empty()).cloned().collect()
+            } else {
+                all.iter().filter(|e| e.group == self.start_menu.group).cloned().collect()
+            }
         } else {
             let labels: Vec<&str> = all.iter().map(|e| e.label.as_str()).collect();
             panel::find_entries(&labels, &self.search).into_iter().map(|i| all[i].clone()).collect()
         };
-        // As tall as the fullest group needs, so that choosing another one moves nothing.
-        let fullest = GROUPS.iter().map(|g| all.iter().filter(|e| e.group == *g).count()).max().unwrap_or(0);
-        let room = ((self.screen.1 - PANEL_H - HEAD) / ITEM_H).max(4) as usize;
-        let rows = fullest.max(groups.len() + FOOTER.len()).min(room);
-        let page_size = if list.len() > rows { rows - 1 } else { rows };
-        let pages = list.len().div_ceil(page_size).max(1);
-        Layout { groups, list, rows, page_size, pages, top: self.screen.1 - PANEL_H - ITEM_H * rows as i32 }
+        if self.search.is_empty() && self.start_menu.group == ALL_GROUP {
+            list.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+        }
+        let min_rows = (RAIL_TOP.len() + RAIL_BOT.len() + 2).max(10);
+        let room = ((self.screen.1 - PANEL_H - HEAD - 16) / ROW_H).max(4) as usize;
+        let rows = min_rows.min(room);
+        let page_size = rows;
+        Layout { groups, list, rows, page_size, top: self.screen.1 - PANEL_H - ROW_H * rows as i32 - 8 }
     }
 
     /// Every entry that matches the search, for the grid.
@@ -225,22 +234,38 @@ impl State {
             return;
         }
         let l = self.menu_layout();
+        let menu_top = l.top - HEAD;
+        let panel_y = self.screen.1 - PANEL_H;
+        if x < RAIL_W {
+            for (k, (label, _)) in RAIL_TOP.iter().enumerate() {
+                let ry = menu_top + 10 + k as i32 * 44;
+                if y >= ry && y < ry + 38 {
+                    self.special(label);
+                    return;
+                }
+            }
+            for (k, (label, _)) in RAIL_BOT.iter().enumerate() {
+                let ry = panel_y - 10 - (RAIL_BOT.len() - k) as i32 * 44;
+                if y >= ry && y < ry + 38 {
+                    self.special(label);
+                    return;
+                }
+            }
+            return;
+        }
         if y < l.top {
             return;
         }
-        let row = ((y - l.top) / ITEM_H) as usize;
-        if x < CAT_W {
-            if row + FOOTER.len() >= l.rows && row < l.rows {
-                self.special(FOOTER[row + FOOTER.len() - l.rows].0);
-            } else if let Some(&g) = l.groups.get(row) {
+        let row = ((y - l.top) / ROW_H) as usize;
+        if x < RAIL_W + CAT_W {
+            if let Some(&g) = l.groups.get(row) {
                 self.search.clear();
                 (self.start_menu.group, self.start_menu.chosen, self.start_menu.page) = (g, 0, 0);
             }
-        } else if l.pages > 1 && row == l.page_size {
-            self.start_menu.page = (self.start_menu.page + 1) % l.pages;
-            self.start_menu.chosen = self.start_menu.page * l.page_size;
         } else if row < l.page_size {
-            if let Some(e) = l.list.get(self.start_menu.page * l.page_size + row) {
+            let max_top = l.list.len().saturating_sub(l.page_size);
+            let top_idx = self.start_menu.page.min(max_top);
+            if let Some(e) = l.list.get(top_idx + row) {
                 self.start(&e.clone());
             }
         }
@@ -249,12 +274,12 @@ impl State {
     /// The mouse over a group shows it.
     pub(super) fn menu_hover(&mut self) {
         let (x, y) = self.pointer;
-        if self.is_modern() || !self.search.is_empty() || x >= CAT_W || !self.on_menu(x, y) {
+        if self.is_modern() || !self.search.is_empty() || x < RAIL_W || x >= RAIL_W + CAT_W || !self.on_menu(x, y) {
             return;
         }
         let l = self.menu_layout();
         if y >= l.top {
-            if let Some(&g) = l.groups.get(((y - l.top) / ITEM_H) as usize) {
+            if let Some(&g) = l.groups.get(((y - l.top) / ROW_H) as usize) {
                 if g != self.start_menu.group {
                     (self.start_menu.group, self.start_menu.chosen, self.start_menu.page) = (g, 0, 0);
                 }
@@ -310,7 +335,12 @@ impl State {
             // Up and down.
             103 | 108 if count > 0 => {
                 self.start_menu.chosen = (self.start_menu.chosen + if code == 103 { count - 1 } else { 1 }) % count;
-                self.start_menu.page = self.start_menu.chosen / l.page_size;
+                let max_top = count.saturating_sub(l.page_size);
+                if self.start_menu.chosen < self.start_menu.page {
+                    self.start_menu.page = self.start_menu.chosen;
+                } else if self.start_menu.chosen >= self.start_menu.page + l.page_size {
+                    self.start_menu.page = (self.start_menu.chosen + 1 - l.page_size).min(max_top);
+                }
             }
             // Left and right: the group before or after.
             105 | 106 if self.search.is_empty() && !l.groups.is_empty() => {
@@ -327,10 +357,16 @@ impl State {
         }
     }
 
-    /// The wheel over the open grid turns its pages; false for the classic menu.
+    /// Mouse wheel over the open grid or Classic application list.
     pub(super) fn grid_wheel(&mut self, steps: i32) -> bool {
-        if !self.menu || !self.is_modern() {
+        if !self.menu {
             return false;
+        }
+        if !self.is_modern() {
+            let l = self.menu_layout();
+            let max_top = l.list.len().saturating_sub(l.page_size) as i64;
+            self.start_menu.page = (self.start_menu.page as i64 + steps as i64).clamp(0, max_top) as usize;
+            return true;
         }
         let g = self.grid();
         self.start_menu.page = (self.start_menu.page as i64 + steps.signum() as i64).clamp(0, g.pages as i64 - 1) as usize;
@@ -383,34 +419,55 @@ impl State {
         }
         let l = self.menu_layout();
         let (top, panel) = (l.top, self.screen.1 - PANEL_H);
-        c.shadow(0, top - HEAD, MENU_W, panel - top + HEAD, 10);
-        c.round(0, top - HEAD, MENU_W, panel - top + HEAD + 6, 6, 0x2f2f2f);
-        self.backdrop.glass(c, ui::Rect { x: 0, y: top - HEAD, w: MENU_W, h: panel - top + HEAD }, 6, 0x2f2f2f, 232);
-        let who = self.session.as_ref().map_or("", |s| s.user.name.as_str());
-        let hy = top - HEAD + 6;
-        c.circle(18, hy + 11, 10, ui::ACCENT);
-        c.glyph(15, hy + 3, who.chars().next().unwrap_or('?').to_ascii_uppercase(), 0xffffff, true);
-        c.text(36, hy + 3, who, 0xdadada);
-        // The search field: what was typed, or a hint.
-        let field = ui::Rect { x: 8, y: top - 34, w: MENU_W - 16, h: 26 };
-        c.round(field.x, field.y, field.w, field.h, 4, if self.search.is_empty() { 0x454545 } else { ui::ACCENT });
-        c.round(field.x + 1, field.y + 1, field.w - 2, field.h - 2, 3, ui::FIELD);
-        // A magnifier.
-        c.circle(field.x + 13, field.y + 11, 5, 0x9d9d9d);
-        c.circle(field.x + 13, field.y + 11, 3, ui::FIELD);
+        let menu_top = top - HEAD;
+        c.shadow(0, menu_top, MENU_W, panel - menu_top, 12);
+        c.round(0, menu_top, MENU_W, panel - menu_top + 6, 8, 0x2b2b2b);
+        self.backdrop.glass(c, ui::Rect { x: 0, y: menu_top, w: MENU_W, h: panel - menu_top }, 8, 0x2b2b2b, 236);
+        // Darker left icon rail (Mint Cinnamon style).
+        c.round(0, menu_top, RAIL_W, panel - menu_top + 6, 8, 0x202020);
+        c.fill(RAIL_W - 6, menu_top, 6, panel - menu_top, 0x202020);
+        c.fill(RAIL_W, menu_top, 1, panel - menu_top, 0x3c3c3c);
+        let (px, py) = self.pointer;
+        let over_rect = |x: i32, y: i32, w: i32, h: i32| px >= x && px < x + w && py >= y && py < y + h;
+        // Rail: quick-launch at top, session/power at bottom.
+        for (k, (_, kind)) in RAIL_TOP.iter().enumerate() {
+            let (rx, ry) = (7, menu_top + 10 + k as i32 * 44);
+            let hovered = over_rect(rx, ry, 38, 38);
+            c.round(rx, ry, 38, 38, 8, if hovered { ui::SELECT } else { 0x2b2b2b });
+            ui::icon(c, kind, rx + 7, ry + 7, 24);
+        }
+        for (k, (label, kind)) in RAIL_BOT.iter().enumerate() {
+            let (rx, ry) = (7, panel - 10 - (RAIL_BOT.len() - k) as i32 * 44);
+            let hovered = over_rect(rx, ry, 38, 38);
+            let bg = if *label == "Power off" {
+                if hovered { 0xd94545 } else { 0xb53434 }
+            } else if hovered {
+                ui::SELECT
+            } else {
+                0x2b2b2b
+            };
+            c.round(rx, ry, 38, 38, 8, bg);
+            ui::icon(c, kind, rx + 7, ry + 7, 24);
+        }
+        // Wide search bar across columns 2 & 3.
+        let field = ui::Rect { x: RAIL_W + 12, y: menu_top + 12, w: CAT_W + LIST_W - 24, h: 32 };
+        c.round(field.x, field.y, field.w, field.h, 6, if self.search.is_empty() { 0x484848 } else { ui::ACCENT });
+        c.round(field.x + 1, field.y + 1, field.w - 2, field.h - 2, 5, ui::FIELD);
+        c.circle(field.x + field.w - 18, field.y + 14, 5, 0x9d9d9d);
+        c.circle(field.x + field.w - 18, field.y + 14, 3, ui::FIELD);
         for k in 0..4 {
-            c.fill(field.x + 16 + k, field.y + 15 + k, 2, 2, 0x9d9d9d);
+            c.fill(field.x + field.w - 15 + k, field.y + 18 + k, 2, 2, 0x9d9d9d);
         }
         if self.search.is_empty() {
-            c.text(field.x + 26, field.y + 5, "Type to search", ui::DIM);
+            c.text(field.x + 12, field.y + 8, "Type to search...", ui::DIM);
         } else {
-            self.start_menu.input.draw(c, (field.x + 26, field.y + 5), ((field.w - 34) / crate::canvas::glyph_w()) as usize, &self.search, false, true);
+            self.start_menu.input.draw(c, (field.x + 12, field.y + 8), ((field.w - 40) / crate::canvas::glyph_w()) as usize, &self.search, false, true);
         }
-        c.fill(CAT_W, top, 1, panel - top, 0x454545);
-        let (px, py) = self.pointer;
-        let over = |x: i32, w: i32, y: i32| px >= x && px < x + w && py >= y && py < y + ITEM_H;
-        let text_y = (ITEM_H - GLYPH_H) / 2;
+        c.fill(RAIL_W + CAT_W, top, 1, panel - top - 8, 0x404040);
+        let over = |x: i32, w: i32, y: i32| px >= x && px < x + w && py >= y && py < y + ROW_H;
+        let text_y = (ROW_H - GLYPH_H) / 2;
         let group_icon = |g: &str| match g {
+            ALL_GROUP => "desk",
             "Internet" => "browser",
             "Office" => "edit",
             "Programming" => "term",
@@ -419,42 +476,37 @@ impl State {
             _ => "files",
         };
         for (row, &group) in l.groups.iter().enumerate() {
-            let y = top + row as i32 * ITEM_H;
+            let y = top + row as i32 * ROW_H;
             if self.search.is_empty() && group == self.start_menu.group {
-                c.round(4, y + 1, CAT_W - 8, ITEM_H - 2, 4, ui::SELECT);
+                c.round(RAIL_W + 8, y + 2, CAT_W - 16, ROW_H - 4, 5, ui::SELECT);
             }
-            ui::icon(c, group_icon(group), 8, y + 4, 20);
-            c.text(32, y + text_y, group, 0xdadada);
+            ui::icon(c, group_icon(group), RAIL_W + 14, y + 6, 22);
+            c.text(RAIL_W + 44, y + text_y, group, 0xdadada);
         }
-        for (k, (label, kind)) in FOOTER.into_iter().enumerate() {
-            let y = top + (l.rows - FOOTER.len() + k) as i32 * ITEM_H;
-            if k == 0 {
-                c.fill(8, y, CAT_W - 16, 1, 0x454545);
-            }
-            if over(0, CAT_W, y) {
-                c.round(4, y + 1, CAT_W - 8, ITEM_H - 2, 4, ui::SELECT);
-            }
-            ui::icon(c, kind, 8, y + 4, 20);
-            c.text(32, y + text_y, label, 0xdadada);
-        }
+        let list_x = RAIL_W + CAT_W;
         if l.list.is_empty() {
-            c.text(CAT_W + 14, top + text_y, "Nothing found", ui::DIM);
+            c.text(list_x + 18, top + text_y, "Nothing found", ui::DIM);
+            return;
         }
-        let first = self.start_menu.page * l.page_size;
+        let max_top = l.list.len().saturating_sub(l.page_size);
+        let first = self.start_menu.page.min(max_top);
+        let bar_w = if l.list.len() > l.page_size { ui::SCROLL_W + 4 } else { 0 };
         for (row, e) in l.list.iter().skip(first).take(l.page_size).enumerate() {
-            let y = top + row as i32 * ITEM_H;
-            if first + row == self.start_menu.chosen || over(CAT_W, LIST_W, y) {
-                c.round(CAT_W + 4, y + 1, LIST_W - 8, ITEM_H - 2, 4, ui::SELECT);
+            let y = top + row as i32 * ROW_H;
+            if first + row == self.start_menu.chosen || over(list_x, LIST_W - bar_w, y) {
+                c.round(list_x + 8, y + 2, LIST_W - 16 - bar_w, ROW_H - 4, 5, ui::SELECT);
             }
-            ui::icon(c, icon(&e.args), CAT_W + 10, y + 4, 20);
-            c.text(CAT_W + 40, y + text_y, &ui::clip(&e.label, ((LIST_W - 48) / crate::canvas::glyph_w()) as usize), 0xdadada);
+            ui::icon(c, icon(&e.args), list_x + 14, y + 5, 24);
+            c.text(list_x + 48, y + text_y, &ui::clip(&e.label, ((LIST_W - 60 - bar_w) / crate::canvas::glyph_w()) as usize), 0xdadada);
         }
-        if l.pages > 1 {
-            let y = top + l.page_size as i32 * ITEM_H;
-            if over(CAT_W, LIST_W, y) {
-                c.round(CAT_W + 4, y + 1, LIST_W - 8, ITEM_H - 2, 4, ui::SELECT);
-            }
-            c.text(CAT_W + 40, y + text_y, &format!("More ({}/{})...", self.start_menu.page + 1, l.pages), ui::DIM);
+        if l.list.len() > l.page_size {
+            let bar = ui::Scrollbar {
+                track: ui::Rect { x: MENU_W - ui::SCROLL_W - 4, y: top + 2, w: ui::SCROLL_W, h: l.rows as i32 * ROW_H - 4 },
+                total: l.list.len(),
+                shown: l.page_size,
+                top: first,
+            };
+            bar.draw(c);
         }
     }
 }

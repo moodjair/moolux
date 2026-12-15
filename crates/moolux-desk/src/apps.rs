@@ -292,6 +292,11 @@ fn prepare() -> Result<(), String> {
     for d in ["/var/lib/dpkg/info", "/var/lib/dpkg/updates", "/var/lib/dpkg/triggers", "/var/lib/apt/lists/partial", "/var/cache/apt/archives/partial", "/var/log/apt"] {
         fs::create_dir_all(format!("{}{}", MERGED, d)).map_err(|e| e.to_string())?;
     }
+    // Stripped Debian roots omit /usr/share/man/man*; packages like openjdk-*-jre-headless
+    // fail in `update-alternatives --slave /usr/share/man/man1/...` if the directory is missing.
+    for n in 1..=8 {
+        fs::create_dir_all(format!("{}/usr/share/man/man{}", MERGED, n)).map_err(|e| e.to_string())?;
+    }
     let status = format!("{}/var/lib/dpkg/status", MERGED);
     if !Path::new(&status).exists() {
         // The accounts a new Debian starts with: its packages add their own to these.
@@ -480,6 +485,7 @@ pub fn install(app: &App) -> Result<(), String> {
     if version(app.id).is_none() && have < app.need {
         return Err(format!("not enough space: {} MB free on /data, {} needs {} MB", have, app.name, app.need));
     }
+    crate::addons::set_progress(10, &format!("Preparing {}...", app.name));
     mount_root()?;
     prepare()?;
     let list = format!("/etc/apt/sources.list.d/{}.list", app.id);
@@ -488,18 +494,24 @@ pub fn install(app: &App) -> Result<(), String> {
         write(&keyring, key, 0o644)?;
         write(&list, &format!("deb [arch=amd64 signed-by={}] {}\n", keyring, line), 0o644)?;
     }
+    crate::addons::set_progress(25, "Updating package lists...");
     inside(&["/usr/bin/apt-get", "-o", "DPkg::Lock::Timeout=300", "update"])?;
+    // Recover any interrupted package configuration from earlier runs before installing.
+    let _ = inside(&["/usr/bin/dpkg", "--configure", "-a"]);
     // Other packages ask it questions while they are unpacked, so it goes first.
     inside(&["/usr/bin/apt-get", "-o", "DPkg::Lock::Timeout=300", "install", "-y", "debconf"])?;
     let mut args = vec!["/usr/bin/apt-get", "-o", "DPkg::Lock::Timeout=300", "install", "-y"];
     let mut packages = app.packages.to_vec();
     if let Source::ArtCraft = app.source {
+        crate::addons::set_progress(40, "Downloading ArtCraft...");
         packages[0] = fetch_artcraft()?;
     }
     args.extend(&packages);
+    crate::addons::set_progress(55, &format!("Installing {} dependencies...", app.name));
     inside(&args)?;
     let mut archive_version = None;
     if let Source::Archive { version, url, sha256 } = app.source {
+        crate::addons::set_progress(75, &format!("Downloading {}...", app.name));
         let (version, url, sha256) = pinned(app.id, version, url, sha256);
         unpack_archive(app.id, &url, &sha256)?;
         archive_version = Some(version);
@@ -507,6 +519,7 @@ pub fn install(app: &App) -> Result<(), String> {
             write("/usr/local/bin/tn5250j", TN5250J, 0o755)?;
         }
     }
+    crate::addons::set_progress(95, &format!("Finishing {}...", app.name));
     let _ = inside(&["/usr/bin/apt-get", "-o", "DPkg::Lock::Timeout=300", "clean"]);
     let _ = fs::remove_file(format!("{}/var/cache/artcraft-launcher.deb", MERGED));
     // The repository's own package may add a second line for the same repository.

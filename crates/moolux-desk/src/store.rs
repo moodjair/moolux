@@ -82,6 +82,8 @@ pub struct Store {
     grab: Option<i32>,
     glide: ui::Glide,
     since: Option<std::time::Instant>,
+    /// Live `(percent, stage)` read from `/run/desk-store.progress`.
+    progress: Option<(u32, String)>,
     /// Currently running install/remove/check job.
     active: Option<Job>,
     /// Queued installs/removals executed sequentially so add-on overlays/dpkg never collide.
@@ -341,11 +343,17 @@ impl App for Store {
         self.bar = ui::Scrollbar { track: Rect { x: W - 16, y: LIST, w: ui::SCROLL_W, h: end - LIST }, total: list.len(), shown: SHOWN, top: self.top };
         self.bar.draw(c);
         if let (Some(_), Some(since)) = (&self.active, self.since) {
-            // How long it takes is not known: a light that goes to and fro says it is alive.
-            let (track, lamp) = (W - 32, 140);
-            let at = (since.elapsed().as_millis() as i32 / 4) % (2 * (track - lamp));
-            c.fill(16, H - 38, track, 4, ui::FIELD);
-            c.round(16 + at.min(2 * (track - lamp) - at), H - 38, lamp, 4, 2, ui::ACCENT);
+            let track = W - 32;
+            c.fill(16, H - 38, track, 6, ui::FIELD);
+            if let Some((pct, _)) = &self.progress {
+                let fill = (track * (*pct as i32).clamp(0, 100)) / 100;
+                c.round(16, H - 38, fill.max(6), 6, 3, ui::ACCENT);
+            } else {
+                // Indeterminate fallback when the command does not report a percentage.
+                let lamp = 140;
+                let at = (since.elapsed().as_millis() as i32 / 4) % (2 * (track - lamp));
+                c.round(16 + at.min(2 * (track - lamp) - at), H - 38, lamp, 6, 3, ui::ACCENT);
+            }
         }
         if !admin::am_root() {
             let f = field();
@@ -430,6 +438,20 @@ impl App for Store {
 
     fn ready(&mut self) -> bool {
         let moving = self.glide.step() || self.active.is_some();
+        if self.active.is_some() {
+            let next = std::fs::read_to_string("/run/desk-store.progress")
+                .ok()
+                .and_then(|t| {
+                    let (pct, stage) = t.trim().split_once(' ')?;
+                    Some((pct.parse::<u32>().ok()?.min(100), stage.trim().to_string()))
+                });
+            if next != self.progress {
+                if let Some((pct, stage)) = &next {
+                    self.message = format!("{}%  {}", pct, stage);
+                }
+                self.progress = next;
+            }
+        }
         let finished = match &self.active {
             Some(job) => match job.rx.try_recv() {
                 Ok(res) => Some(res),
@@ -440,6 +462,7 @@ impl App for Store {
         };
         let Some(res) = finished else { return moving };
         self.active = None;
+        self.progress = None;
         self.reload();
         let text = res.unwrap_or_else(|e| e);
         if let Some(next) = self.queue.pop_front() {

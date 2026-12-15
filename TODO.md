@@ -322,15 +322,11 @@
 - [x] **[Q-59] NUC Live-Test UX & Wi-Fi Auto-Connect Fixes (`moolux-wifi`, `moolux-desk`, `moolux-init`)**
   - *(Done in `c76c1cb`, `4d7111f`: fixed `wifi daemon` treating AP timeout hint as 1-hour wrong-password lockout; fixed sticky Volume OSD expiry; native sharp `Size16`/`20`/`24`/`32` Terminal zoom glyphs; visible **Empty Trash** button in Files; Start Menu group icons + **Screenshot / Snip** entry; Software Store FIFO install queue; default `/etc/passwd` & `/etc/group` at boot fixing `tn5250` `getpwuid`.)*
 
-- [ ] **[Q-60] `tn5250j` Install Error & Software Store Progress Percentage Polish (`moolux-desk`)**
-  - Investigate and fix `tn5250j` installation error in `crates/moolux-desk/src/apps.rs` (`default-jre` / tarball extract).
-  - Show real download/install percentage & stage text in `crates/moolux-desk/src/store.rs` instead of only an indeterminate bar.
+- [x] **[Q-60] `tn5250j` Install Error & Software Store Progress Percentage Polish (`moolux-desk`)**
+  - *(Done: `apps.rs` creates `/usr/share/man/man1..8` and runs `dpkg --configure -a` so `openjdk-21-jre-headless` `update-alternatives` succeeds; `addons.rs`/`apps.rs`/`store.rs` publish and render real determinate `%` + stage text via `/run/desk-store.progress`.)*
 
-- [ ] **[Q-61] Spacious Mint-Style 3-Column Classic Start Menu (`moolux-desk`)**
-  - Redesign the Classic Start Menu in `crates/moolux-desk/src/server/menu.rs` to match Linux Mint Cinnamon's spacious layout (~560–600 px wide, 34–36 px row height, 24 px icons):
-    - **Left Icon Rail (~52 px, darker tint):** pinned quick-launch icons at top (Settings, Terminal, Files, Browser) and large session/power icon buttons at bottom (Lock, Log out, Restart/Power with red accent).
-    - **Categories Column (~175 px):** start with **"All Applications"** at the top, followed by `Internet`, `Office`, `Programming`, `Media`, `System` with icons and generous padding.
-    - **Applications Column (~330 px):** wider app list with smooth mouse-wheel scrolling and a slim right scrollbar (replacing the `"More"` pagination row), plus a wide accented search bar across the top of columns 2 & 3.
+- [x] **[Q-61] Spacious Mint-Style 3-Column Classic Start Menu (`moolux-desk`)**
+  - *(Done in `crates/moolux-desk/src/server/menu.rs`: 560 px wide 3-column Mint Cinnamon layout with 52 px left icon rail, 176 px categories starting with `"All Applications"`, 332 px scrollable app list with 34 px rows & 24 px icons, and wide top search bar.)*
 ---
 
 ## Release Milestones (Execution Cut-Line)
