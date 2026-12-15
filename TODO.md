@@ -232,8 +232,8 @@
   - Add a lightweight daily background timer calling `moolux update check --cache` and posting a non-intrusive **"MooLux Update Available"** notification + panel badge in `moolux-desk` linking directly to **Settings → Update** (`Check` / `Install` / `Restart`).
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` and QEMU boot test (`python3 tests/qemu.py`).
 
-- [ ] **[Q-38] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
-  - **[BLOCKED 2026-12-15]** Needs the owner's release signing key (`~/.config/moolux/update.key`, see `scripts/make-release.sh`); this machine has none, and making a new one here would break the update chain of every image that carries the old public half. Run `scripts/make-release.sh` where the key is, after the last merge. The guard against bundled SSH keys is already in `make-iso.sh`/`make-bundle.sh`.
+- [x] **[Q-38] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - *(2026-12-15: built from origin/main with the owner's key, no authorized_keys in the images. `build/SHA256SUMS-7.0.0`: moolux-cli-7.0.0-vm.iso f733eb1f, moolux-7.0.0-vm.iso c1c64718, moolux-cli-7.0.0.iso 17854df5, moolux-7.0.0.iso fc07e0c5, moolux-7.0.0.bundle caf4328b (signature verified).)*
   - Once `[Q-01]`–`[Q-37]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
 
 - [x] **[Q-39] Daily-Driver Hardware Polish: Night Light (DRM Gamma LUT), Battery Conservation Mode (80%) & Camera/Mic Privacy Indicator (`moolux-desk` & `moolux-os`)**
@@ -375,7 +375,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - **Tasks:**
   - [x] Make SSH key bundling **strictly opt-in** in `scripts/build-initramfs.sh`: only copy keys into `/etc/ssh/authorized_keys` when `AUTHORIZED_KEYS=/path/to/file` (or `AUTHORIZED_KEYS=host` for local dev convenience) is explicitly specified; default builds (`make-iso.sh`, `make-bundle.sh`) must produce images with **no** `/etc/ssh/authorized_keys` (note: `tests/` already generate ephemeral keys via `ssh-keygen` and do not depend on host `$HOME/.ssh/*.pub`).
   - [x] Add a build/release guard in `scripts/make-iso.sh` and `scripts/make-bundle.sh` (unless `ALLOW_BUNDLED_SSH_KEYS=1` is set) that fails or warns loudly if `build/rootfs/etc/ssh/authorized_keys` is present.
-  - [ ] Rebuild clean `moolux-7.0.0*.iso` and `moolux-7.0.0.bundle` artifacts and refresh `build/SHA256SUMS-7.0.0` before publishing or sharing externally.
+  - [x] Rebuild clean `moolux-7.0.0*.iso` and `moolux-7.0.0.bundle` artifacts and refresh `build/SHA256SUMS-7.0.0` before publishing or sharing externally.
 
 ### 1. Replace / Audit Unaudited TLS Crypto Provider (`rustls-rustcrypto`)
 - **Context:** `rustls-rustcrypto = "0.0.2-alpha"` is currently used in `crates/moolux-fetch` (HTTPS for `curl`, `wget`, `moolux pkg`, `moolux update`) and `crates/moolux-wifi` (EAP-TTLS). It is an unaudited alpha crate.
