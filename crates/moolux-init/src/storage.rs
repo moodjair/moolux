@@ -182,7 +182,7 @@ pub fn mount_persistent() -> Option<String> {
         thread::sleep(Duration::from_millis(200));
     };
     let findings = inspect(&device);
-    let flags = MountFlags::NOSUID | MountFlags::NODEV;
+    let flags = MountFlags::NOSUID | MountFlags::NODEV | MountFlags::NOATIME;
     let result = fs::create_dir_all(MOUNT_POINT)
         .map_err(|e| e.to_string())
         .and_then(|()| {

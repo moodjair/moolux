@@ -38,7 +38,8 @@ WANTED="virtio_pci virtio_net virtio_blk virtio_scsi
     hid_playstation hid_sony hid_nintendo hid_microsoft
     r8152 r8153_ecm ax88179_178a asix cdc_ether cdc_ncm cdc_eem rndis_host usbnet ipheth
     mmc_block sdhci_pci sdhci_acpi rtsx_pci rtsx_pci_sdmmc rtsx_usb rtsx_usb_sdmmc
-    loop dm_mod dm_crypt aes_generic aesni_intel xts sha256_generic wireguard iTCO_wdt sp5100_tco"
+    loop dm_mod dm_crypt aes_generic aesni_intel xts sha256_generic wireguard iTCO_wdt sp5100_tco
+    coretemp x86_pkg_temp_thermal"
 
 # Drivers only the desktop edition carries, with their firmware: newer graphics, sound and
 # WiFi, and laptop parts. With them the image needs a few hundred MB more memory to start,

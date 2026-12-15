@@ -332,6 +332,7 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         "--disk-cache-size=268435456",
         "--disable-background-networking",
         "--disable-component-update",
+        "--disable-features=MediaRouter",
         "--num-raster-threads=4",
     ]);
     if let Some(u) = url {
