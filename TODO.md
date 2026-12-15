@@ -227,7 +227,7 @@
   - Add a friendly **First-Boot Welcome Wizard** (`desk welcome`, shown once on first live/installed boot) guiding users through **Language (Bahasa Indonesia / English)**, Keyboard layout, WiFi, Desktop Layout (Classic vs. Modern), Theme (Dark/Light), and *"Try MooLux"* vs. *"Install MooLux"*, backed by a lightweight `i18n` string table (`lang=id|en`).
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-37] OS Packaging & Self-Updating: `/etc/os-release`, `zstd` Initramfs Compression, Official Update Channel & Daily Update Notifier (`build-initramfs.sh`, `moolux-os` & `moolux-desk`)**
+- [x] **[Q-37] OS Packaging & Self-Updating: `/etc/os-release`, `zstd` Initramfs Compression, Official Update Channel & Daily Update Notifier (`build-initramfs.sh`, `moolux-os` & `moolux-desk`)**
   - *(Already done: `zstd` initramfs compression in `scripts/build-initramfs.sh`, CLI progress bar & `--reboot` + `update check --cache` (`/run/moolux.update`) in `moolux-os/src/updater.rs`, 2 MiB log rotation in `moolux-init/src/bootlog.rs`, `/etc/os-release` + `MooLux` cow label in `fetch.rs` & `build-initramfs.sh`, default `/etc/update.conf`, and `"repeated N times"` rate-limiting in `bt daemon` & `wifi daemon`.)*
   - Add a lightweight daily background timer calling `moolux update check --cache` and posting a non-intrusive **"MooLux Update Available"** notification + panel badge in `moolux-desk` linking directly to **Settings → Update** (`Check` / `Install` / `Restart`).
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` and QEMU boot test (`python3 tests/qemu.py`).

@@ -10,6 +10,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - **Networking & Storage:** System-wide mDNS (`.local`), WireGuard VPN (`netctl wg up|down|status|export-qr`), captive portal detection, Wake-on-LAN (`netctl wol`), 1-click firewall profiles (`home`/`public`), `exFAT`/`NTFS` external drive mount & `eject`, `moolux mount-smb`, pure-Rust USB MTP (`moolux mtp`), and two-way LAN HTTP/QR file share (`moolux share`).
 - **Installer, OTA & Diagnostics:** `--alongside` GPT dual-boot installer, `--encrypt` `dm-crypt` AES-XTS `/data`, `zstd`-compressed initramfs, tidy GRUB menu with Rescue mode & Ventoy lookup, `moolux doctor`, `moolux sensors`, `moolux metrics`, `moolux bench`, `moolux print`, `moolux web`, and 100+ pure-Rust shell applets in `moolux-sh`.
 - **First-boot Welcome wizard & i18n:** `desk welcome` (language ID/EN, keyboard, WiFi, layout, theme, Try or Install), shown once per user, with a `lang=id|en` string table in `moolux-desk`.
+- **Daily update notifier:** the desktop runs `moolux update check --cache` daily and shows a "MooLux Update Available" notification and corner notice that opens Settings → Update.
 
 ## [0.8.0] — MooLux CLI (Server & Router Foundation)
 

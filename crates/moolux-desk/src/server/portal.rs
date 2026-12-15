@@ -49,6 +49,11 @@ impl State {
         Some(Rect { x: self.screen.0 - width - 12, y: self.top_inset() + 12 + self.notes.len() as i32 * 44, w: width, h: 36 })
     }
 
+    /// Whether the Wi-Fi sign-in notice is on the screen now.
+    pub(super) fn portal_shown(&self) -> bool {
+        self.portal_rect().is_some()
+    }
+
     pub(super) fn portal_click(&mut self, x: i32, y: i32) -> bool {
         let Some(r) = self.portal_rect().filter(|r| r.has(x, y)) else { return false };
         let Some(url) = self.ext.portal.url.clone() else { return false };

@@ -70,6 +70,7 @@ pub struct Extra {
     pub primary: super::primary::Primary,
     pub quick: super::quick::Quick,
     pub portal: super::portal::Portal,
+    pub update: super::updatenote::UpdateNote,
     pub search: super::search::Search,
     pub activation: super::activation::Activation,
     /// Kept here, beside the clipboard, so that the compositor's state needs no new fields:
