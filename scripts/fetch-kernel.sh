@@ -57,17 +57,59 @@ DESKTOP="xe amdgpu
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+# kernel.lock pins every Alpine package used here: its version and the SHA-256 of the file.
+# A build fails, before downloading, when Alpine's index has moved on from the lock; run
+# scripts/bump-kernel.sh to move the lock on purpose. KERNEL_LOCK=off ignores the lock;
+# KERNEL_BUMP=1 rewrites its entries for the packages this run used.
+LOCK="$ROOT_DIR/kernel.lock"
+SEEN="$WORK/lock.seen"
+: > "$SEEN"
+pin_version() {
+    [ "${KERNEL_LOCK:-on}" = off ] && return 0
+    [ "${KERNEL_BUMP:-0}" = 1 ] && return 0
+    [ -f "$LOCK" ] || return 0
+    pinned="$(awk -v n="$1" '$1 == n { print $2 }' "$LOCK")"
+    [ -n "$pinned" ] || { echo "[kernel] $1 is not in kernel.lock: run scripts/bump-kernel.sh" >&2; exit 1; }
+    [ "$pinned" = "$2" ] || {
+        echo "[kernel] Alpine now has $1 $2 but kernel.lock pins $pinned." >&2
+        echo "[kernel] Run scripts/bump-kernel.sh to move on, or KERNEL_LOCK=off to build with it anyway." >&2
+        exit 1
+    }
+}
+pin_file() {
+    sum="$(sha256sum "$3" | cut -d' ' -f1)"
+    if [ "${KERNEL_BUMP:-0}" = 1 ]; then
+        echo "$1 $2 $sum" >> "$SEEN"
+    elif [ "${KERNEL_LOCK:-on}" != off ] && [ -f "$LOCK" ]; then
+        want="$(awk -v n="$1" '$1 == n { print $3 }' "$LOCK")"
+        [ "$want" = "$sum" ] || { echo "[kernel] $1 $2 differs from kernel.lock (SHA-256 $sum, pinned $want)" >&2; exit 1; }
+    fi
+}
+write_lock() {
+    [ "${KERNEL_BUMP:-0}" = 1 ] || return 0
+    {
+        echo "# Alpine packages MooLux images are built from: name version sha256 (apk file)."
+        echo "# Made by scripts/fetch-kernel.sh with KERNEL_BUMP=1; move it with scripts/bump-kernel.sh."
+        echo "# The same list is the corresponding-source reference in THIRD_PARTY_LICENSES.md."
+        { [ -f "$LOCK" ] && grep -v '^#' "$LOCK"; cat "$SEEN"; } | awk '!/^$/ { v[$1] = $0 } END { for (k in v) print v[k] }' | sort
+    } > "$LOCK.new"
+    mv "$LOCK.new" "$LOCK"
+    echo "[kernel] kernel.lock updated ($(grep -vc '^#' "$LOCK") packages)"
+}
+
 echo "[kernel] Querying latest Alpine linux-$FLAVOR version..."
 VERIFY="$ROOT_DIR/scripts/verify-apk.py"
 curl -fsSL "$MIRROR/APKINDEX.tar.gz" -o "$WORK/APKINDEX.tar.gz"
 # The version comes from the index only after its signature checks out.
 VER="$(python3 "$VERIFY" index "$WORK/APKINDEX.tar.gz" "linux-$FLAVOR")"
+pin_version "linux-$FLAVOR" "$VER"
 
 PKG="linux-$FLAVOR-${VER}.apk"
 KVER="${VER%-r*}-${VER##*-r}-$FLAVOR"
 echo "[kernel] Downloading $PKG..."
 curl -fL "$MIRROR/$PKG" -o "$WORK/$PKG"
 python3 "$VERIFY" package "$WORK/APKINDEX.tar.gz" "linux-$FLAVOR" "$WORK/$PKG"
+pin_file "linux-$FLAVOR" "$VER" "$WORK/$PKG"
 echo "[kernel] Signature verified."
 
 mkdir -p "$OUT"
@@ -134,8 +176,10 @@ if grep -q 'cfg80211' "$WORK/order"; then
         name="${entry%%:*}"
         patterns="${entry#*:}"
         version="$(python3 "$VERIFY" index "$WORK/APKINDEX.tar.gz" "$name")"
+        pin_version "$name" "$version"
         curl -fsSL "$MIRROR/$name-$version.apk" -o "$WORK/$name.apk"
         python3 "$VERIFY" package "$WORK/APKINDEX.tar.gz" "$name" "$WORK/$name.apk"
+        pin_file "$name" "$version" "$WORK/$name.apk"
         mkdir -p "$WORK/fw"
         # The patterns are for tar, not for this shell to expand.
         set -f
@@ -173,8 +217,10 @@ if grep -q 'cfg80211' "$WORK/order"; then
         patterns="${entry#*:}"
         if [ ! -f "$WORK/$name.apk" ]; then
             version="$(python3 "$VERIFY" index "$WORK/APKINDEX.tar.gz" "$name")"
+            pin_version "$name" "$version"
             curl -fsSL "$MIRROR/$name-$version.apk" -o "$WORK/$name.apk"
             python3 "$VERIFY" package "$WORK/APKINDEX.tar.gz" "$name" "$WORK/$name.apk"
+            pin_file "$name" "$version" "$WORK/$name.apk"
         fi
         set -f
         tar -xzf "$WORK/$name.apk" -C "$WORK/desktop" --wildcards $patterns 2>/dev/null
@@ -184,8 +230,10 @@ if grep -q 'cfg80211' "$WORK/order"; then
     # builds and debug files. Packed, as they would otherwise take 40 MB of memory.
     curl -fsSL "$COMMUNITY/APKINDEX.tar.gz" -o "$WORK/community.tar.gz"
     version="$(python3 "$VERIFY" index "$WORK/community.tar.gz" sof-firmware)"
+    pin_version sof-firmware "$version"
     curl -fsSL "$COMMUNITY/sof-firmware-$version.apk" -o "$WORK/sof-firmware.apk"
     python3 "$VERIFY" package "$WORK/community.tar.gz" sof-firmware "$WORK/sof-firmware.apk"
+    pin_file sof-firmware "$version" "$WORK/sof-firmware.apk"
     mkdir -p "$WORK/sof"
     tar -xzf "$WORK/sof-firmware.apk" -C "$WORK/sof" --exclude='*/community' --exclude='*/community/*' \
         --exclude='*.ldc' --exclude='*/sof-ipc4-lib/*' --exclude='*.llext' lib/firmware 2>/dev/null
@@ -234,8 +282,10 @@ if grep -q 'btusb' "$WORK/order"; then
         patterns="${entry#*:}"
         if [ ! -f "$WORK/$name.apk" ]; then
             version="$(python3 "$VERIFY" index "$WORK/APKINDEX.tar.gz" "$name")"
+            pin_version "$name" "$version"
             curl -fsSL "$MIRROR/$name-$version.apk" -o "$WORK/$name.apk"
             python3 "$VERIFY" package "$WORK/APKINDEX.tar.gz" "$name" "$WORK/$name.apk"
+            pin_file "$name" "$version" "$WORK/$name.apk"
         fi
         set -f
         tar -xzf "$WORK/$name.apk" -C "$WORK/btfw" --wildcards $patterns 2>/dev/null
@@ -257,4 +307,5 @@ if grep -q 'btusb' "$WORK/order"; then
     fi
 fi
 
+write_lock
 echo "[kernel] Done: $OUT/bzImage ($(du -h "$OUT/bzImage" | cut -f1)), $index modules ($(du -sh "$OUT/modules" | cut -f1))"

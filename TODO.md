@@ -548,7 +548,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 ### 3. Kernel Upgrade Pipeline & Bare-Metal Hardware Readiness
 - **Current gap:** `scripts/fetch-kernel.sh` floats on Alpine `latest-stable` without lockfile pinning, lacks major GPU/WiFi/crypto/VPN drivers, and has not been validated on physical `x86_64` machines.
 - **Tasks:**
-  - [ ] **Reproducible Kernel Pinning & Bump Workflow:**
+  - [x] 2026-12-16 *(`kernel.lock` (15 Alpine packages: linux-lts/virt 7.3.9-r0, firmware 20261124-r0, sof-firmware, wireless-regdb, with SHA-256) and `scripts/bump-kernel.sh`. `fetch-kernel.sh` stops before downloading when Alpine's index is ahead of the lock, and checks the SHA-256 after; `KERNEL_LOCK=off` skips it, `KERNEL_BUMP=1` rewrites. Checked here: a wrong pin is refused, a right one builds. `bump-kernel.sh` ran without tests (`BUMP_TESTS=`); its test step (`basic storage`, set `BUMP_TESTS` for wifi/desktop/rollback) is untried. Alpine drops old versions from its mirror, so a pinned build works only while the mirror has that file; keep the apk files with each release if you need to rebuild later.)* **Reproducible Kernel Pinning & Bump Workflow:**
     - Add `kernel.lock` (pinned Alpine branch, `linux-virt` / `linux-lts` version, firmware package versions, expected SHA-256).
     - Create `scripts/bump-kernel.sh` to fetch newest Alpine LTS kernel, update `kernel.lock`, build ISO, and run QEMU smoke + WiFi + desktop + rollback tests before committing.
   - [ ] **Expand LTS Hardware & Feature Driver Matrix (`scripts/fetch-kernel.sh`):**
@@ -575,7 +575,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - **Tasks:**
   - [x] *(2026-12-16: already in the repo: MIT, chosen by the owner's earlier commit)* Add an explicit root `LICENSE` file for MooLux userspace (e.g., MIT / Apache-2.0 or GPLv3).
   - [x] *(2026-12-16: file exists; extended today with the corresponding-source section)* Add `THIRD_PARTY_LICENSES.md` / `NOTICE` documenting licenses for bundled Linux kernel (GPLv2), GRUB (GPLv3), Alpine `linux-firmware-*`, embedded fonts, and Rust crate dependencies.
-  - *(2026-12-16: the source references are now in `THIRD_PARTY_LICENSES.md`. Left open on purpose: the kernel is not pinned (`fetch-kernel.sh` takes Alpine `latest-stable`), so an ISO cannot yet name its exact source; that is the `kernel.lock` item in P4.)*
+  - *(2026-12-16: the source references are now in `THIRD_PARTY_LICENSES.md`. The kernel is now pinned by `kernel.lock`, so an ISO can name its exact source; what is still missing is copying the apk files next to each release.)*
   - [ ] Ensure every public ISO release includes GPL-compliant corresponding source references (exact pinned kernel/GRUB package versions + upstream source URLs or mirrored source tarballs).
 
 ### 2. Release Pipeline, Trust Chain & VM/Cloud Images

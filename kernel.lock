@@ -1,0 +1,18 @@
+# Alpine packages MooLux images are built from: name version sha256 (apk file).
+# Made by scripts/fetch-kernel.sh with KERNEL_BUMP=1; move it with scripts/bump-kernel.sh.
+# The same list is the corresponding-source reference in THIRD_PARTY_LICENSES.md.
+linux-firmware-amdgpu 20261124-r0 0e0909abed03bd992cd4eb87328296036d2500b84ddad927f4071ea2912989ae
+linux-firmware-ath10k 20261124-r0 3fe908802d8a547a2de9ce2d307d3fe8331e51bd371f552408ba4315710720e0
+linux-firmware-ath11k 20261124-r0 82f0ea795fc2740f7322602e4acbb6fe9e80d032da8642333280f7ec22b125ea
+linux-firmware-ath12k 20261124-r0 4b5de2f63da9449b9e0861029fa2bba947d22b18e03850e063e6951290312d8b
+linux-firmware-i915 20261124-r0 a1201bdcef620526cd8b34201a728f1d46b26e6db180e2c25dab1b5a7d357191
+linux-firmware-intel 20261124-r0 9c468cfebef2b9b8a905889ea9adc0cd8d48082cd05976a508cecf2fc2e9e788
+linux-firmware-mediatek 20261124-r0 908099a1f3dc0b3b09999e004d11e5cab616ceae2ff3d7320e756a6d3e55a29b
+linux-firmware-rtl_bt 20261124-r0 c2b3e2aac648b082442cff7329e6cabf253c3160b6fec815b299a2db7447a861
+linux-firmware-rtw88 20261124-r0 538cb5085d8d87704897e68a4bc664c346c1c954ad31c2b55eb03cbfbb4a34a4
+linux-firmware-rtw89 20261124-r0 85cf9c156810e499cfaa18b7f71c1320210091d84d0ae223afd3e00f567c4e96
+linux-firmware-xe 20261124-r0 dd5daa95e9235b894202afecc11c994a1a1469b4ea0278bf912c3fde488f481c
+linux-lts 7.3.9-r0 074fa4696fb349175db25f440011e0aedf92dcf4be37e035b8fd0a6825e557f2
+linux-virt 7.3.9-r0 e773b4a1143447d6df88c716e9e4cc54c96edba3c7eb622849bdb5d88dcc8310
+sof-firmware 2026.09.2-r0 34ec5bd0cd4b30fe6e1212a39711f59c01b5427fa908defb920c33082460fc26
+wireless-regdb 2025.10.07-r0 597b1587a0d4ffe828aef442aa53a8cb429f798077dffa77dd064ba71fc132e1
