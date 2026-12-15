@@ -87,7 +87,7 @@ pub fn startup_toggled(value: &str, name: &str) -> String {
     list.join(",")
 }
 
-const PAGES: [&str; 16] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Printers", "Update", "Backup", "Power", "Remote", "Web", "Touchpad", "Startup"];
+const PAGES: [&str; 17] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Printers", "Update", "Backup", "Power", "Remote", "Web", "Touchpad", "Startup", "Shortcuts"];
 /// For everybody; each user's own choice is in `~/.desk.conf`.
 pub const CONFIG: &str = "/etc/desk.conf";
 pub const BACKGROUNDS: [(&str, u32); 5] = [("Mint", 0x1f2b24), ("Blue", 0x1d2b3a), ("Purple", 0x2c2140), ("Grey", 0x2a2a2a), ("Red", 0x3a1d22)];
@@ -113,7 +113,9 @@ const AB_TIME: usize = 16;
 const AB_KEEP: usize = 17;
 const UPD_SOURCE: usize = 18;
 const VPN_FILE: usize = 19;
-const FIELDS: usize = 20;
+const SC_KEYS: usize = 20;
+const SC_ACTION: usize = 21;
+const FIELDS: usize = 22;
 /// Written by `moolux update apply`: `phase percent text`.
 const UPDATE_PROGRESS: &str = "/run/moolux/update.progress";
 
@@ -163,6 +165,10 @@ enum Do {
     SoundDevice(&'static str, Option<usize>),
     Interface(String),
     Dhcp,
+    /// Whether the screen recording also records the microphone.
+    RecordAudio,
+    AddShortcut,
+    DropShortcut(usize),
     /// Show a VPN profile as a QR code, for the phone's WireGuard app.
     VpnQr(String),
     /// The keyboard's light, in percent.
@@ -340,6 +346,8 @@ pub struct Settings {
     pad: String,
     /// The `startup=` setting: the programs that open at login.
     startup: String,
+    /// The user's own shortcuts.
+    shortcuts: Vec<crate::shortcuts::Shortcut>,
     new_admin: bool,
     /// A dangerous button pressed once.
     armed: Option<String>,
@@ -390,7 +398,7 @@ fn progress_lines(line: &str) -> Vec<String> {
 }
 
 fn side(i: usize) -> Rect {
-    Rect { x: 8, y: 6 + i as i32 * 29, w: SIDE - 16, h: 25 }
+    Rect { x: 8, y: 6 + i as i32 * 27, w: SIDE - 16, h: 23 }
 }
 
 fn output(program: &str, args: &[&str]) -> String {
@@ -516,6 +524,10 @@ impl Settings {
                 self.startup = read_setting("startup").unwrap_or_default();
                 Vec::new()
             }
+            "Shortcuts" => {
+                self.shortcuts = crate::shortcuts::parse(&read_setting("shortcuts").unwrap_or_default());
+                Vec::new()
+            }
             "Touchpad" => {
                 self.pad = fs::read_to_string(format!("{}/.desk.conf", std::env::var("HOME").unwrap_or_default())).unwrap_or_default();
                 Vec::new()
@@ -580,6 +592,18 @@ impl Settings {
                 for (i, zone) in self.zones.iter().skip(self.scroll).take(12).enumerate() {
                     button(&mut out, LEFT, 44 + i as i32 * 28, 260, zone, Do::Zone(zone.clone()), ui::BUTTON);
                 }
+            }
+            "Shortcuts" => {
+                text(&mut out, 12, "Your own shortcuts (a program such as files, or a command)".into());
+                for (i, sc) in self.shortcuts.iter().take(8).enumerate() {
+                    button(&mut out, LEFT, 38 + i as i32 * 30, 330, &format!("{}  ->  {}", crate::shortcuts::name(sc), sc.action), Do::DropShortcut(i), ui::BUTTON);
+                }
+                if !self.shortcuts.is_empty() {
+                    text(&mut out, 290, "Click one to remove it.".into());
+                }
+                field(&mut out, 316, "Keys (Super+B)", SC_KEYS, false);
+                field(&mut out, 346, "Program or command", SC_ACTION, false);
+                button(&mut out, LEFT + 156, 380, 180, "Add shortcut", Do::AddShortcut, ui::ACCENT);
             }
             "Startup" => {
                 text(&mut out, 12, "Programs that open when you log in".into());
@@ -808,6 +832,8 @@ impl Settings {
                 for (i, (label, what)) in [("Quieter", "-10"), ("Louder", "+10"), ("Mute", "mute"), ("Unmute", "unmute"), ("Test tone", "test")].into_iter().enumerate() {
                     button(&mut out, LEFT, 44 + i as i32 * 30, 200, label, Do::Sound(what), ui::BUTTON);
                 }
+                let with = read_setting("record-audio").as_deref() == Some("on");
+                button(&mut out, LEFT + 220, 44, 300, if with { "Screen recording with microphone: on" } else { "Screen recording with microphone: off" }, Do::RecordAudio, if with { ui::ACCENT } else { ui::BUTTON });
                 text(&mut out, 200, self.lines.get(1).cloned().unwrap_or_default());
                 // The devices as `sound output` and `sound input` list them; the chosen
                 // one is marked.
@@ -1450,6 +1476,28 @@ impl Settings {
             Do::Suspend => {
                 if let Err(e) = ipc::power("suspend") {
                     self.message = e;
+                }
+            }
+            Do::RecordAudio => {
+                let now = if read_setting("record-audio").as_deref() == Some("on") { "off" } else { "on" };
+                self.message = save_setting("record-audio", now).map_or_else(|e| e, |()| format!("screen recording with microphone: {}", now));
+            }
+            Do::AddShortcut => {
+                let mut list = self.shortcuts.clone();
+                match crate::shortcuts::add(&mut list, &self.fields[SC_KEYS], &self.fields[SC_ACTION]) {
+                    Ok(()) => {
+                        self.message = save_setting("shortcuts", &crate::shortcuts::render(&list)).map_or_else(|e| e, |()| "saved; applies at the next login".into());
+                        self.shortcuts = list;
+                        self.fields[SC_KEYS].clear();
+                        self.fields[SC_ACTION].clear();
+                    }
+                    Err(e) => self.message = e,
+                }
+            }
+            Do::DropShortcut(i) => {
+                if i < self.shortcuts.len() {
+                    self.shortcuts.remove(i);
+                    self.message = save_setting("shortcuts", &crate::shortcuts::render(&self.shortcuts)).map_or_else(|e| e, |()| "removed; applies at the next login".into());
                 }
             }
             Do::Startup(name) => {

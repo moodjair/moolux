@@ -19,6 +19,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - **Startup apps & guest session:** Settings → Startup, and a password-less ephemeral guest at the login screen.
 - **Laptop keys:** mic-mute key with LED, keyboard backlight keys and Settings buttons, Num Lock/mic/keyboard-light OSD, Files "Receive over Wi-Fi".
 - **SMB & VPN QR:** `smb://` addresses in Files, QR export button for WireGuard profiles.
+- **Custom shortcuts & recorder sound:** Settings → Shortcuts; screen recordings can include the microphone (AVI with a PCM stream).
 
 ## [0.8.0] — MooLux CLI (Server & Router Foundation)
 

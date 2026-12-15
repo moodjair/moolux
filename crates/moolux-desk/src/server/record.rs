@@ -28,7 +28,13 @@ impl State {
         let Some(session) = &self.session else { return };
         let size = self.screen;
         let (w, h) = (size.0.to_string(), size.1.to_string());
-        let mut command = session.command(&["record", &w, &h]);
+        // With the microphone when Settings -> Sound says so.
+        let sound = super::setting(Some(&session.user.home), "record-audio=").as_deref() == Some("on");
+        let mut args = vec!["record", w.as_str(), h.as_str()];
+        if sound {
+            args.push("audio");
+        }
+        let mut command = session.command(&args);
         let child = command.stdin(Stdio::piped()).spawn();
         let mut child = match child {
             Ok(child) => child,

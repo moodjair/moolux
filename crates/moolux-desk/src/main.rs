@@ -28,6 +28,7 @@ mod play;
 mod printdlg;
 mod server;
 mod session;
+mod shortcuts;
 mod settings;
 mod store;
 mod tasks;

@@ -263,7 +263,7 @@
   - *(Already done in `moolux-os`: `moolux web [--port 8080]` HTTP admin dashboard in `web.rs`, `moolux mount-smb` in `disk.rs`, and HTTPS/WebDAV/S3 `PUT`/`GET` remote targets in `backup.rs`.)*
   - Add *"Connect to SMB Share (`smb://`)"* in `desk files`.
 
-- [ ] **[Q-46] Custom Global Keyboard Shortcuts & Screen Recorder Audio (`moolux-desk`)**
+- [x] **[Q-46] Custom Global Keyboard Shortcuts & Screen Recorder Audio (`moolux-desk`)**
   - Add **Settings → Keyboard Shortcuts** allowing users to bind/edit custom global hotkeys (`Super+E`, `Super+B`, custom commands) persisted in `/etc/desk.conf`.
   - Extend Screen Recorder (`[Q-30]`) with optional microphone/system audio capture toggle.
 

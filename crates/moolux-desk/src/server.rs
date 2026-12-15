@@ -1076,6 +1076,7 @@ impl State {
                 if home.as_ref().is_some_and(|h| crate::welcome::needed(setting(Some(h), "welcome=").as_deref())) {
                     self.launch(&["welcome"]);
                 }
+                self.ext.shortcuts = crate::shortcuts::parse(&home.as_ref().and_then(|h| setting(Some(h), "shortcuts=")).unwrap_or_default());
                 // What Settings -> Startup lists.
                 if let Some(h) = &home {
                     for name in settings::startup_list(&setting(Some(h), "startup=").unwrap_or_default()) {
@@ -1663,6 +1664,16 @@ impl State {
             // Ctrl+Alt+Backspace leaves the desktop; Super opens the menu.
             if code == 14 && self.mods & 12 == 12 {
                 self.quit = true;
+                return;
+            }
+            // The user's own shortcuts come first, so that they can take over a usual one.
+            if let Some(action) = crate::shortcuts::find(&self.ext.shortcuts, self.mods, code).map(|s| s.action.clone()) {
+                (self.menu, self.popup, self.dirty) = (false, None, true);
+                if crate::session::APPS.contains(&action.as_str()) {
+                    self.launch(&[&action]);
+                } else {
+                    self.launch(&["term", &action]);
+                }
                 return;
             }
             // The usual shortcuts: a terminal, the files, the task manager.
