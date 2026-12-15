@@ -573,8 +573,9 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 ### 1. Licensing & Legal Compliance (Mandatory Before Publishing ISOs)
 - **Current gap:** No root `LICENSE` file exists yet, while published ISOs redistribute GPLv2 Linux kernel binaries, GPLv3 GRUB binaries, and redistributable firmware blobs.
 - **Tasks:**
-  - [ ] Add an explicit root `LICENSE` file for MooLux userspace (e.g., MIT / Apache-2.0 or GPLv3).
-  - [ ] Add `THIRD_PARTY_LICENSES.md` / `NOTICE` documenting licenses for bundled Linux kernel (GPLv2), GRUB (GPLv3), Alpine `linux-firmware-*`, embedded fonts, and Rust crate dependencies.
+  - [x] *(2026-12-16: already in the repo: MIT, chosen by the owner's earlier commit)* Add an explicit root `LICENSE` file for MooLux userspace (e.g., MIT / Apache-2.0 or GPLv3).
+  - [x] *(2026-12-16: file exists; extended today with the corresponding-source section)* Add `THIRD_PARTY_LICENSES.md` / `NOTICE` documenting licenses for bundled Linux kernel (GPLv2), GRUB (GPLv3), Alpine `linux-firmware-*`, embedded fonts, and Rust crate dependencies.
+  - *(2026-12-16: the source references are now in `THIRD_PARTY_LICENSES.md`. Left open on purpose: the kernel is not pinned (`fetch-kernel.sh` takes Alpine `latest-stable`), so an ISO cannot yet name its exact source; that is the `kernel.lock` item in P4.)*
   - [ ] Ensure every public ISO release includes GPL-compliant corresponding source references (exact pinned kernel/GRUB package versions + upstream source URLs or mirrored source tarballs).
 
 ### 2. Release Pipeline, Trust Chain & VM/Cloud Images
@@ -605,11 +606,11 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 
 ### 4. First-Boot UX, OS Identity & Community Governance
 - **Tasks:**
-  - [ ] **Standard `/etc/os-release`:** Populate freedesktop-compliant `/etc/os-release` (`NAME`, `PRETTY_NAME`, `ID=moolux`, `VERSION_ID`, `HOME_URL`, `DOCUMENTATION_URL`, `BUG_REPORT_URL`).
+  - [x] *(2026-12-16: written by `scripts/build-initramfs.sh`; missing `BUG_REPORT_URL`, `VERSION`)* **Standard `/etc/os-release`:** Populate freedesktop-compliant `/etc/os-release` (`NAME`, `PRETTY_NAME`, `ID=moolux`, `VERSION_ID`, `HOME_URL`, `DOCUMENTATION_URL`, `BUG_REPORT_URL`).
   - [ ] **First-Boot Welcome Wizard (OOBE):** On first live/installed desktop boot, guide new users through keyboard layout, WiFi, account creation, timezone, and "Install to Disk" vs "Try Live".
   - [ ] **Installer Safety & Clarity:** Show clear disk/partition preview before erasing any drive (highlighting existing OS partitions to prevent accidental data loss), and evaluate future dual-boot / custom-partition support.
   - [ ] **Release Cadence & `CHANGELOG.md`:** Move past static `0.8.0` to disciplined SemVer releases (`v0.9.0-beta.1` → `v1.0.0`) with user-facing release notes, breaking changes, and known limitations.
-  - [ ] **Open-Source Governance Files:** Add `SECURITY.md` (vulnerability disclosure policy), `CONTRIBUTING.md`, and `.github/ISSUE_TEMPLATE/` (Bug Report requesting `moolux diag` output, and Hardware Compatibility Report).
+  - [x] *(2026-12-16: `SECURITY.md`, `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/bug_report.md` (asks for `moolux diag`) and `feature_request.md` exist; there is no hardware-report template yet)* **Open-Source Governance Files:** Add `SECURITY.md` (vulnerability disclosure policy), `CONTRIBUTING.md`, and `.github/ISSUE_TEMPLATE/` (Bug Report requesting `moolux diag` output, and Hardware Compatibility Report).
   - [ ] **Pre-Launch Verification Gate:** Before public announcement (HN / `r/linux` / DistroWatch), verify boot + install + networking + rollback across ≥3 physical `x86_64` machines and major hypervisors (QEMU, VirtualBox, VMware, Proxmox), and publish an honest breakdown of beta limits and Core Pure-Rust vs Add-on boundaries.
 
 ---

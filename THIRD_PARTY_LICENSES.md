@@ -20,3 +20,15 @@ Bootable MooLux OS images and ISOs also bundle or redistribute the following thi
 
 5. **Rust Crate Dependencies** (`Cargo.lock`)
    - Permissive open-source licenses (`MIT`, `Apache-2.0`, `MPL-2.0`, `ISC`, `Unicode-3.0`, `BSL-1.0`, `Zlib`), verifiable via `cargo metadata` / `Cargo.lock`.
+
+## Corresponding source (GPL)
+
+The Linux kernel (GPL-2.0-only) and GRUB (GPL-3.0-or-later) in an image are Alpine Linux packages, unchanged. Their complete corresponding source is Alpine's:
+
+- **Kernel:** the `linux-lts` (real hardware) or `linux-virt` (virtual machines) package. The version in an image is in `/lib/modules/<version>` and in `build/lts/kernel-version` (or `build/kernel-version`) of the tree that built it. Source: `https://gitlab.alpinelinux.org/alpine/aports` (directory `main/linux-lts`, the tag of that Alpine release) and the tarball it names from `https://cdn.kernel.org/pub/linux/kernel/`.
+- **GRUB:** the `grub`, `grub-bios` and `grub-efi` packages of the same Alpine release; source at `main/grub` in the same repository, and `https://ftp.gnu.org/gnu/grub/`.
+- **Firmware:** `linux-firmware` (`main/linux-firmware`); the license of each blob is in its `WHENCE` file.
+
+On request MooLux sends the same source on a USB stick or by download for three years after a release; ask through the project's issue tracker.
+
+MooLux's own code is MIT and is not linked into the kernel or GRUB.
