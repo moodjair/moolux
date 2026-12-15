@@ -13,7 +13,7 @@ use crate::ui::{self, Rect};
 
 pub const SOCKET: &str = "/run/desk/wayland-0";
 /// The applications that may be asked for.
-pub const APPS: [&str; 18] = ["term", "files", "edit", "calc", "settings", "browser", "chromium", "chrome", "app", "view", "store", "tasks", "network", "play", "pdf", "disks", "logs", "install"];
+pub const APPS: [&str; 19] = ["term", "files", "edit", "calc", "settings", "browser", "chromium", "chrome", "app", "view", "store", "tasks", "network", "play", "pdf", "disks", "logs", "install", "welcome"];
 
 pub struct Session {
     pub user: User,

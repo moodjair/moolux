@@ -201,7 +201,7 @@ pub fn live() -> bool {
     !fs::read_to_string("/proc/cmdline").unwrap_or_default().split_whitespace().any(|w| w.starts_with("moolux.slot="))
 }
 
-fn wifi_status() -> String {
+pub fn wifi_status() -> String {
     Command::new("/bin/wifi").arg("status").stdin(Stdio::null()).stderr(Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 

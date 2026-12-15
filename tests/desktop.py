@@ -147,7 +147,7 @@ def expect(vm, name, command, wanted, seconds=20):
 
 
 def desktop():
-    initrd = initrd_with(WORK, {'usr/share/test/red.png': png(200, 120, (220, 20, 30)),
+    initrd = initrd_with(WORK, {'etc/desk.conf': b'welcome=done\n', 'usr/share/test/red.png': png(200, 120, (220, 20, 30)),
                                 'usr/share/test/tone.wav': tone_wav(), 'usr/share/test/doc.pdf': red_pdf()}, base=INITRD)
     web = WORK + '/web'
     os.makedirs(web)

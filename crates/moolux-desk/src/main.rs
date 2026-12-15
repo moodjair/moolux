@@ -38,8 +38,9 @@ mod viewer;
 mod wallpaper;
 mod vpn;
 mod warnings;
+mod welcome;
 
-use moolux_desk::{app, canvas, clip, dialog, ipc, keys, rfb, theme, ui};
+use moolux_desk::{app, canvas, clip, dialog, i18n, ipc, keys, rfb, theme, ui};
 
 use std::process::Command;
 
@@ -75,6 +76,7 @@ fn run() -> Result<(), String> {
         Some("play") => app::run(&mut play::Player::new(args.get(1).map(String::as_str))),
         Some("pdf") => app::run(&mut pdf::PdfViewer::new(args.get(1).map(String::as_str))),
         Some("view") => app::run(&mut viewer::Viewer::new(args.get(1).map(String::as_str))),
+        Some("welcome") => app::run(&mut welcome::Welcome::new()),
         Some("install") => app::run(&mut installer::Installer::new()),
         Some("disks") => app::run(&mut disks::Disks::new()),
         Some("logs") => app::run(&mut logs::Logs::new(args.get(1).map(String::as_str))),

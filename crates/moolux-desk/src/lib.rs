@@ -4,6 +4,7 @@ pub mod app;
 pub mod canvas;
 pub mod clip;
 pub mod dialog;
+pub mod i18n;
 pub mod ipc;
 pub mod keys;
 pub mod print;

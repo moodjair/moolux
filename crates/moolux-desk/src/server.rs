@@ -1063,6 +1063,11 @@ impl State {
                 }
                 self.read_night_light();
                 self.notify(format!("Welcome, {}", name));
+                // Once per user: the welcome wizard, until it has been finished or closed.
+                let home = self.session.as_ref().map(|s| s.user.home.clone());
+                if home.is_some_and(|h| crate::welcome::needed(setting(Some(&h), "welcome=").as_deref())) {
+                    self.launch(&["welcome"]);
+                }
             }
             Err(e) => self.notify(format!("cannot log in: {}", e)),
         }

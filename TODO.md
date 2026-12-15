@@ -222,7 +222,7 @@
   - Expose **"Install Alongside Existing OS"** and **"Encrypt personal data"** checkboxes in the desktop Guided Installer (`crates/moolux-desk/src/installer.rs`) forwarding `--alongside` and `--encrypt --passphrase-stdin` to `moolux install`.
   - *Verify:* `cargo test -p moolux-os -p moolux-init -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-36] First-Boot Welcome Wizard (OOBE), Bahasa Indonesia / English UI (`i18n`), `LICENSE` Compliance & Public Landing `README.md`**
+- [x] **[Q-36] First-Boot Welcome Wizard (OOBE), Bahasa Indonesia / English UI (`i18n`), `LICENSE` Compliance & Public Landing `README.md`**
   - *(Already done: root `LICENSE`, `THIRD_PARTY_LICENSES.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, and public landing `README.md` + `docs/MANUAL.md`.)*
   - Add a friendly **First-Boot Welcome Wizard** (`desk welcome`, shown once on first live/installed boot) guiding users through **Language (Bahasa Indonesia / English)**, Keyboard layout, WiFi, Desktop Layout (Classic vs. Modern), Theme (Dark/Light), and *"Try MooLux"* vs. *"Install MooLux"*, backed by a lightweight `i18n` string table (`lang=id|en`).
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
