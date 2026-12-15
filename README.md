@@ -40,6 +40,8 @@ KERNEL_FLAVOR=lts EDITION=gui ./scripts/fetch-kernel.sh
 KERNEL_FLAVOR=lts EDITION=gui ./scripts/make-iso.sh
 ```
 
+`kernel.lock` pins the Alpine kernel and firmware versions. When Alpine publishes newer ones `fetch-kernel.sh` stops and says so; run `./scripts/bump-kernel.sh` to move the lock (it runs the QEMU `basic` and `storage` tests, set `BUMP_TESTS` for others), or `KERNEL_LOCK=off` to build with the newest once.
+
 Write to a USB stick (erases target device) or drop the ISO onto a Ventoy drive:
 
 ```bash
