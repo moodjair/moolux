@@ -357,6 +357,8 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 
 ---
 
+- [x] 2026-12-15: **awk did not start on a small machine.** It ran the interpreter on a thread with a 256 MiB stack; in a 256 MB VM the kernel refused that map and every `awk` said "Resource temporarily unavailable" (QEMU `basic`: `awk sums a column`, `awk -F and printf`). It now tries 256, 64, 16, 4 MiB and then the main thread. `tests/qemu.py basic`: 0 failures.
+
 ## P0 — Security, Cryptography & Correctness (Fix First)
 
 ### 0. Stop Auto-Bundling Host SSH Public Keys into Release Images (`scripts/build-initramfs.sh`)

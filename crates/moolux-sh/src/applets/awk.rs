@@ -15,17 +15,21 @@ pub fn run(name: &str, args: &[String]) -> Option<Result<i32, String>> {
     if name != "awk" {
         return None;
     }
-    let args = args.to_vec();
     // Recursive awk functions recurse in the interpreter too; a roomy stack (only touched
-    // pages are ever allocated) keeps deep but legitimate recursion from crashing.
-    let worker = std::thread::Builder::new()
-        .stack_size(256 << 20)
-        .spawn(move || awk_main(&args, None, None));
-    Some(match worker {
-        Ok(h) => Ok(h.join().unwrap_or(2)),
-        Err(e) => Err(e.to_string()),
-    })
+    // pages are ever allocated) keeps deep but legitimate recursion from crashing. On a
+    // small machine the kernel may refuse so large a map, so smaller ones are tried, down to
+    // running on the thread's own stack.
+    for size in STACKS {
+        let args = args.to_vec();
+        if let Ok(h) = std::thread::Builder::new().stack_size(size).spawn(move || awk_main(&args, None, None)) {
+            return Some(Ok(h.join().unwrap_or(2)));
+        }
+    }
+    Some(Ok(awk_main(args, None, None)))
 }
+
+/// Stack sizes to try for the interpreter, the largest first.
+const STACKS: [usize; 4] = [256 << 20, 64 << 20, 16 << 20, 4 << 20];
 
 // ---------------------------------------------------------------------------------------
 // Values
