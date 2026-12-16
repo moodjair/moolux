@@ -2323,7 +2323,7 @@ def run(shell_cmd, snippet, workdir, env):
 
 def main():
     if not SH or not os.path.exists(SH):
-        print('no sh binary; build it first (cargo build --release -p moorust-sh)')
+        print('no sh binary; build it first (cargo build --release -p moolux-sh)')
         sys.exit(2)
     sh_dir = tempfile.mkdtemp(prefix='gaps-bin-')
     # Like /bin on the image: one symlink per applet, all pointing at the multi-call binary.

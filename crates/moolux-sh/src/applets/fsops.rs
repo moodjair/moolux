@@ -213,7 +213,7 @@ fn cp(args: &[String]) -> Res {
     let longs: Vec<(&str, char, u8)> = CP_LONGS.iter().map(|l| if l.0 == "parents" { ("parents-x", '\u{1}', 0) } else { *l }).collect();
     let p = parse("cp", &args, "adfilnpPrRsuvxHLTbZ", "StV", &longs)?;
     if p.has('W') {
-        println!("cp (MooRust coreutils) 9.5");
+        println!("cp (MooLux coreutils) 9.5");
         return Ok(0);
     }
     let preserve_list: Vec<String> = p.values('p').iter().flat_map(|v| v.split(',').map(String::from)).collect();

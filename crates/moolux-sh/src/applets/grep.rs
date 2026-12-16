@@ -348,7 +348,7 @@ pub fn run(args: &[String]) -> Res {
                 '\u{8}' => sep = None,
                 '\u{9}' => sep = Some(v.unwrap()),
                 'V' => {
-                    println!("grep (MooRust) 3.11");
+                    println!("grep (MooLux) 3.11");
                     return Ok(0);
                 }
                 '\u{a}' => {

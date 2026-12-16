@@ -528,28 +528,12 @@ Background jobs started with &."),
 Run a script in the current shell (its variables stay)."),
     ("exit logout", "exit [N]   |   logout
 Leave the shell (and log out on the console)."),
-    ("nproc lscpu", "nproc [--all] [--ignore=N]   |   lscpu
+    ("lscpu", "nproc [--all] [--ignore=N]   |   lscpu
 Print the number of CPU cores or CPU architecture summary from /proc/cpuinfo."),
-    ("groups getent", "groups [USER...]   |   getent DATABASE [KEY...]
-Show group memberships or query /etc/{passwd,group,hosts,services}."),
-    ("base64", "base64 [-d] [-w N] [FILE]
-Encode or decode (-d) base64 data."),
-    ("md5sum sha1sum sha512sum", "md5sum | sha1sum | sha512sum [-c] [FILE...]
-Compute or verify (-c) MD5, SHA-1, or SHA-512 checksums."),
-    ("hexdump xxd od", "hexdump [-C] [-n N] [-s OFF] [FILE]
-xxd [-r] [-p] [FILE]   |   od [-A RADIX] [-t FMT] [FILE]
-Inspect binary files in hexadecimal, octal, or ASCII."),
     ("strings", "strings [-n MIN] [-t x|d|o] [FILE...]
 Print printable ASCII strings (default >= 4 bytes) from binary files."),
     ("tree", "tree [-L DEPTH] [-a] [-d] [-f] [-F] [--noreport] [DIR...]
 List directory contents in a tree diagram."),
-    ("tac rev", "tac [FILE...]   |   rev [FILE...]
-Reverse line order (tac) or characters per line (rev)."),
-    ("nl fold", "nl [-b a|t|n] [-w W] [FILE...]   |   fold [-w W] [-s] [FILE...]
-Number lines (nl) or wrap long lines at width W (fold)."),
-    ("paste join split", "paste [-d DELIM] [-s] FILE...   |   join [-t SEP] F1 F2
-split [-l N | -b N] [FILE [PREFIX]]
-Merge lines (paste), join on a key (join), or split into chunks (split)."),
     ("dig", "dig [@SERVER] [+short] NAME [A|AAAA|MX|TXT|NS|CNAME|PTR]
 Query DNS records directly over UDP."),
     ("xdg-open", "xdg-open URL_OR_FILE

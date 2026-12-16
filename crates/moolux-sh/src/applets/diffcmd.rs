@@ -706,7 +706,7 @@ pub fn run(args: &[String]) -> Res {
                     }
                 }
                 "v" => {
-                    println!("diff (MooRust diffutils) 3.10");
+                    println!("diff (MooLux diffutils) 3.10");
                     return Ok(0);
                 }
                 "--help" => {

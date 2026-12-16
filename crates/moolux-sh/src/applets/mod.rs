@@ -62,9 +62,8 @@ pub const APPLETS: &[&str] = &[
     "tree", "tac", "rev", "nl", "fold", "paste", "join", "split",
     "dig", "xdg-open",
     // GNU extras (sums.rs, textutils.rs, sysutils.rs)
-    "md5sum", "sha1sum", "sha224sum", "sha384sum", "sha512sum", "base64", "base32", "dd", "chgrp", "split", "paste", "join",
-    "nl", "fold", "tac", "rev", "shuf", "od", "hexdump", "xxd", "stty", "tty", "nice", "renice", "install", "nproc", "lsof",
-    "groups", "getent", "column", "expand", "unexpand", "printenv", "mkfifo", "mknod", "truncate", "fallocate", "tsort",
+    "sha224sum", "sha384sum", "base32", "dd", "chgrp",     "shuf", "stty", "tty", "nice", "renice", "install", "lsof",
+    "column", "expand", "unexpand", "printenv", "mkfifo", "mknod", "truncate", "fallocate", "tsort",
     "factor", "numfmt", "logname", "hostid",
 ];
 
