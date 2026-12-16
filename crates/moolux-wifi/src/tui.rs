@@ -7,6 +7,29 @@ use crate::eap::Trust;
 use crate::ie::Security;
 use crate::nl80211::{Network, Wireless};
 
+/// Indonesian when asked for: `LANG=id...`, or the desktop's choice (`lang=id` in ~/.desk.conf).
+fn indonesian(lang: Option<&str>, desktop: &str) -> bool {
+    match lang.filter(|l| !l.is_empty() && !l.starts_with('C') && *l != "POSIX") {
+        Some(l) => l.starts_with("id"),
+        None => desktop.lines().any(|l| l.trim() == "lang=id"),
+    }
+}
+
+/// The screen's words in the chosen language.
+fn t(en: &'static str, id: &'static str) -> &'static str {
+    static ID: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let chosen = ID.get_or_init(|| {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
+        let desktop = std::fs::read_to_string(format!("{}/.desk.conf", home)).unwrap_or_default();
+        indonesian(std::env::var("LANG").ok().as_deref(), &desktop)
+    });
+    if *chosen {
+        id
+    } else {
+        en
+    }
+}
+
 struct Raw(libc::termios);
 
 impl Raw {
@@ -221,7 +244,7 @@ fn list(adapter: &str, networks: &[Network], selected: usize, saved: &Config) {
     let mut lines = vec![
         format!("Status: \x1b[{}m{}\x1b[0m", color, fit(&status, inner - 8).trim_end()),
         "─".repeat(inner),
-        format!("\x1b[1mSinyal  {}  {}\x1b[0m", fit("Nama jaringan", 32), "Keamanan"),
+        format!("\x1b[1m{}  {}  {}\x1b[0m", t("Signal", "Sinyal"), fit(t("Network name", "Nama jaringan"), 32), t("Security", "Keamanan")),
     ];
     let top = selected.saturating_sub(9);
     for (i, n) in networks.iter().enumerate().skip(top).take(10) {
@@ -236,13 +259,13 @@ fn list(adapter: &str, networks: &[Network], selected: usize, saved: &Config) {
         }
     }
     if networks.is_empty() {
-        lines.push("(tidak ada jaringan terlihat; tekan r untuk mencari lagi, h untuk jaringan tersembunyi)".chars().take(inner).collect());
+        lines.push(t("(no network in sight; press r to look again, h for a hidden network)", "(tidak ada jaringan terlihat; tekan r untuk mencari lagi, h untuk jaringan tersembunyi)").chars().take(inner).collect());
     }
     lines.push(String::new());
-    lines.push("* = tersimpan".to_string());
+    lines.push(t("* = saved", "* = tersimpan").to_string());
     lines.push("─".repeat(inner));
-    lines.push(format!("{}  {}  {}  {}  {}", cap("Enter", "Sambung"), cap("h", "Tersembunyi"), cap("r", "Cari"), cap("f", "Lupakan"), cap("q", "Keluar")));
-    draw(&screen(&format!("Jaringan WiFi ({})", adapter), &lines, "Panah atas/bawah pilih jaringan", true));
+    lines.push(format!("{}  {}  {}  {}  {}", cap("Enter", t("Join", "Sambung")), cap("h", t("Hidden", "Tersembunyi")), cap("r", t("Scan", "Cari")), cap("f", t("Forget", "Lupakan")), cap("q", t("Quit", "Keluar"))));
+    draw(&screen(&format!("{} ({})", t("WiFi networks", "Jaringan WiFi"), adapter), &lines, t("Up/Down arrows choose a network", "Panah atas/bawah pilih jaringan"), true));
 }
 
 struct Field {
@@ -266,8 +289,8 @@ fn form(title: &str, note: &str, fields: &mut [Field]) -> bool {
             lines.push(format!("{} {:<22} {} {} \x1b[0m", mark, f.label, colour, fit(&shown, 36)));
         }
         lines.push(String::new());
-        lines.push(format!("{}  {}  {}  {}", cap("Enter", "Lanjut"), cap("Tab", "Pindah"), cap("^R", "Tampilkan sandi"), cap("Esc", "Batal")));
-        let out = screen(title, &lines, "Ketik isian di baris yang bertanda >", false);
+        lines.push(format!("{}  {}  {}  {}", cap("Enter", t("Next", "Lanjut")), cap("Tab", t("Move", "Pindah")), cap("^R", t("Show password", "Tampilkan sandi")), cap("Esc", t("Cancel", "Batal"))));
+        let out = screen(title, &lines, t("Type in the line marked >", "Ketik isian di baris yang bertanda >"), false);
         draw(&out);
         match key() {
             Key::Reveal => show = !show,
@@ -289,26 +312,26 @@ fn message(title: &str, text: &str) {
     let mut lines = lines;
     lines.push(String::new());
     lines.push(cap("Enter", "OK"));
-    draw(&screen(title, &lines, "tekan tombol apa saja", false));
+    draw(&screen(title, &lines, t("press any key", "tekan tombol apa saja"), false));
     key();
 }
 
 fn working(title: &str, text: &str) {
-    draw(&screen(title, &[text.to_string()], "mohon tunggu", false));
+    draw(&screen(title, &[text.to_string()], t("please wait", "mohon tunggu"), false));
 }
 
 /// Ask for what this network needs. None when cancelled.
 fn ask(network: &Network) -> Option<Login> {
     match network.security {
         Security::Open => {
-            let mut none = [Field { label: "Ketik ya", value: String::new(), secret: false }];
-            let note = "Jaringan ini TERBUKA: siapa pun di sekitar bisa membaca lalu lintasnya.";
-            (form(&network.ssid, note, &mut none) && none[0].value == "ya").then_some(Login::Open)
+            let mut none = [Field { label: t("Type yes", "Ketik ya"), value: String::new(), secret: false }];
+            let note = t("This network is OPEN: anyone nearby can read its traffic.", "Jaringan ini TERBUKA: siapa pun di sekitar bisa membaca lalu lintasnya.");
+            (form(&network.ssid, note, &mut none) && none[0].value == t("yes", "ya")).then_some(Login::Open)
         }
         Security::Personal => {
-            let mut f = [Field { label: "Sandi WiFi", value: String::new(), secret: true }];
+            let mut f = [Field { label: t("WiFi password", "Sandi WiFi"), value: String::new(), secret: true }];
             loop {
-                if !form(&network.ssid, "WPA2: masukkan sandi jaringan.", &mut f) {
+                if !form(&network.ssid, t("WPA2: enter the network's password.", "WPA2: masukkan sandi jaringan."), &mut f) {
                     return None;
                 }
                 match crate::personal(&f[0].value, &network.ssid) {
@@ -318,9 +341,9 @@ fn ask(network: &Network) -> Option<Login> {
             }
         }
         Security::Sae => {
-            let mut f = [Field { label: "Sandi WiFi", value: String::new(), secret: true }];
+            let mut f = [Field { label: t("WiFi password", "Sandi WiFi"), value: String::new(), secret: true }];
             loop {
-                if !form(&network.ssid, "WPA3: masukkan sandi jaringan.", &mut f) {
+                if !form(&network.ssid, t("WPA3: enter the network's password.", "WPA3: masukkan sandi jaringan."), &mut f) {
                     return None;
                 }
                 match crate::sae_password(&f[0].value) {
@@ -331,18 +354,18 @@ fn ask(network: &Network) -> Option<Login> {
         }
         Security::Enterprise => {
             let mut f = [
-                Field { label: "Nama pengguna", value: String::new(), secret: false },
-                Field { label: "Sandi", value: String::new(), secret: true },
-                Field { label: "Domain server", value: String::new(), secret: false },
-                Field { label: "File CA (boleh kosong)", value: String::new(), secret: false },
+                Field { label: t("User name", "Nama pengguna"), value: String::new(), secret: false },
+                Field { label: t("Password", "Sandi"), value: String::new(), secret: true },
+                Field { label: t("Server domain", "Domain server"), value: String::new(), secret: false },
+                Field { label: t("CA file (optional)", "File CA (boleh kosong)"), value: String::new(), secret: false },
             ];
-            let note = "WPA2 Enterprise (EAP-TTLS / MSCHAPv2).\nDomain server dipakai untuk memastikan server login-nya asli,\nmisalnya contoh.co.id. Tanyakan ke tim IT bila ragu.";
+            let note = t("WPA2 Enterprise (EAP-TTLS / MSCHAPv2).\nThe server domain is used to check that the login server is genuine,\nfor example example.com. Ask your IT team if unsure.", "WPA2 Enterprise (EAP-TTLS / MSCHAPv2).\nDomain server dipakai untuk memastikan server login-nya asli,\nmisalnya contoh.co.id. Tanyakan ke tim IT bila ragu.");
             loop {
                 if !form(&network.ssid, note, &mut f) {
                     return None;
                 }
                 if f[0].value.is_empty() || f[1].value.is_empty() || f[2].value.is_empty() {
-                    message(&network.ssid, "Nama pengguna, sandi, dan domain server wajib diisi.");
+                    message(&network.ssid, t("User name, password and server domain are required.", "Nama pengguna, sandi, dan domain server wajib diisi."));
                     continue;
                 }
                 let ca = (!f[3].value.is_empty()).then(|| f[3].value.clone());
@@ -351,7 +374,7 @@ fn ask(network: &Network) -> Option<Login> {
             }
         }
         Security::Unsupported => {
-            message(&network.ssid, "Keamanan jaringan ini tidak didukung (WEP, WPA lama, atau WPA3-Enterprise). Pakai jaringan WPA2 atau WPA3-Personal.");
+            message(&network.ssid, t("This network's security is not supported (WEP, old WPA or WPA3-Enterprise). Use a WPA2 or WPA3-Personal network.", "Keamanan jaringan ini tidak didukung (WEP, WPA lama, atau WPA3-Enterprise). Pakai jaringan WPA2 atau WPA3-Personal."));
             None
         }
     }
@@ -369,11 +392,11 @@ fn join(wifi: &mut Wireless, network: &Network) {
         },
     };
     loop {
-        working(&network.ssid, "Menyambung... (bisa sampai 40 detik)");
+        working(&network.ssid, t("Connecting... (can take up to 40 seconds)", "Menyambung... (bisa sampai 40 detik)"));
         let profile = Profile { ssid: network.ssid.clone(), login: login.clone() };
         let failure = match crate::attempt(wifi, network, profile) {
             Ok(()) => {
-                working(&network.ssid, "Login berhasil. Mengambil alamat IP...");
+                working(&network.ssid, t("Login accepted. Getting an IP address...", "Login berhasil. Mengambil alamat IP..."));
                 let status = crate::wait_for_daemon(&network.ssid);
                 let color = if status.contains("no IP") { "33" } else { "32" };
                 message(&network.ssid, &format!("\x1b[{}m{}\x1b[0m", color, status));
@@ -386,21 +409,19 @@ fn join(wifi: &mut Wireless, network: &Network) {
         match (&mut login, failure.seen.fingerprint) {
             (Login::Enterprise(c), Some(fp)) if certificate && !matches!(c.trust, Trust::Pinned(_)) => {
                 let hex = config::hex(&fp);
-                let note = format!(
-                    "\x1b[31mSertifikat server TIDAK bisa diverifikasi.\x1b[0m\n{}\n\nNama di sertifikat : {}\nSidik jari SHA-256 :\n  {}\n  {}\n\nAccess point palsu bisa mencuri sandi Anda. Percayai HANYA bila sidik\njari ini sama dengan yang diberikan tim IT.",
-                    failure.message,
-                    failure.seen.names.join(", "),
-                    &hex[..32],
-                    &hex[32..]
+                let text = t(
+                    "\x1b[31mThe server's certificate could NOT be verified.\x1b[0m\n{why}\n\nName in the certificate : {name}\nSHA-256 fingerprint     :\n  {a}\n  {b}\n\nA fake access point can steal your password. Trust it ONLY if this\nfingerprint is the one your IT team gave you.",
+                    "\x1b[31mSertifikat server TIDAK bisa diverifikasi.\x1b[0m\n{why}\n\nNama di sertifikat : {name}\nSidik jari SHA-256 :\n  {a}\n  {b}\n\nAccess point palsu bisa mencuri sandi Anda. Percayai HANYA bila sidik\njari ini sama dengan yang diberikan tim IT.",
                 );
-                let mut f = [Field { label: "Ketik percaya", value: String::new(), secret: false }];
-                if !form(&network.ssid, &note, &mut f) || f[0].value != "percaya" {
+                let note = text.replace("{name}", &failure.seen.names.join(", ")).replace("{a}", &hex[..32]).replace("{b}", &hex[32..]).replace("{why}", &failure.message);
+                let mut f = [Field { label: t("Type trust", "Ketik percaya"), value: String::new(), secret: false }];
+                if !form(&network.ssid, &note, &mut f) || f[0].value != t("trust", "percaya") {
                     return;
                 }
                 c.trust = Trust::Pinned(fp);
             }
             _ => {
-                message(&network.ssid, &format!("\x1b[31mGagal tersambung:\x1b[0m {}", failure.message));
+                message(&network.ssid, &format!("\x1b[31m{}\x1b[0m {}", t("Could not connect:", "Gagal tersambung:"), failure.message));
                 return;
             }
         }
@@ -408,11 +429,11 @@ fn join(wifi: &mut Wireless, network: &Network) {
 }
 
 fn scan(wifi: &mut Wireless) -> Vec<Network> {
-    working(&wifi.name.clone(), "Mencari jaringan...");
+    working(&wifi.name.clone(), t("Looking for networks...", "Mencari jaringan..."));
     match wifi.scan(None) {
         Ok(n) => n,
         Err(e) => {
-            message("pencarian", &e);
+            message(t("scan", "pencarian"), &e);
             Vec::new()
         }
     }
@@ -420,17 +441,17 @@ fn scan(wifi: &mut Wireless) -> Vec<Network> {
 
 /// A network that does not announce its name: ask for the name, look for it by name, join.
 fn hidden(wifi: &mut Wireless) {
-    let mut name = [Field { label: "Nama jaringan (SSID)", value: String::new(), secret: false }];
-    let note = "Jaringan tersembunyi tidak menyiarkan namanya.\nKetik nama persis seperti aslinya (huruf besar/kecil berpengaruh).";
-    if !form("Jaringan tersembunyi", note, &mut name) || name[0].value.is_empty() {
+    let mut name = [Field { label: t("Network name (SSID)", "Nama jaringan (SSID)"), value: String::new(), secret: false }];
+    let note = t("A hidden network does not announce its name.\nType the name exactly (capitals matter).", "Jaringan tersembunyi tidak menyiarkan namanya.\nKetik nama persis seperti aslinya (huruf besar/kecil berpengaruh).");
+    if !form(t("Hidden network", "Jaringan tersembunyi"), note, &mut name) || name[0].value.is_empty() {
         return;
     }
     let ssid = name[0].value.clone();
-    working(&ssid, "Mencari jaringan itu...");
+    working(&ssid, t("Looking for that network...", "Mencari jaringan itu..."));
     match wifi.scan(Some(&ssid)) {
         Ok(found) => match found.into_iter().find(|n| n.ssid == ssid) {
             Some(network) => join(wifi, &network),
-            None => message(&ssid, "Tidak ditemukan. Periksa namanya dan dekatkan perangkat ke access point."),
+            None => message(&ssid, t("Not found. Check the name and move closer to the access point.", "Tidak ditemukan. Periksa namanya dan dekatkan perangkat ke access point.")),
         },
         Err(e) => message(&ssid, &e),
     }
@@ -463,8 +484,8 @@ pub fn run() -> Result<(), String> {
             Key::Char('f') => {
                 if let Some(n) = networks.get(selected) {
                     match crate::forget(&n.ssid) {
-                        Ok(true) => message(&n.ssid, "Jaringan dilupakan."),
-                        Ok(false) => message(&n.ssid, "Jaringan ini belum tersimpan."),
+                        Ok(true) => message(&n.ssid, t("Network forgotten.", "Jaringan dilupakan.")),
+                        Ok(false) => message(&n.ssid, t("This network is not saved.", "Jaringan ini belum tersimpan.")),
                         Err(e) => message(&n.ssid, &e),
                     }
                 }
@@ -472,5 +493,18 @@ pub fn run() -> Result<(), String> {
             Key::Char('q') | Key::Escape => return Ok(()),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::indonesian;
+
+    #[test]
+    fn english_unless_indonesian_is_asked_for() {
+        assert!(!indonesian(None, ""));
+        assert!(!indonesian(Some("en_US.UTF-8"), "lang=id"));
+        assert!(indonesian(Some("id_ID.UTF-8"), ""));
+        assert!(indonesian(Some("C.UTF-8"), "lang=id"));
     }
 }
