@@ -52,7 +52,7 @@ def initrd_with(directory, files, base=None, executable=()):
 class VM:
     def __init__(self, nics=None, initrd=None, extra=(), boot=None, append='console=ttyS0',
                  reboots=False):
-        args = ['qemu-system-x86_64', '-machine', 'accel=kvm:tcg', '-nographic', '-m', '256M']
+        args = ['qemu-system-x86_64', '-machine', 'accel=kvm:tcg', '-nographic', '-m', os.environ.get('MEM', '256M')]
         # Normally a reboot ends the VM; update tests need the machine to come back.
         args += [] if reboots else ['-no-reboot']
         if boot is None:
