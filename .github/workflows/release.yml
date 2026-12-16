@@ -19,7 +19,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools cpio zstd grub-pc-bin grub-efi-amd64-bin xorriso mtools openssl
+          sudo apt-get install -y musl-tools cpio zstd grub-pc-bin grub-efi-amd64-bin xorriso mtools openssl qemu-system-x86 qemu-utils
           rustup target add x86_64-unknown-linux-musl
       - name: The tag must be the version in VERSION
         run: |
@@ -44,13 +44,17 @@ jobs:
           for flavor in virt lts; do for edition in cli gui; do
             KERNEL_FLAVOR=$flavor EDITION=$edition ./scripts/make-iso.sh
           done; done
+      - name: Disk images (qcow2, vmdk)
+        run: |
+          sudo chmod 666 /dev/kvm || true
+          python3 scripts/make-vm-image.py
       - name: Signed bundle
         if: env.SIGN == '1'
         run: KERNEL_FLAVOR=lts EDITION=gui ./scripts/make-bundle.sh
       - name: Checksums and their signature
         run: |
           mkdir -p dist
-          cp build/moolux-*.iso dist/
+          cp build/moolux-*.iso build/*.qcow2 build/*.vmdk dist/
           [ -f build/moolux-$(cat VERSION).bundle ] && cp build/moolux-$(cat VERSION).bundle dist/ || true
           cp kernel.lock dist/
           (cd dist && sha256sum * > SHA256SUMS)

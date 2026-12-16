@@ -35,6 +35,7 @@ enum Do {
     Back,
     Try,
     Install,
+    Browser,
 }
 
 enum Widget {
@@ -128,6 +129,8 @@ impl Welcome {
                     choice(&mut out, 1, 16, 124, 280, self.t("start.install"), Do::Install, false);
                     text(&mut out, 156, &self.t("start.install.hint"), ui::DIM);
                 }
+                choice(&mut out, 2, 16, 196, 280, self.t("start.browser"), Do::Browser, false);
+                text(&mut out, 228, &self.t("start.browser.hint"), ui::DIM);
             }
         }
         if self.page > 0 {
@@ -184,6 +187,12 @@ impl Welcome {
             }
             Do::Back => self.page = self.page.saturating_sub(1),
             Do::Try => self.finish(),
+            Do::Browser => {
+                self.finish();
+                if let Err(e) = ipc::open(&["store"]) {
+                    self.message = e;
+                }
+            }
             Do::Install => {
                 self.finish();
                 if let Err(e) = ipc::open(&["install"]) {

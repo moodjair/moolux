@@ -32,8 +32,9 @@ Measured with `python3 tests/bench.py` (QEMU/KVM, 2 virtual CPUs; real hardware 
 1. Download an ISO and `SHA256SUMS` from [Releases](https://github.com/moodjair/moolux/releases).
 2. Check it: `sha256sum -c --ignore-missing SHA256SUMS`
 3. Run it: `qemu-system-x86_64 -enable-kvm -m 2G -cdrom moolux-X.Y.Z.iso`, or write it to a USB stick (below).
+   Without installing anything: `qemu-system-x86_64 -enable-kvm -m 1G -drive file=moolux-cli-X.Y.Z.qcow2,if=virtio` (`.vmdk` for VirtualBox and VMware).
 
-Turn Secure Boot off in the firmware settings first: the images are not signed for it.
+Turn Secure Boot off in the firmware settings first ([how, and what to save before](docs/secure-boot.md)): the images are not signed for it.
 This is early software and has been tried on little hardware; keep a backup before installing.
 
 ---
