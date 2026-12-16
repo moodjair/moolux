@@ -17,7 +17,7 @@ use servo::{
     ContextMenu, ContextMenuAction, ContextMenuElementInformationFlags, CreateNewWebViewRequest, DeviceIntRect, DeviceIntSize, DevicePoint,
     EmbedderControl, EmbedderControlId, EventLoopWaker, InputEvent, JSValue, KeyboardEvent, MouseButton, MouseButtonAction, MouseButtonEvent,
     MouseMoveEvent, Opts, PixelFormat, RenderingContext, SelectElement, SelectElementOptionOrOptgroup, Servo, ServoBuilder, SimpleDialog,
-    SoftwareRenderingContext, WebView, WebViewBuilder, WebViewDelegate, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
+    SoftwareRenderingContext, WebResourceLoad, WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
 };
 use url::Url;
 
@@ -174,6 +174,17 @@ impl WebViewDelegate for Delegate {
             request.deny();
         } else {
             request.allow();
+        }
+    }
+    /// Every request a page makes, pictures, scripts and frames too: ads and trackers are
+    /// not fetched.
+    fn load_web_resource(&self, _: WebView, load: WebResourceLoad) {
+        if adblock::is_blocked_host(load.request.url.host_str()) {
+            // The request's address type is Servo's own; the answer wants a `url::Url`.
+            if let Ok(url) = Url::parse(load.request.url.as_str()) {
+                load.intercept(WebResourceResponse::new(url)).cancel();
+                self.shared.changed.set(true);
+            }
         }
     }
     /// A link that wants a window of its own gets a tab.

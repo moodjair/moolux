@@ -34,8 +34,9 @@ const GROUPS: [&str; 5] = ["Internet", "Office", "Programming", "Media", "System
 
 /// Menu entries: label, group (none for the two below the groups) and the arguments `desk`
 /// is started with.
-pub const MENU: [(&str, &str, &[&str]); 27] = [
+pub const MENU: [(&str, &str, &[&str]); 28] = [
     ("Web browser", "Internet", &["browser"]),
+    ("Private browser", "Internet", &["browser", "--private"]),
     // Only listed when their add-ons are installed.
     ("Chromium", "Internet", &["chromium"]),
     ("Google Chrome", "Internet", &["chrome"]),
