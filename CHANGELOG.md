@@ -4,6 +4,8 @@ All notable changes to **MooLux OS** are documented in this file.
 
 ## [Unreleased]
 
+## [7.1.0] - 2026-12-16
+
 ### Added
 - **IPv6 in the network tools:** `ping -6` (ICMPv6), `nslookup` asks for A and AAAA (`-type=`, optional server), `nc -6`, and `telnet`/`http` take IPv6 addresses (`[::1]:80`).
 - **`sudo` log:** `/var/log/sudo.log` records each `sudo` and `su`, also the refused ones.
