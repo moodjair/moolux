@@ -8,6 +8,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - **IPv6 in the network tools:** `ping -6` (ICMPv6), `nslookup` asks for A and AAAA (`-type=`, optional server), `nc -6`, and `telnet`/`http` take IPv6 addresses (`[::1]:80`).
 - **`sudo` log:** `/var/log/sudo.log` records each `sudo` and `su`, also the refused ones.
 - **Groups:** `groupadd`, `groupdel`, `gpasswd`, `usermod -aG`; members get the group's rights at their next login (console, SSH, `su`, desktop, services).
+- **init:** dead programs in a process group of their own are collected now (they stayed zombies before).
 - **DHCP renewal:** leases are renewed (T1), rebound (T2) and taken again when lost, instead of being asked for once.
 - **DHCPv6:** `netctl dhcp6 [-S] [IF]`.
 - **`box --net private`:** a network of its own per container (veth pair, 10.77.0.0/16, NAT); `ip link add ... type veth`, `ip link del` and `netctl boxnat` for it.

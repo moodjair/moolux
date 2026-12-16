@@ -216,6 +216,9 @@ def basic():
         r = ssh_run(port, 'true', password='uji-sandi-123')
         check('passwd -d turns password login off', r.returncode != 0)
 
+        out = vm.run('netctl dhcp renew eth0 > /dev/null; netctl dhcp renew eth0 > /dev/null; sleep 2; ls /run/netctl; cat /run/netctl/eth0.keeper; echo; grep -l "^State:.Z" /proc/[0-9]*/status 2>/dev/null | wc -l; grep -c dhcp-keep /proc/[0-9]*/cmdline 2>/dev/null | grep -c ":1"')
+        parts = out.split()
+        check('the lease keeper is replaced, not piled up, and no zombie is left behind', 'eth0.keeper' in out and parts[-2] == '0' and parts[-1] == '1', out)
         out = vm.run('moolux diag /tmp/diag.txt > /dev/null; grep -c "^=====" /tmp/diag.txt; grep -c "52:54:00:12:34:56" /tmp/diag.txt; grep -c "^ID=moolux" /tmp/diag.txt; grep -c "5054:ff:fe12" /tmp/diag.txt')
         check('moolux diag writes a report without the full MAC address', out.split() == ['19', '0', '1', '0'], out)
         out = vm.run('head -c 3000000 /dev/zero | tr "\\0" x > /var/log/probe.log; svc disk > /dev/null; ls /var/log | grep ^probe; wc -c < /var/log/probe.log')
@@ -651,10 +654,12 @@ def server():
         out = vm.run('svc disk; grep -c "almost full" /var/log/disk.log')
         check('the same state is not logged again', out.split()[-1] == '1', out)
         fill_to(99, 'fill2')
-        out = vm.run('svc disk; cat /var/log/disk.log; echo size=$(wc -c < /var/log/big.log)')
+        out = vm.run('svc disk; cat /var/log/disk.log; echo size=$(wc -c < /var/log/big.log); ls /var/log | grep -c "^big.log.1.gz"')
         size = re.search(r'size=(\d+)', out)
-        check('at 97 % the biggest log is cut to its last 256 KB',
-              'trimmed' in out and size is not None and int(size.group(1)) <= 270000, out)
+        # A log over 1 MiB is first rotated into a compressed copy (which may already free the
+        # space); what is still big is cut to its last 256 KB.
+        check('at 97 % the biggest log is rotated or cut to its last 256 KB',
+              ('trimmed' in out or out.split()[-1] == '1') and size is not None and int(size.group(1)) <= 270000, out)
         vm.run('rm /data/fill1 /data/fill2')
         out = vm.run('svc disk; tail -n 1 /var/log/disk.log; ls /run/moolux')
         check('freed space clears the warning', 'back to normal' in out and 'disk-warning' not in out, out)

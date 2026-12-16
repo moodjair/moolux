@@ -14,7 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use rustix::mount::{mount, MountFlags};
-use rustix::process::{waitpid, Pid, WaitOptions};
+use rustix::process::{wait, WaitOptions};
 use rustix::system::{reboot, sethostname, uname, RebootCommand};
 
 struct MountSpec {
@@ -340,8 +340,11 @@ fn spawn_console_shell() -> Option<Child> {
         .ok()
 }
 
+/// Collect every child that has ended. This must be `wait` (any child): `waitpid(None)`
+/// would only take those in init's own process group, and a program that runs in a group
+/// of its own (a daemon started by `netctl`, `setsid`) would stay a zombie after it died.
 fn reap_zombies() {
-    while let Ok(Some(_)) = waitpid(None::<Pid>, WaitOptions::NOHANG) {}
+    while let Ok(Some(_)) = wait(WaitOptions::NOHANG) {}
 }
 
 /// Signal that asked for shutdown: SIGUSR2 powers off, SIGTERM reboots.
@@ -354,7 +357,7 @@ extern "C" fn request_shutdown(signal: libc::c_int) {
 /// True once no process other than init is left (init reaps them all).
 fn all_gone() -> bool {
     reap_zombies();
-    matches!(waitpid(None::<Pid>, WaitOptions::NOHANG), Err(rustix::io::Errno::CHILD))
+    matches!(wait(WaitOptions::NOHANG), Err(rustix::io::Errno::CHILD))
 }
 
 fn shutdown(signal: i32, watchdog: &mut power::Watchdog) -> ! {
