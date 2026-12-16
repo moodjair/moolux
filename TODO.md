@@ -362,12 +362,12 @@ Ordered; stage 1 blocks the first public `v0.9.0-beta.1`. Stage 3 and the deferr
 - [ ] **[R-02] Run the release pipeline for real.** `.github/workflows/release.yml` has never run: tag a test `v0.9.0-beta.0`, make it green (four ISOs, bundle, `SHA256SUMS` + signature). Separate the production update key from the dev key (offline backup) and allow key rotation (P5.2).
 - [ ] **[R-03] Secure Boot.** Most laptops ship with it on. At least: a clear "turn off Secure Boot" page per vendor and a friendly message when the firmware refuses the image. Later: signed shim (P5 / post-v1.0).
 - [ ] **[R-04] Hardware beyond the NUC.** 3-5 laptops (Intel + AMD; Intel/Realtek/MediaTek Wi-Fi; touchpad, suspend, brightness, audio), VirtualBox, VMware, Ventoy. Publish the results as `docs/hardware.md` (HCL). Needs the owner's machines.
-- [ ] **[R-05] GPL corresponding source** next to every public ISO (exact kernel/GRUB/firmware apk versions + source tarballs or URLs) (P5.1).
+- [x] **[R-05] GPL corresponding source** *(2026-12-17: `scripts/collect-sources.py` fetches, per `kernel.lock` package, the exact aports folder and its distfiles with checksums (tried with `wireless-regdb`); the release workflow adds them and the GRUB source to the draft. GRUB comes from the build machine, not Alpine: `THIRD_PARTY_LICENSES.md` corrected. The workflow step has not run on GitHub yet, see R-02.)* next to every public ISO (exact kernel/GRUB/firmware apk versions + source tarballs or URLs) (P5.1).
 
 ### Stage 2 — First impression
 - [ ] **[R-06] Try it in one minute:** ready `.qcow2` and `.ova` images and a one-line QEMU command (P5.2).
-- [ ] **[R-07] Measure and show the numbers:** a script for boot-to-desktop time, idle RAM and image size (QEMU and the NUC), compared with Alpine / Puppy / Ubuntu; keep them in `scripts/size-budget.sh` limits.
-- [ ] **[R-08] README as a landing page + small website:** one-line pitch, screenshots (taken over `desk remote`), boot GIF, download → verify → run; manuals moved to `docs/` (P5.3).
+- [ ] **[R-07] Measure and show the numbers:** *(2026-12-17: `tests/bench.py` measures size, time to a shell and memory for the CLI and desktop images; numbers in README. Still open: the NUC and the comparison with Alpine / Puppy / Ubuntu.)* a script for boot-to-desktop time, idle RAM and image size (QEMU and the NUC), compared with Alpine / Puppy / Ubuntu; keep them in `scripts/size-budget.sh` limits.
+- [ ] **[R-08] README as a landing page + small website:** *(2026-12-17: README has screenshots from QEMU (`docs/img/`), measured numbers and download → verify → run. Still open: boot GIF and the website; screenshots need redoing if the UI changes.)* one-line pitch, screenshots (taken over `desk remote`), boot GIF, download → verify → run; manuals moved to `docs/` (P5.3).
 - [ ] **[R-09] A browser for daily use:** offer the Chromium add-on in the welcome wizard (one click); MooLux Browser stays the light one.
 
 ### Stage 3 — Daily driver on a laptop

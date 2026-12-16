@@ -10,6 +10,34 @@ MooLux pairs a mainline Alpine LTS/Virt Linux kernel (`bzImage`) with a single s
 
 ---
 
+![MooLux Desktop](docs/img/desktop.png)
+
+| Menu | Files |
+| --- | --- |
+| ![Start menu](docs/img/menu.png) | ![File manager](docs/img/files.png) |
+
+## Small and fast
+
+Measured with `python3 tests/bench.py` (QEMU/KVM, 2 virtual CPUs; real hardware differs):
+
+| | CLI / server | Desktop (LTS drivers) |
+| --- | --- | --- |
+| Kernel | 12.9 MiB | 14.7 MiB |
+| System (initramfs) | 10.9 MiB | 136 MiB (drivers and firmware included) |
+| Boot to a shell | about 4 s | about 4 s |
+| Memory in use | 67 MiB | about 410 MiB with the desktop running |
+
+## Try it
+
+1. Download an ISO and `SHA256SUMS` from [Releases](https://github.com/moodjair/moolux/releases).
+2. Check it: `sha256sum -c --ignore-missing SHA256SUMS`
+3. Run it: `qemu-system-x86_64 -enable-kvm -m 2G -cdrom moolux-X.Y.Z.iso`, or write it to a USB stick (below).
+
+Turn Secure Boot off in the firmware settings first: the images are not signed for it.
+This is early software and has been tried on little hardware; keep a backup before installing.
+
+---
+
 ## Highlights
 
 - **Pure-Rust Userspace (`x86_64-unknown-linux-musl`):** PID 1 (`/init`), Wayland desktop & compositor (`moolux-desk`), POSIX shell + 100+ coreutils/TUI tools (`moolux-sh`, `nano`, `mc`, `top`, `vi`), networking & NAT router (`moolux-net`, `moolux-wifi`), Bluetooth/audio (`moolux-bt`, `moolux-sound`), SSH server/client (`moolux-ssh`), service supervisor (`svcd`), and rootless Linux containers (`box`).

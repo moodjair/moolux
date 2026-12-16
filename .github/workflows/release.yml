@@ -59,6 +59,14 @@ jobs:
             openssl pkey -in ~/.config/moolux/update.key -pubout -out dist/update.pub.pem
           fi
           ls -l dist
+      - name: Corresponding source (GPL)
+        run: |
+          python3 scripts/collect-sources.py sources
+          sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update
+          mkdir -p sources/grub && (cd sources/grub && apt-get source --download-only grub2)
+          for d in sources/*/; do tar -cf "dist/source-$(basename "$d").tar" -C sources "$(basename "$d")"; done
+          (cd dist && sha256sum source-*.tar > SOURCES.sha256)
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
