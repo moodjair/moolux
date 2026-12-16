@@ -70,6 +70,8 @@ struct Shared {
     changed: Cell<bool>,
     pages: RefCell<HashMap<String, String>>,
     found: RefCell<String>,
+    /// The page's HTML, asked for by Reader view (F9), until `ready` shows it.
+    reader: RefCell<Option<String>>,
 }
 
 /// What Servo told about one tab.
@@ -222,6 +224,7 @@ enum Act {
     Bookmark,
     Unbookmark(String),
     SavePage,
+    Reader,
     Page(&'static str),
     ToggleBar,
     ZoomIn,
@@ -644,6 +647,8 @@ impl Browser {
         if library::is_download(&url) {
             return self.download(url.as_str());
         }
+        // HTTPS-only (`https_only=on` in the profile settings) for typed and chosen addresses.
+        let url = if library::setting("https_only", "off") == "on" { Url::parse(&privacy::upgrade_https(url.as_str(), true)).unwrap_or(url) } else { url };
         self.view().load(url);
         self.servo.spin_event_loop();
     }
@@ -698,6 +703,22 @@ impl Browser {
         self.shelf.insert(0, (State::Busy, name));
         self.shelf.truncate(6);
         self.relayout();
+    }
+
+    /// Reader view: ask the page for its HTML; `ready` shows the cleaned text when it arrives.
+    fn reader_view(&mut self) {
+        if !self.seen().page.borrow().is_empty() {
+            return;
+        }
+        let shared = self.shared.clone();
+        self.view().evaluate_javascript("document.documentElement.outerHTML", move |r| {
+            if let Ok(JSValue::String(html)) = r {
+                *shared.reader.borrow_mut() = Some(html);
+                shared.changed.set(true);
+            }
+        });
+        self.busy = Instant::now();
+        self.servo.spin_event_loop();
     }
 
     fn stop(&mut self) {
@@ -758,6 +779,7 @@ impl Browser {
             None,
             item("Find...", "Ctrl+F", Act::Find),
             item("Save page", "Ctrl+S", Act::SavePage),
+            item("Reader view", "F9", Act::Reader),
             item(if self.full { "Exit full screen" } else { "Full screen" }, "F11", Act::Fullscreen),
             None,
             item("Settings", "", Act::Page("about:settings")),
@@ -876,6 +898,7 @@ impl Browser {
                 let url = self.seen().url.borrow().clone();
                 self.download(&url);
             }
+            Act::Reader => self.reader_view(),
             Act::Page(name) => self.open_page(name),
             Act::ToggleBar => {
                 self.bar = !self.bar;
@@ -1546,6 +1569,7 @@ impl Browser {
             64 => self.focus_omni(),
             63 => self.view().reload(),
             87 => self.fullscreen(),
+            67 => self.act(Act::Reader),
             61 if self.find.is_some() => self.find_step(if shift { -1 } else { 1 }),
             _ => return false,
         }
@@ -1908,6 +1932,14 @@ impl App for Browser {
             }
         }
         self.internal_actions();
+        let reader = self.shared.reader.borrow_mut().take();
+        if let Some(html) = reader {
+            let title = self.seen().title.borrow().clone();
+            let page = privacy::extract_reader_html(&html, &title, true);
+            if let Ok(url) = Url::parse(&format!("data:text/html;charset=utf-8,{}", url_escape(&page))) {
+                self.view().load(url);
+            }
+        }
         let mut redraw = self.shared.changed.replace(false) | std::mem::take(&mut self.hovered);
         if redraw {
             self.busy = Instant::now();
@@ -1991,7 +2023,7 @@ fn run() -> Result<(), String> {
     let mut opts = Opts::default();
     opts.config_dir = (!private && std::path::Path::new("/profile").is_dir()).then(|| "/profile".into());
     let servo = ServoBuilder::default().opts(opts).event_loop_waker(Box::new(Waker(pipe[1]))).build();
-    let shared = Rc::new(Shared { context, opened: RefCell::new(Vec::new()), changed: Cell::new(true), pages: RefCell::new(HashMap::new()), found: RefCell::new(String::new()) });
+    let shared = Rc::new(Shared { context, opened: RefCell::new(Vec::new()), changed: Cell::new(true), pages: RefCell::new(HashMap::new()), found: RefCell::new(String::new()), reader: RefCell::new(None) });
     let mut browser = Browser {
         servo,
         shared,

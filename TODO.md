@@ -305,6 +305,7 @@
 - [ ] **[Q-53] Browser Power Features: HTTPS-Only + DoH, Reader Mode, Password Vault, Tab Search & Page QR (`moolux-browser`)**
   - **[BLOCKED 2026-12-15]** `moolux-browser` is outside the workspace (it needs Servo 0.8 on glibc, built by `scripts/build-browser.sh` in Docker, hours and many GB). Its UI code could not be compiled or run on this machine, so none of the wiring was written blind. Do it where the browser builds.
   - *(Already done in `moolux-browser/src/privacy.rs`: `upgrade_https`, encrypted-at-rest `PasswordVault`, `extract_reader_html`, `search_tabs`, and `encode_qr_url`.)*
+  - **[PARTLY DONE 2026-12-16, compiles in `scripts/build-browser.sh`, not yet seen on a screen]** `F9` / menu **Reader view** (page HTML -> `extract_reader_html` -> data: page) and **HTTPS-only** (`https_only=on` in the profile settings; typed/chosen addresses only, not clicked links) are wired in `main.rs`. Still open: Tab Search (`Ctrl+Shift+A`), QR Share popup, password autofill prompt (each needs a new overlay).
   - Wire UI toggles/overlays into `moolux-browser/src/main.rs` (`F9` Reader Mode, `Ctrl+Shift+A` Tab Search, `Ctrl+Shift+Q` QR Share popup, and Password autofill prompt).
 
 - [ ] **[Q-54] Browser Sync, Per-Site Permissions, Tab Suspension & Print-to-PDF (`moolux-browser`)**
