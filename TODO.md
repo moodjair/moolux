@@ -292,6 +292,7 @@
 
 - [ ] **[Q-51] MooLux Browser UX & Privacy Upgrade (`moolux-browser`)**
   - **[BLOCKED 2026-12-15]** `moolux-browser` is outside the workspace (it needs Servo 0.8 on glibc, built by `scripts/build-browser.sh` in Docker, hours and many GB). Its UI code could not be compiled or run on this machine, so none of the wiring was written blind. Do it where the browser builds.
+  - **[PARTLY DONE 2026-12-16, not compiled: Servo builds only in Docker]** Already in `main.rs` before this: Find, zoom, bookmark bar, downloads, ad blocker. Added now: shield pill with the blocked count in the address bar, **Private** window (`moo-browser --private`: no history, no cookies kept, no session file, "Private" pill) and **session restore** (`startup=last` in the profile settings opens the last tabs again; list kept in `/profile/session`). `library.rs` logic is unit-tested (3 tests, run standalone with `url` + `libc`); the `main.rs` wiring (`draw_toolbar`, `ready`, `run`) must be built with `scripts/build-browser.sh` and looked at on a screen before this is ticked. Still open: a menu entry/button for Private window and for the `startup` setting, a blocked-request list.
   - Built-in pure-Rust **Ad & Tracker Blocker** (domain blocklist filter + blocked-count shield badge in the address bar).
   - **Find-in-Page (`Ctrl+F`)**, **Bookmark Bar**, **Page Zoom (`Ctrl++`/`-`/`0`)**, **Download Manager** popup, **Session Restore**, and **Private/Incognito** window mode.
   - 1-click **"Open in Chromium / Firefox"** handoff button in the address bar for heavy WebRTC/DRM sites.

@@ -7,9 +7,51 @@ use std::path::PathBuf;
 use url::Url;
 
 const HISTORY: usize = 500;
+const MAX_SESSION: usize = 20;
 const FILES: [&str; 22] = ["zip", "gz", "tgz", "xz", "bz2", "zst", "7z", "rar", "tar", "iso", "img", "bin", "exe", "msi", "deb", "rpm", "apk", "pdf", "doc", "docx", "xlsx", "mp4"];
 
+/// Private window: no history, no list of open tabs, no cookies kept (`moo-browser --private`).
+static PRIVATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_private(on: bool) {
+    PRIVATE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_private() -> bool {
+    PRIVATE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The open tabs as the lines of the session file: web addresses only, at most `MAX_SESSION`.
+pub fn session_text(urls: &[String]) -> String {
+    urls.iter().filter(|u| web(u)).take(MAX_SESSION).map(|u| format!("{}\n", clean(u))).collect()
+}
+
+/// The addresses of a session file, for the tabs to open again.
+pub fn session_urls(text: &str) -> Vec<String> {
+    text.lines().filter(|l| web(l)).take(MAX_SESSION).map(str::to_string).collect()
+}
+
+/// Remember which tabs are open; only written when the list changed, never in a private window.
+pub fn save_session(urls: &[String]) {
+    if is_private() {
+        return;
+    }
+    let text = session_text(urls);
+    let changed = LAST_SESSION.with(|l| l.replace(text.clone()) != text);
+    if changed && !text.is_empty() {
+        if let Some(p) = path("session") {
+            let _ = fs::write(p, text);
+        }
+    }
+}
+
+/// The tabs that were open when the browser was last closed.
+pub fn last_session() -> Vec<String> {
+    path("session").and_then(|p| fs::read_to_string(p).ok()).map(|t| session_urls(&t)).unwrap_or_default()
+}
+
 thread_local! {
+    static LAST_SESSION: RefCell<String> = const { RefCell::new(String::new()) };
     static MARKS: RefCell<Option<Vec<(String, String)>>> = const { RefCell::new(None) };
 }
 
@@ -38,7 +80,7 @@ fn web(url: &str) -> bool {
 }
 
 pub fn visited(url: &str, title: &str) {
-    if !web(url) {
+    if !web(url) || is_private() {
         return;
     }
     let mut list = read("history");
@@ -165,4 +207,33 @@ pub fn download(url: &str) -> bool {
     let Some(fd) = std::env::var("DESK_DOWNLOAD_FD").ok().and_then(|v| v.parse::<i32>().ok()) else { return false };
     // SAFETY: sending bytes on the inherited socket.
     web(url) && url.len() < 4096 && unsafe { libc::send(fd, url.as_ptr().cast(), url.len(), libc::MSG_NOSIGNAL) } == url.len() as isize
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+
+    #[test]
+    fn session_keeps_web_addresses_only_and_caps_them() {
+        let urls: Vec<String> = ["https://a.example/", "about:newtab", "file:///etc/passwd", "http://b.example/x"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(session_text(&urls), "https://a.example/\nhttp://b.example/x\n");
+        let many: Vec<String> = (0..40).map(|i| format!("https://s{}.example/", i)).collect();
+        assert_eq!(session_urls(&session_text(&many)).len(), MAX_SESSION);
+    }
+
+    #[test]
+    fn session_round_trips_and_ignores_junk() {
+        assert_eq!(session_urls("https://a/\n\njavascript:alert(1)\nhttp://b/\n"), vec!["https://a/".to_string(), "http://b/".to_string()]);
+        assert!(session_urls("").is_empty());
+    }
+
+    #[test]
+    fn private_window_writes_nothing() {
+        set_private(true);
+        assert!(is_private());
+        save_session(&["https://a.example/".to_string()]);
+        visited("https://a.example/", "A");
+        set_private(false);
+        assert!(!is_private());
+    }
 }

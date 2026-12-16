@@ -1068,7 +1068,29 @@ impl Browser {
         } else {
             draw::icon(c, "search", r.x + 12, r.y + 7, ui::DIM);
         }
-        let right = l.zoom.map_or(l.star.x, |z| z.x) - 6;
+        let mut right = l.zoom.map_or(l.star.x, |z| z.x) - 6;
+        // The shield: how many ad and tracker requests were stopped, and a private window.
+        if !self.typing {
+            let blocked = adblock::blocked_total();
+            let mut pills: Vec<String> = Vec::new();
+            if blocked > 0 {
+                pills.push(format!("{} blocked", blocked.min(99_999)));
+            }
+            if library::is_private() {
+                pills.push("Private".to_string());
+            }
+            for label in pills {
+                let w = label.chars().count() as i32 * glyph_w() + 28;
+                if right - w - 6 <= text_x + 8 * glyph_w() {
+                    break;
+                }
+                let x = right - w;
+                c.round(x, r.y + 4, w, r.h - 8, (r.h - 8) / 2, 0x3a3a3a);
+                c.circle(x + 12, r.y + r.h / 2, 4, ui::ACCENT);
+                c.text(x + 22, ty, &label, ui::TEXT);
+                right = x - 6;
+            }
+        }
         let room = ((right - text_x) / glyph_w()).max(2) as usize;
         if self.typing {
             let chars = &self.omni.text;
@@ -1935,6 +1957,8 @@ impl App for Browser {
             self.view().paint();
             redraw |= self.capture();
         }
+        let urls: Vec<String> = self.tabs.iter().map(|t| t.seen.url.borrow().clone()).collect();
+        library::save_session(&urls);
         redraw
     }
 
@@ -1956,6 +1980,8 @@ fn run() -> Result<(), String> {
     if unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) } != 0 {
         return Err(std::io::Error::last_os_error().to_string());
     }
+    let private = std::env::args().skip(1).any(|a| a == "--private");
+    library::set_private(private);
     let bar = library::setting("bar", "on") == "on";
     let top = TABS_H + TOOL_H + if bar { MARKS_H } else { 0 };
     let size = dpi::PhysicalSize::new(W as u32, (H - top) as u32);
@@ -1963,7 +1989,7 @@ fn run() -> Result<(), String> {
     context.make_current().map_err(|e| format!("rendering: {:?}", e))?;
     // Cookies and site storage are kept here when the browser is closed.
     let mut opts = Opts::default();
-    opts.config_dir = std::path::Path::new("/profile").is_dir().then(|| "/profile".into());
+    opts.config_dir = (!private && std::path::Path::new("/profile").is_dir()).then(|| "/profile".into());
     let servo = ServoBuilder::default().opts(opts).event_loop_waker(Box::new(Waker(pipe[1]))).build();
     let shared = Rc::new(Shared { context, opened: RefCell::new(Vec::new()), changed: Cell::new(true), pages: RefCell::new(HashMap::new()), found: RefCell::new(String::new()) });
     let mut browser = Browser {
@@ -1999,8 +2025,15 @@ fn run() -> Result<(), String> {
         hovered: false,
     };
     let engine = browser.engine();
-    match std::env::args().nth(1).and_then(|a| logic::address(&a, &engine)) {
+    // Setting `startup=last` opens the tabs of the last session again (not in a private window).
+    let restore: Vec<Url> = if !private && library::setting("startup", "home") == "last" { library::last_session().iter().filter_map(|u| Url::parse(u).ok()).collect() } else { Vec::new() };
+    match std::env::args().skip(1).find(|a| !a.starts_with("--")).and_then(|a| logic::address(&a, &engine)) {
         Some(start) => browser.open(start),
+        None if !restore.is_empty() => {
+            for url in restore.into_iter().take(MAX_TABS) {
+                browser.open(url);
+            }
+        }
         None => match logic::address(&library::setting("home", ""), &engine) {
             Some(home) => browser.open(home),
             None => browser.new_tab(),
