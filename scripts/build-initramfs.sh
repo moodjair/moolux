@@ -80,6 +80,11 @@ for applet in '[' basename cat chmod chown clear cp cut date df dirname dmesg \
     hexdump xxd od strings tree tac rev nl fold paste join split dig xdg-open; do
     ln -sf sh "$ROOTFS_DIR/bin/$applet"
 done
+# Every other applet the shell knows (`sh --applets` lists APPLETS in moolux-sh), so a new
+# command needs no second list here.
+for applet in $("$BIN_DIR/sh" --applets); do
+    [ -e "$ROOTFS_DIR/bin/$applet" ] || ln -sf sh "$ROOTFS_DIR/bin/$applet"
+done
 
 # Multi-call networking symlinks handled by /bin/netctl
 for applet in ping dns nslookup http telnet nc wget traceroute hostname \

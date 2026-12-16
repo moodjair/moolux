@@ -117,7 +117,7 @@ pub fn fmt_time(secs: i64, format: &str) -> String {
     }
 }
 
-fn now_secs() -> i64 {
+pub(super) fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -160,7 +160,7 @@ const ZONES: &[(&str, &str)] = &[
 const ZONE_FILE: &str = "/etc/TZ";
 
 /// Use the zone in /etc/TZ unless TZ is already set (done once per process).
-fn load_zone() {
+pub(super) fn load_zone() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         if std::env::var_os("TZ").is_some() {

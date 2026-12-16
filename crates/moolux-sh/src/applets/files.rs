@@ -53,7 +53,7 @@ fn each(prog: &str, args: &[String], f: impl Fn(&Path) -> io::Result<()>) -> Res
     Ok(rc)
 }
 
-fn mode_string(m: &fs::Metadata) -> String {
+pub fn mode_string(m: &fs::Metadata) -> String {
     let t = m.file_type();
     let kind = if t.is_symlink() {
         'l'
