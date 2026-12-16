@@ -26,6 +26,7 @@ mod grep;
 mod gnu2;
 mod ls;
 mod sed;
+mod sort;
 mod sums;
 mod sysutils;
 mod textutils;

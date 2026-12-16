@@ -973,7 +973,8 @@ fn seq(args: &[String]) -> Res {
     if s == 0.0 {
         return Err(format!("invalid Zero increment value: '{}'\nTry 'seq --help' for more information.", inc));
     }
-    let prec = decimals(&first).max(decimals(&inc)).max(decimals(&last));
+    // The last number does not add decimals to what is printed.
+    let prec = decimals(&first).max(decimals(&inc));
     let integer = prec == 0 && f.fract() == 0.0 && s.fract() == 0.0;
     let render = |v: f64| -> String {
         match &fmt {
@@ -983,39 +984,28 @@ fn seq(args: &[String]) -> Res {
         }
     };
     let mut out = io::BufWriter::new(io::stdout().lock());
-    let mut vals: Vec<String> = Vec::new();
+    // -w: as wide as the widest of the two ends.
+    let width = if equal { render(f).len().max(render(f + s * ((l - f) / s + 1e-9).floor().max(0.0)).len()) } else { 0 };
     let mut n = 0u64;
     loop {
         let v = f + s * n as f64;
         if (s > 0.0 && v > l + s.abs() * 1e-9) || (s < 0.0 && v < l - s.abs() * 1e-9) {
             break;
         }
-        vals.push(render(v));
+        let mut text = render(v);
+        if text.len() < width {
+            text.insert_str(usize::from(text.starts_with('-')), &"0".repeat(width - text.len()));
+        }
+        // The separator goes between numbers; a newline ends the line.
+        if n > 0 {
+            let _ = out.write_all(sep.as_bytes());
+        }
+        let _ = out.write_all(unicode::to_bytes(&text).as_slice());
         n += 1;
-        if !equal {
-            let _ = out.write_all(unicode::to_bytes(vals.last().unwrap()).as_slice());
-            let _ = out.write_all(sep.as_bytes());
-            vals.clear();
-        }
     }
-    if equal {
-        let w = vals.iter().map(|v| v.len()).max().unwrap_or(0);
-        for v in &vals {
-            let neg = v.starts_with('-');
-            let body = if neg { &v[1..] } else { &v[..] };
-            let pad = w - v.len();
-            let s = format!("{}{}{}", if neg { "-" } else { "" }, "0".repeat(pad), body);
-            let _ = out.write_all(s.as_bytes());
-            let _ = out.write_all(sep.as_bytes());
-        }
-    }
-    if !integer || fmt.is_some() || sep != "\n" {
-        // GNU ends the output with a newline after a custom separator, too.
-    }
-    if sep != "\n" && n > 0 {
+    if n > 0 {
         let _ = out.write_all(b"\n");
     }
-    // The separator was written after every item; the last one is replaced by a newline.
     Ok(0)
 }
 
