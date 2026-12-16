@@ -377,9 +377,10 @@ password login goes off). mypasswd changes your own."),
     ("adduser deluser", "adduser [--admin] NAME   |   deluser [--remove-home] NAME
 Create an account (home in /data/home/NAME; then passwd NAME) or remove one. --admin
 lets it use sudo."),
-    ("groupadd groupdel gpasswd usermod", "groupadd [-g GID] NAME   |   groupdel NAME   |   gpasswd -a|-d USER GROUP   |   usermod -aG GROUP[,GROUP] USER
+    ("groupadd groupdel gpasswd usermod", "groupadd [-g GID] NAME   |   groupdel NAME
+gpasswd -a|-d USER GROUP   |   usermod -aG GROUP[,GROUP] USER
 Make or remove a group, and add a person to a group or take them out. A member has the
-group's rights (shared folders, devices) from the next login. groups [USER] and id show them."),
+group's rights (shared folders, devices) from the next login. groups [USER] and id\nshow them."),
     ("login", "login
 Ask for a user and password on the console and start a shell. Records the session for
 who and last."),
@@ -406,15 +407,18 @@ Show or set interface addresses."),
     ("ifup ifdown dhclient", "ifup IF | ifdown IF | dhclient [-r] [IF]
 Bring an interface up with its configuration / down; dhclient asks for (-r releases) a
 DHCP address."),
-    ("ping", "ping [-q] [-4|-6] [-c COUNT] [-i SECONDS] [-W TIMEOUT] [-w DEADLINE] [-s SIZE] [-t TTL] HOST
-Check that a host answers, over IPv4 or IPv6 (-4 and -6 pick one). Ctrl+C stops and shows statistics.
+    ("ping", "ping [-q] [-4|-6] [-c COUNT] [-i SECONDS] [-W TIMEOUT] [-w DEADLINE] [-s SIZE] [-t TTL]
+     HOST
+Check that a host answers, over IPv4 or IPv6 (-4 and -6 pick one). Ctrl+C stops and
+shows statistics.
 Example:
   ping -c 3 1.1.1.1
   ping -6 -c 3 example.com"),
     ("traceroute", "traceroute [-n] [-m MAX_HOPS] HOST
 The routers on the way to a host."),
     ("nslookup dns", "nslookup [-type=A|AAAA] NAME [SERVER]
-Look up a name's IPv4 (A) and IPv6 (AAAA) addresses with the configured DNS servers, or with SERVER (an IPv4 or IPv6 address)."),
+Look up a name's IPv4 (A) and IPv6 (AAAA) addresses with the configured DNS servers,
+or with SERVER (an IPv4 or IPv6 address)."),
     ("wget http", "wget [-q] [--no-check-certificate] [-O FILE|-] URL   |   http URL
 Download over HTTP or HTTPS."),
     ("curl", "curl [-o FILE] [-O] [-L] [-s] [-f] [-i] [-I] [-k] [-X METHOD] [-H HEADER] [-d DATA]
