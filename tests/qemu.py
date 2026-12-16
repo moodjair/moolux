@@ -445,6 +445,24 @@ def router():
         out = gateway.run('router start; router status', 40)
         check('router start brings it back', 'state: running' in out, out)
         check('client works again', client.run(url) == 'halo-dari-internet')
+        # Leases: a short one is renewed, and when the server is gone the address is given up and
+        # taken again once it answers.
+        gateway.run("sed -i 's/^lease .*/lease 60/' /etc/router.conf; router stop; router start", 40)
+        out = client.run('netctl dhcp renew eth0; ls /run/netctl', 40)
+        check('a lease that ends has a keeper process', 'eth0.keeper' in out, out)
+        out = client.run('sleep 70; cat /var/log/dhcp.log; ifconfig eth0', 100)
+        check('the lease is renewed before it ends', 'eth0 renewed 192.168.10.' in out and 'inet 192.168.10.' in out, out)
+        gateway.run('router stop', 40)
+        out = client.run('sleep 70; cat /var/log/dhcp.log; ifconfig eth0', 100)
+        check('when the server is gone the expired address is given up', 'lost 192.168.10.' in out and 'inet 192.168.10.' not in out, out)
+        gateway.run("sed -i 's/^lease .*/lease 43200/' /etc/router.conf; router start", 40)
+        back = ''
+        for _ in range(12):
+            back = client.run('sleep 10; ifconfig eth0', 40)
+            if 'inet 192.168.10.' in back:
+                break
+        check('the client takes an address again when the server returns', 'inet 192.168.10.' in back, back + client.run('cat /var/log/dhcp.log'))
+        check('and works', client.run(url) == 'halo-dari-internet')
         check('router poweroff', gateway.poweroff())
     finally:
         if client:

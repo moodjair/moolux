@@ -191,13 +191,14 @@ async fn run_netlink(h: &Handle, cmd: &str, args: &[String]) -> Result<(), Strin
         "init" | "apply" => netconf::apply_all(h).await,
         "save" => netconf::save(h).await,
         "dhcp" => match arg(0) {
-            Some("release") => netconf::release(h, arg(1).unwrap_or("eth0")).await,
+            Some("release") => netconf::dhcp_release(h, arg(1).unwrap_or("eth0")).await,
             Some("renew") => netconf::dhcp_up(h, arg(1).unwrap_or("eth0")).await,
             other => netconf::dhcp_up(h, other.unwrap_or("eth0")).await,
         },
+        "dhcp-keep" => netconf::dhcp_keep(h, arg(0).unwrap_or("eth0")).await,
         "dhcp6" | "dhclient6" => netconf::dhcp6_up(h, args).await,
         "dhclient" => match arg(0) {
-            Some("-r") => netconf::release(h, arg(1).unwrap_or("eth0")).await,
+            Some("-r") => netconf::dhcp_release(h, arg(1).unwrap_or("eth0")).await,
             other => netconf::dhcp_up(h, other.unwrap_or("eth0")).await,
         },
         "ifup" => {

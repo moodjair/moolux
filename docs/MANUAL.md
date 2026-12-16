@@ -571,3 +571,7 @@ Settings → Battery: sleep after 10, 20 or 30 minutes left alone while on the b
 `groupadd [-g GID] NAME`, `groupdel NAME`, `gpasswd -a|-d USER GROUP` and `usermod -aG GROUP[,GROUP] USER` (root) edit `/etc/group`. A member has the group's rights in files and devices from the next login, on the console, over SSH, with `su` and `sudo`, on the desktop and in services started `--user`. `groups [USER]` and `id` show them. The groups of the system (root, audio, nobody) and any account's main group cannot be removed; removing an account takes it out of its groups.
 
 `sudo` and `su` record every try in `/var/log/sudo.log` (readable by root only): when, who, the command (the first 160 characters) and `ok` or why it was refused. `sudo` asks for the password every time.
+
+## DHCP leases
+
+A lease from a DHCP server ends, so a small process (`netctl dhcp-keep IFACE`, started by `netctl dhcp`) keeps it: it asks the server to extend it half way through, asks anyone at seven eighths, and when the lease ends or the server refuses it gives the address up and asks again until a server answers. What it does is in `/var/log/dhcp.log`. `netctl dhcp release` and a static address stop it. A lease that never ends is not renewed.

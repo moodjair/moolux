@@ -8,13 +8,20 @@ const DHCP_DISCOVER: u8 = 1;
 const DHCP_OFFER: u8 = 2;
 const DHCP_REQUEST: u8 = 3;
 const DHCP_ACK: u8 = 5;
+const DHCP_NAK: u8 = 6;
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct DhcpLease {
     pub ip: Ipv4Addr,
     pub prefix_len: u8,
     pub router: Option<Ipv4Addr>,
     pub dns_servers: Vec<Ipv4Addr>,
     pub lease_secs: Option<u32>,
+    /// Who gave it: renewals go to this server first.
+    pub server: Option<Ipv4Addr>,
+    /// Options 58 and 59, when the server names them.
+    pub t1: Option<u32>,
+    pub t2: Option<u32>,
 }
 
 struct ParsedPacket {
@@ -25,6 +32,8 @@ struct ParsedPacket {
     router: Option<Ipv4Addr>,
     dns_servers: Vec<Ipv4Addr>,
     lease_secs: Option<u32>,
+    t1: Option<u32>,
+    t2: Option<u32>,
 }
 
 fn make_xid(mac: [u8; 6]) -> u32 {
@@ -42,6 +51,7 @@ fn build_packet(
     msg_type: u8,
     requested_ip: Option<Ipv4Addr>,
     server_id: Option<Ipv4Addr>,
+    current: Option<Ipv4Addr>,
 ) -> Vec<u8> {
     let mut pkt = vec![0u8; 240];
     pkt[0] = 1; // BOOTREQUEST
@@ -49,8 +59,12 @@ fn build_packet(
     pkt[2] = 6; // Hardware addr len
     pkt[3] = 0; // Hops
     pkt[4..8].copy_from_slice(&xid.to_be_bytes());
-    // Broadcast flag (0x8000) so server replies to 255.255.255.255:68 before interface has IP
-    pkt[10..12].copy_from_slice(&0x8000u16.to_be_bytes());
+    // Broadcast flag (0x8000) so server replies to 255.255.255.255:68 before interface has IP;
+    // a client that has an address (ciaddr, renewing) is answered directly.
+    match current {
+        Some(ip) => pkt[12..16].copy_from_slice(&ip.octets()),
+        None => pkt[10..12].copy_from_slice(&0x8000u16.to_be_bytes()),
+    }
     pkt[28..34].copy_from_slice(&mac);
     pkt[236..240].copy_from_slice(&DHCP_MAGIC_COOKIE);
 
@@ -106,6 +120,7 @@ fn parse_reply(buf: &[u8], expected_xid: u32, mac: [u8; 6]) -> Option<ParsedPack
     let mut router = None;
     let mut dns_servers = Vec::new();
     let mut lease_secs = None;
+    let (mut t1, mut t2) = (None, None);
 
     let mut i = 240;
     while i < buf.len() {
@@ -138,6 +153,8 @@ fn parse_reply(buf: &[u8], expected_xid: u32, mac: [u8; 6]) -> Option<ParsedPack
             51 if len == 4 => {
                 lease_secs = Some(u32::from_be_bytes([val[0], val[1], val[2], val[3]]));
             }
+            58 if len == 4 => t1 = Some(u32::from_be_bytes([val[0], val[1], val[2], val[3]])),
+            59 if len == 4 => t2 = Some(u32::from_be_bytes([val[0], val[1], val[2], val[3]])),
             _ => {}
         }
         i += 2 + len;
@@ -155,6 +172,8 @@ fn parse_reply(buf: &[u8], expected_xid: u32, mac: [u8; 6]) -> Option<ParsedPack
         router,
         dns_servers,
         lease_secs,
+        t1,
+        t2,
     })
 }
 
@@ -180,7 +199,7 @@ pub fn discover_and_request(iface: &str, mac: [u8; 6]) -> Result<DhcpLease, Stri
     let bcast = SocketAddrV4::new(Ipv4Addr::BROADCAST, 67);
     let xid = make_xid(mac);
 
-    let discover = build_packet(xid, mac, DHCP_DISCOVER, None, None);
+    let discover = build_packet(xid, mac, DHCP_DISCOVER, None, None, None);
     let mut offer = None;
     let mut buf = [0u8; 1500];
 
@@ -208,6 +227,7 @@ pub fn discover_and_request(iface: &str, mac: [u8; 6]) -> Result<DhcpLease, Stri
         DHCP_REQUEST,
         Some(offer.yiaddr),
         offer.server_id,
+        None,
     );
     let mut ack = None;
     for _attempt in 0..3 {
@@ -243,5 +263,212 @@ pub fn discover_and_request(iface: &str, mac: [u8; 6]) -> Result<DhcpLease, Stri
             offer.dns_servers
         },
         lease_secs: ack.lease_secs.or(offer.lease_secs),
+        server: ack.server_id.or(offer.server_id),
+        t1: ack.t1.or(offer.t1),
+        t2: ack.t2.or(offer.t2),
     })
 }
+
+/// The answer to a renewal or rebind.
+#[derive(Debug, PartialEq)]
+pub enum Renewal {
+    Ack(DhcpLease),
+    /// The server no longer allows the address: start again from the beginning.
+    Nak,
+    NoAnswer,
+}
+
+/// When a lease is renewed (T1), rebound (T2) and over, counted from its start.
+#[derive(Debug, PartialEq)]
+pub struct Timers {
+    pub t1: Duration,
+    pub t2: Duration,
+    pub expire: Duration,
+}
+
+/// `None` for a lease that never ends (0xffffffff) or that has no length.
+pub fn timers(lease: &DhcpLease) -> Option<Timers> {
+    let total = lease.lease_secs.filter(|&s| s != u32::MAX && s > 0)?;
+    let t1 = lease.t1.filter(|&t| t > 0 && t < total).unwrap_or(total / 2);
+    let t2 = lease.t2.filter(|&t| t > t1 && t < total).unwrap_or(((u64::from(total) * 7) / 8) as u32);
+    // A value of the server's that does not fit (T1 not under the end, T2 not after T1) is
+    // replaced by the usual one; if that leaves T1 after T2, both are.
+    let (t1, t2) = if t2 > t1 { (t1, t2) } else { (total / 2, ((u64::from(total) * 7) / 8) as u32) };
+    Some(Timers { t1: Duration::from_secs(t1.into()), t2: Duration::from_secs(t2.into()), expire: Duration::from_secs(total.into()) })
+}
+
+/// How long to wait after an unanswered try: half of what is left until `until`, but not
+/// under ten seconds, and never past `until` itself (RFC 2131 4.4.5).
+pub fn retry_wait(elapsed: Duration, until: Duration) -> Duration {
+    let left = until.saturating_sub(elapsed);
+    (left / 2).max(Duration::from_secs(10)).min(left)
+}
+
+/// The new lease from an ACK; what the answer leaves out stays as it was.
+fn renewed(ack: &ParsedPacket, was: &DhcpLease) -> DhcpLease {
+    DhcpLease {
+        ip: ack.yiaddr,
+        prefix_len: ack.subnet_mask.map_or(was.prefix_len, mask_to_prefix),
+        router: ack.router.or(was.router),
+        dns_servers: if ack.dns_servers.is_empty() { was.dns_servers.clone() } else { ack.dns_servers.clone() },
+        lease_secs: ack.lease_secs.or(was.lease_secs),
+        server: ack.server_id.or(was.server),
+        t1: ack.t1,
+        t2: ack.t2,
+    }
+}
+
+/// Ask to keep the address: to the server that gave it (renewing, `unicast`) or to anyone
+/// (rebinding). One try; the caller decides when to try again.
+pub fn renew(iface: &str, mac: [u8; 6], lease: &DhcpLease, unicast: bool) -> Renewal {
+    let Ok(sock) = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)) else { return Renewal::NoAnswer };
+    let ready = sock.set_reuse_address(true).is_ok()
+        && sock.set_broadcast(true).is_ok()
+        && sock.bind_device(Some(iface.as_bytes())).is_ok()
+        && sock.set_read_timeout(Some(Duration::from_millis(2000))).is_ok()
+        && sock.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 68).into()).is_ok();
+    if !ready {
+        return Renewal::NoAnswer;
+    }
+    let udp: UdpSocket = sock.into();
+    let xid = make_xid(mac);
+    let to = match (unicast, lease.server) {
+        (true, Some(server)) => SocketAddrV4::new(server, 67),
+        _ => SocketAddrV4::new(Ipv4Addr::BROADCAST, 67),
+    };
+    let request = build_packet(xid, mac, DHCP_REQUEST, None, None, Some(lease.ip));
+    if udp.send_to(&request, to).is_err() {
+        return Renewal::NoAnswer;
+    }
+    let mut buf = [0u8; 1500];
+    while let Ok((n, _)) = udp.recv_from(&mut buf) {
+        if let Some(r) = parse_reply(&buf[..n], xid, mac) {
+            match r.msg_type {
+                DHCP_ACK if r.yiaddr == lease.ip => return Renewal::Ack(renewed(&r, lease)),
+                DHCP_ACK => return Renewal::Nak,
+                DHCP_NAK => return Renewal::Nak,
+                _ => {}
+            }
+        }
+    }
+    Renewal::NoAnswer
+}
+
+impl DhcpLease {
+    /// What the keeper process is given (and the reverse): one `key value` per line.
+    pub fn to_text(&self) -> String {
+        let opt = |k: &str, v: Option<String>| v.map(|v| format!("{} {}\n", k, v)).unwrap_or_default();
+        format!("ip {}\nprefix {}\n", self.ip, self.prefix_len)
+            + &opt("router", self.router.map(|a| a.to_string()))
+            + &opt("dns", (!self.dns_servers.is_empty()).then(|| self.dns_servers.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(",")))
+            + &opt("secs", self.lease_secs.map(|v| v.to_string()))
+            + &opt("server", self.server.map(|a| a.to_string()))
+            + &opt("t1", self.t1.map(|v| v.to_string()))
+            + &opt("t2", self.t2.map(|v| v.to_string()))
+    }
+
+    pub fn from_text(text: &str) -> Option<DhcpLease> {
+        let mut l = DhcpLease { ip: Ipv4Addr::UNSPECIFIED, prefix_len: 0, router: None, dns_servers: Vec::new(), lease_secs: None, server: None, t1: None, t2: None };
+        for line in text.lines() {
+            let (k, v) = line.split_once(' ')?;
+            match k {
+                "ip" => l.ip = v.parse().ok()?,
+                "prefix" => l.prefix_len = v.parse().ok()?,
+                "router" => l.router = v.parse().ok(),
+                "dns" => l.dns_servers = v.split(',').filter_map(|d| d.parse().ok()).collect(),
+                "secs" => l.lease_secs = v.parse().ok(),
+                "server" => l.server = v.parse().ok(),
+                "t1" => l.t1 = v.parse().ok(),
+                "t2" => l.t2 = v.parse().ok(),
+                _ => {}
+            }
+        }
+        (!l.ip.is_unspecified() && (1..=32).contains(&l.prefix_len)).then_some(l)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lease(secs: Option<u32>, t1: Option<u32>, t2: Option<u32>) -> DhcpLease {
+        DhcpLease { ip: Ipv4Addr::new(192, 168, 1, 50), prefix_len: 24, router: Some(Ipv4Addr::new(192, 168, 1, 1)), dns_servers: vec![Ipv4Addr::new(192, 168, 1, 1)], lease_secs: secs, server: Some(Ipv4Addr::new(192, 168, 1, 1)), t1, t2 }
+    }
+
+    #[test]
+    fn timers_default_to_half_and_seven_eighths() {
+        let t = timers(&lease(Some(800), None, None)).unwrap();
+        assert_eq!((t.t1.as_secs(), t.t2.as_secs(), t.expire.as_secs()), (400, 700, 800));
+    }
+
+    #[test]
+    fn the_servers_timers_are_used_when_they_make_sense() {
+        let t = timers(&lease(Some(1000), Some(100), Some(900))).unwrap();
+        assert_eq!((t.t1.as_secs(), t.t2.as_secs()), (100, 900));
+        // T2 before T1, or past the end: T2 is replaced.
+        let t = timers(&lease(Some(1000), Some(600), Some(300))).unwrap();
+        assert_eq!((t.t1.as_secs(), t.t2.as_secs()), (600, 875));
+        let t = timers(&lease(Some(1000), Some(900), None)).unwrap();
+        assert_eq!((t.t1.as_secs(), t.t2.as_secs()), (500, 875), "T1 after the usual T2: both are replaced");
+        let t = timers(&lease(Some(1000), None, Some(2000))).unwrap();
+        assert_eq!((t.t1.as_secs(), t.t2.as_secs()), (500, 875));
+    }
+
+    #[test]
+    fn a_lease_without_end_is_not_renewed() {
+        assert!(timers(&lease(Some(u32::MAX), None, None)).is_none());
+        assert!(timers(&lease(None, None, None)).is_none());
+        assert!(timers(&lease(Some(0), None, None)).is_none());
+    }
+
+    #[test]
+    fn retries_halve_the_time_left_but_not_past_the_deadline() {
+        let s = Duration::from_secs;
+        assert_eq!(retry_wait(s(100), s(500)), s(200));
+        assert_eq!(retry_wait(s(490), s(500)), s(10));
+        assert_eq!(retry_wait(s(497), s(500)), s(3), "never past the deadline");
+        assert_eq!(retry_wait(s(600), s(500)), s(0));
+    }
+
+    #[test]
+    fn a_lease_survives_its_text_form() {
+        let l = lease(Some(600), Some(300), None);
+        assert_eq!(DhcpLease::from_text(&l.to_text()), Some(l));
+        assert_eq!(DhcpLease::from_text("garbage"), None);
+        assert_eq!(DhcpLease::from_text("ip 0.0.0.0\nprefix 24\n"), None);
+    }
+
+    #[test]
+    fn a_renewal_request_carries_the_address_and_asks_for_no_other() {
+        let mac = [2, 0, 0, 0, 0, 7];
+        let p = build_packet(1, mac, DHCP_REQUEST, None, None, Some(Ipv4Addr::new(192, 168, 1, 50)));
+        assert_eq!(&p[12..16], [192, 168, 1, 50]);
+        assert_eq!(&p[10..12], [0, 0], "no broadcast flag: the server answers the address");
+        assert!(!p[240..].windows(2).any(|w| w == [50, 4]), "no requested-address option when renewing");
+        let q = build_packet(1, mac, DHCP_DISCOVER, None, None, None);
+        assert_eq!(&q[10..12], [0x80, 0]);
+    }
+
+    fn reply(kind: u8, yiaddr: [u8; 4], mac: [u8; 6], xid: u32, extra: &[u8]) -> Vec<u8> {
+        let mut p = vec![0u8; 240];
+        p[0] = 2;
+        p[4..8].copy_from_slice(&xid.to_be_bytes());
+        p[16..20].copy_from_slice(&yiaddr);
+        p[28..34].copy_from_slice(&mac);
+        p[236..240].copy_from_slice(&DHCP_MAGIC_COOKIE);
+        p.extend([53, 1, kind]);
+        p.extend(extra);
+        p.push(255);
+        p
+    }
+
+    #[test]
+    fn an_ack_updates_the_lease_and_leaves_out_nothing_that_was_there() {
+        let mac = [2, 0, 0, 0, 0, 7];
+        let ack = parse_reply(&reply(DHCP_ACK, [192, 168, 1, 50], mac, 9, &[51, 4, 0, 0, 3, 0x84, 58, 4, 0, 0, 1, 0x2c]), 9, mac).unwrap();
+        let now = renewed(&ack, &lease(Some(100), None, None));
+        assert_eq!((now.lease_secs, now.t1, now.prefix_len, now.router), (Some(900), Some(300), 24, Some(Ipv4Addr::new(192, 168, 1, 1))));
+        assert_eq!(now.dns_servers, [Ipv4Addr::new(192, 168, 1, 1)]);
+    }
+}
+

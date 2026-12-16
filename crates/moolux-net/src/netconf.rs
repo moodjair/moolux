@@ -152,7 +152,8 @@ fn marker(iface: &str) -> String {
     format!("{}/{}.dhcp", RUN_DIR, iface)
 }
 
-pub async fn dhcp_up(h: &Handle, iface: &str) -> Result<(), String> {
+/// Ask for a lease on `iface` (no change is made to the system yet).
+async fn acquire(h: &Handle, iface: &str) -> Result<(u32, [u8; 6], dhcp::DhcpLease), String> {
     let link = find_link(h, iface).await?;
     let mac: [u8; 6] = link
         .mac
@@ -160,20 +161,31 @@ pub async fn dhcp_up(h: &Handle, iface: &str) -> Result<(), String> {
         .and_then(|m| m.try_into().ok())
         .ok_or_else(|| format!("interface '{}' has no 6-byte MAC address", iface))?;
     link_up(h, link.index).await?;
-
     let name = iface.to_string();
     let lease = tokio::task::spawn_blocking(move || dhcp::discover_and_request(&name, mac))
         .await
         .map_err(|e| format!("dhcp task error: {}", e))??;
+    Ok((link.index, mac, lease))
+}
 
-    flush_addrs(h, link.index, true, false).await?;
-    add_addr(h, link.index, IpAddr::V4(lease.ip), lease.prefix_len).await?;
+/// Put a lease into effect: address, default route, name servers, and the marker.
+async fn apply_lease(h: &Handle, index: u32, iface: &str, lease: &dhcp::DhcpLease) -> Result<(), String> {
+    flush_addrs(h, index, true, false).await?;
+    add_addr(h, index, IpAddr::V4(lease.ip), lease.prefix_len).await?;
     if let Some(gw) = lease.router {
+        flush_default_routes(h, Some(index)).await;
         add_default_route(h, gw).await?;
     }
     write_resolv_conf(&lease.dns_servers);
     let _ = fs::create_dir_all(RUN_DIR);
     let _ = fs::write(marker(iface), format!("{}/{}\n", lease.ip, lease.prefix_len));
+    Ok(())
+}
+
+pub async fn dhcp_up(h: &Handle, iface: &str) -> Result<(), String> {
+    stop_keeper(iface);
+    let (index, _mac, lease) = acquire(h, iface).await?;
+    apply_lease(h, index, iface, &lease).await?;
 
     let list: Vec<String> = lease.dns_servers.iter().map(|d| d.to_string()).collect();
     println!(
@@ -195,7 +207,133 @@ pub async fn dhcp_up(h: &Handle, iface: &str) -> Result<(), String> {
             list.join(",")
         }
     );
+    start_keeper(iface, &lease);
     Ok(())
+}
+
+// --- keeping the lease -----------------------------------------------------------------
+
+fn keeper_pid_file(iface: &str) -> String {
+    format!("{}/{}.keeper", RUN_DIR, iface)
+}
+
+fn lease_file(iface: &str) -> String {
+    format!("{}/{}.lease", RUN_DIR, iface)
+}
+
+/// Stop the process that renews the lease of `iface`, if one runs (a process that is not
+/// ours any more under that number is left alone).
+fn stop_keeper(iface: &str) {
+    let Some(pid) = fs::read_to_string(keeper_pid_file(iface)).ok().and_then(|t| t.trim().parse::<i32>().ok()) else { return };
+    let ours = fs::read(format!("/proc/{}/cmdline", pid)).is_ok_and(|c| c.split(|&b| b == 0).any(|a| a == b"dhcp-keep"));
+    if ours {
+        // SAFETY: a plain signal to a process that was just checked to be our keeper.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+    let _ = fs::remove_file(keeper_pid_file(iface));
+}
+
+/// A lease that ends needs a process that renews it: `netctl dhcp-keep IFACE`, on its own.
+fn start_keeper(iface: &str, lease: &dhcp::DhcpLease) {
+    if dhcp::timers(lease).is_none() {
+        return;
+    }
+    let _ = fs::create_dir_all(RUN_DIR);
+    if fs::write(lease_file(iface), lease.to_text()).is_err() {
+        return;
+    }
+    let Ok(me) = std::env::current_exe() else { return };
+    use std::os::unix::process::CommandExt;
+    let mut command = std::process::Command::new(me);
+    command
+        .args(["dhcp-keep", iface])
+        .env("PATH", "/bin")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0);
+    if let Err(e) = command.spawn() {
+        eprintln!("[dhcp] {}: the lease will not be renewed: {}", iface, e);
+    }
+}
+
+fn log_keeper(iface: &str, text: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open("/var/log/dhcp.log") {
+        let _ = writeln!(f, "{} {}", iface, text);
+    }
+}
+
+/// `netctl dhcp-keep IFACE`: renew the lease at T1, rebind at T2, and when it ends (or the
+/// server says no) give up the address and ask again until somebody answers.
+pub async fn dhcp_keep(h: &Handle, iface: &str) -> Result<(), String> {
+    let _ = fs::write(keeper_pid_file(iface), std::process::id().to_string());
+    let mut lease = fs::read_to_string(lease_file(iface)).ok().and_then(|t| dhcp::DhcpLease::from_text(&t)).ok_or("no lease to keep")?;
+    let link = find_link(h, iface).await?;
+    let mac: [u8; 6] = link.mac.as_deref().and_then(|m| m.try_into().ok()).ok_or("no MAC address")?;
+    loop {
+        let Some(timers) = dhcp::timers(&lease) else { return Ok(()) };
+        let start = std::time::Instant::now();
+        tokio::time::sleep(timers.t1).await;
+        let mut kept = None;
+        loop {
+            let elapsed = start.elapsed();
+            if elapsed >= timers.expire {
+                break;
+            }
+            let renewing = elapsed < timers.t2;
+            let (name, current) = (iface.to_string(), lease.clone());
+            let answer = tokio::task::spawn_blocking(move || dhcp::renew(&name, mac, &current, renewing)).await.unwrap_or(dhcp::Renewal::NoAnswer);
+            match answer {
+                dhcp::Renewal::Ack(new) => {
+                    kept = Some(new);
+                    break;
+                }
+                dhcp::Renewal::Nak => {
+                    log_keeper(iface, "the server refused the address");
+                    break;
+                }
+                dhcp::Renewal::NoAnswer => {
+                    let until = if renewing { timers.t2 } else { timers.expire };
+                    let wait = dhcp::retry_wait(start.elapsed(), until);
+                    // At T2 the way of asking changes, so do not sleep through it.
+                    tokio::time::sleep(if wait.is_zero() { std::time::Duration::from_millis(500) } else { wait }).await;
+                }
+            }
+        }
+        match kept {
+            Some(new) => {
+                if new.ip != lease.ip || new.prefix_len != lease.prefix_len || new.router != lease.router || new.dns_servers != lease.dns_servers {
+                    apply_lease(h, link.index, iface, &new).await?;
+                }
+                log_keeper(iface, &format!("renewed {} for {}s", new.ip, new.lease_secs.unwrap_or(0)));
+                let _ = fs::write(lease_file(iface), new.to_text());
+                lease = new;
+            }
+            None => {
+                // Over (or refused): the address is no longer ours to use.
+                log_keeper(iface, &format!("lost {}; asking again", lease.ip));
+                let _ = release(h, iface).await;
+                let mut pause = 5;
+                lease = loop {
+                    match acquire(h, iface).await {
+                        Ok((index, _, new)) => {
+                            if let Err(e) = apply_lease(h, index, iface, &new).await {
+                                log_keeper(iface, &format!("cannot use {}: {}", new.ip, e));
+                            } else {
+                                log_keeper(iface, &format!("got {} for {}s", new.ip, new.lease_secs.unwrap_or(0)));
+                                break new;
+                            }
+                        }
+                        Err(e) => log_keeper(iface, &format!("no lease yet: {}", e)),
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(pause)).await;
+                    pause = (pause * 2).min(60);
+                };
+                let _ = fs::write(lease_file(iface), lease.to_text());
+            }
+        }
+    }
 }
 
 /// `netctl dhcp6 [-S] [IF]`: ask a DHCPv6 server for an address (and name servers), or with
@@ -228,6 +366,12 @@ pub async fn dhcp6_up(h: &Handle, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `dhcp release`: stop renewing, then drop the address.
+pub async fn dhcp_release(h: &Handle, iface: &str) -> Result<(), String> {
+    stop_keeper(iface);
+    release(h, iface).await
+}
+
 /// Drop the address and routes of an interface, leaving the link state alone.
 pub async fn release(h: &Handle, iface: &str) -> Result<(), String> {
     let link = find_link(h, iface).await?;
@@ -241,7 +385,7 @@ pub async fn apply_iface(h: &Handle, name: &str, mode: &Mode) -> Result<(), Stri
     match mode {
         Mode::Dhcp => dhcp_up(h, name).await,
         Mode::Down => {
-            release(h, name).await?;
+            dhcp_release(h, name).await?;
             let link = find_link(h, name).await?;
             link_set(h, link.index, Some(false), None, None).await
         }
@@ -252,6 +396,7 @@ pub async fn apply_iface(h: &Handle, name: &str, mode: &Mode) -> Result<(), Stri
             mtu,
         } => {
             let link = find_link(h, name).await?;
+            stop_keeper(name);
             link_set(h, link.index, Some(true), *mtu, None).await?;
             flush_addrs(h, link.index, true, false).await?;
             let _ = fs::remove_file(marker(name));
