@@ -353,6 +353,31 @@
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`, then a NUC test of each item above.
 
 
+## Public Release Plan (owner request 2026-12-17: "kecil, ringan, cepat, keren", usable by anyone on a laptop)
+
+Ordered; stage 1 blocks the first public `v0.9.0-beta.1`. Stage 3 and the deferred list come after beta feedback.
+
+### Stage 1 — Must have before the public beta
+- [ ] **[R-01] Audited TLS for every download.** `moolux-fetch` (`update`, `pkg`, `curl`, `wget`) and `moolux-wifi` (EAP-TTLS) use `rustls-rustcrypto 0.0.2-alpha`. Move to `aws-lc-rs` (the browser already uses it) if it builds static for musl; otherwise document the threat model and require signatures on every download (see P0.1).
+- [ ] **[R-02] Run the release pipeline for real.** `.github/workflows/release.yml` has never run: tag a test `v0.9.0-beta.0`, make it green (four ISOs, bundle, `SHA256SUMS` + signature). Separate the production update key from the dev key (offline backup) and allow key rotation (P5.2).
+- [ ] **[R-03] Secure Boot.** Most laptops ship with it on. At least: a clear "turn off Secure Boot" page per vendor and a friendly message when the firmware refuses the image. Later: signed shim (P5 / post-v1.0).
+- [ ] **[R-04] Hardware beyond the NUC.** 3-5 laptops (Intel + AMD; Intel/Realtek/MediaTek Wi-Fi; touchpad, suspend, brightness, audio), VirtualBox, VMware, Ventoy. Publish the results as `docs/hardware.md` (HCL). Needs the owner's machines.
+- [ ] **[R-05] GPL corresponding source** next to every public ISO (exact kernel/GRUB/firmware apk versions + source tarballs or URLs) (P5.1).
+
+### Stage 2 — First impression
+- [ ] **[R-06] Try it in one minute:** ready `.qcow2` and `.ova` images and a one-line QEMU command (P5.2).
+- [ ] **[R-07] Measure and show the numbers:** a script for boot-to-desktop time, idle RAM and image size (QEMU and the NUC), compared with Alpine / Puppy / Ubuntu; keep them in `scripts/size-budget.sh` limits.
+- [ ] **[R-08] README as a landing page + small website:** one-line pitch, screenshots (taken over `desk remote`), boot GIF, download → verify → run; manuals moved to `docs/` (P5.3).
+- [ ] **[R-09] A browser for daily use:** offer the Chromium add-on in the welcome wizard (one click); MooLux Browser stays the light one.
+
+### Stage 3 — Daily driver on a laptop
+- [ ] **[R-10] Laptop basics:** reliable suspend/resume, battery, brightness, WPA3 H2E, Bluetooth audio, HiDPI.
+- [ ] **[R-11] Safe installer:** disk preview before erasing, clear warning when Windows is on the disk (P5.4).
+- [ ] **[R-12] `stable` / `testing` update channels** on an own domain, preset in the ISOs (P5.2).
+
+### Deferred until after beta feedback
+ARM64, [Q-44] per-app mixer and hotspot, browser sync and [Q-54]-[Q-56].
+
 ## Release Milestones (Execution Cut-Line)
 
 Do not block early public releases on long-horizon items. Ship iteratively:
