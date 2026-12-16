@@ -4,6 +4,9 @@ All notable changes to **MooLux OS** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **WPA3 hash-to-element (H2E):** `wifi` now joins access points that accept only H2E, and uses it wherever it is offered.
+
 ## [7.1.0] - 2026-12-16
 
 ### Added

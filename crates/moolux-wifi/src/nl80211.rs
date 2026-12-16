@@ -67,6 +67,8 @@ pub struct Network {
     pub security: Security,
     /// The complete RSN element from the beacon, to detect tampering in the handshake.
     pub rsn_element: Vec<u8>,
+    /// The RSN extension element from the beacon (empty when there is none).
+    pub rsnxe: Vec<u8>,
 }
 
 pub enum Event {
@@ -256,22 +258,25 @@ impl Wireless {
         data.extend(status.to_le_bytes());
         data.extend(body);
         self.peer = Some(network.bssid);
-        self.command(
-            CMD_AUTHENTICATE,
-            vec![
-                attr(SSID, network.ssid.as_bytes()),
-                attr(MAC, &network.bssid),
-                attr_u32(WIPHY_FREQ, network.frequency),
-                attr_u32(AUTH_TYPE, AUTHTYPE_SAE),
-                attr(AUTH_DATA, &data),
-            ],
-        )
+        let mut attributes = vec![
+            attr(SSID, network.ssid.as_bytes()),
+            attr(MAC, &network.bssid),
+            attr_u32(WIPHY_FREQ, network.frequency),
+            attr_u32(AUTH_TYPE, AUTHTYPE_SAE),
+            attr(AUTH_DATA, &data),
+        ];
+        attributes.extend(selectors(network));
+        self.command(CMD_AUTHENTICATE, attributes)
         .map_err(|e| format!("authenticate: {}", e))
     }
 
     /// Associate after a successful authenticate. The answer arrives as `Connected`.
     pub fn associate(&mut self, network: &Network, rsn: &crate::ie::Rsn) -> Result<(), String> {
-        let attributes = vec![
+        let mut elements = rsn.element();
+        if rsn.akm == crate::ie::Akm::Sae && ie::offers_h2e(&network.rsnxe) {
+            elements.extend(ie::OWN_RSNXE);
+        }
+        let mut attributes = vec![
             attr(SSID, network.ssid.as_bytes()),
             attr(MAC, &network.bssid),
             attr_u32(WIPHY_FREQ, network.frequency),
@@ -280,10 +285,11 @@ impl Wireless {
             attr_u32(PAIRWISE_SUITES, CIPHER_CCMP),
             attr_u32(GROUP_SUITE, rsn.group),
             attr_u32(AKM_SUITES, rsn.akm.suite()),
-            attr(IE, &rsn.element()),
+            attr(IE, &elements),
             attr(CONTROL_PORT, &[]),
             attr_u32(USE_MFP, 1),
         ];
+        attributes.extend(selectors(network));
         self.command(CMD_ASSOCIATE, attributes).map_err(|e| format!("associate: {}", e))
     }
 
@@ -361,6 +367,13 @@ impl Wireless {
     }
 }
 
+/// A network that insists on hash-to-element says so in its rates; the kernel connects to it
+/// only when we list that "BSS membership selector" (123) as one we support.
+fn selectors(network: &Network) -> Option<Vec<u8>> {
+    const SUPPORTED_SELECTORS: u16 = 334;
+    ie::offers_h2e(&network.rsnxe).then(|| attr(SUPPORTED_SELECTORS, &[123]))
+}
+
 fn parse_bss(bss: &[u8]) -> Option<Network> {
     let (mut bssid, mut frequency, mut signal, mut capability, mut elements) = (None, 0, -100, 0u16, &[][..]);
     for (kind, v) in attrs(bss) {
@@ -386,6 +399,7 @@ fn parse_bss(bss: &[u8]) -> Option<Network> {
         signal,
         security: ie::security(&rsn_element, capability & 0x10 != 0),
         rsn_element,
+        rsnxe: ie::whole_element(elements, 244).unwrap_or_default().to_vec(),
     })
 }
 

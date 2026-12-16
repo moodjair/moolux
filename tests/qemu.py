@@ -1497,6 +1497,17 @@ def wireless():
         check('WPA3 traffic gets through', encrypted_traffic())
         vm.run('wifi forget "Rumah WPA3"')
 
+        access_point('h2e')
+        out = connect('"Rumah H2E"', 'sandi-yang-salah', r'wifi: ')
+        check('a wrong password is reported with hash-to-element',
+              'wrong password' in out or 'no answer' in out or 'refused' in out, out)
+        out = connect('"Rumah H2E"', wifi.PASSWORD, r'connected to Rumah H2E on')
+        check('WPA3 with hash-to-element only connects', 'connected to Rumah H2E' in out, out + station_log())
+        out = vm.run('hostapd_cli -p /run/hostapd -i wlan1 all_sta | grep flags')
+        check('the access point sees an authorised H2E station', '[AUTHORIZED]' in out, out)
+        check('H2E traffic gets through', encrypted_traffic())
+        vm.run('wifi forget "Rumah H2E"')
+
         access_point('eap')
         base = '"Kantor Uji" --identity %s' % wifi.USER
         out = connect(base + ' --domain lain.test --ca /etc/hostapd/test-ca.pem', wifi.USER_PASSWORD,

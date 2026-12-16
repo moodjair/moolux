@@ -371,7 +371,7 @@ Ordered; stage 1 blocks the first public `v0.9.0-beta.1`. Stage 3 and the deferr
 - [x] **[R-06] Try it in one minute:** *(2026-12-17: `scripts/make-vm-image.py` installs from the ISO onto a virtual disk and makes `.qcow2` and `.vmdk` (25 MiB, CLI); the qcow2 booted to a shell prompt in QEMU. Added to the release workflow (not yet run on GitHub). `.ova` and a desktop image not made.)* ready `.qcow2` and `.ova` images and a one-line QEMU command (P5.2).
 - [ ] **[R-07] Measure and show the numbers:** *(2026-12-17: `tests/bench.py` measures size, time to a shell and memory for the CLI and desktop images; numbers in README. NUC (i7-7567U, 12 GB, read 2026-12-17 after 12 h up, desktop not running): 686 MiB used; the kernel starts `/init` at 0.4 s. Still open: NUC with the desktop, and the comparison with Alpine / Puppy / Ubuntu.)* a script for boot-to-desktop time, idle RAM and image size (QEMU and the NUC), compared with Alpine / Puppy / Ubuntu; keep them in `scripts/size-budget.sh` limits.
 - [ ] **[R-08] README as a landing page + small website:** *(2026-12-17: README has screenshots from QEMU (`docs/img/`), measured numbers and download → verify → run. Still open: boot GIF and the website; screenshots need redoing if the UI changes.)* one-line pitch, screenshots (taken over `desk remote`), boot GIF, download → verify → run; manuals moved to `docs/` (P5.3).
-- [ ] **[R-09] A browser for daily use:** *(2026-12-17: the welcome wizard's last page has "Get a full web browser", which opens Software. Still open: one click that installs Chromium directly; not yet seen on a screen.)* offer the Chromium add-on in the welcome wizard (one click); MooLux Browser stays the light one.
+- [ ] **[R-09] A browser for daily use:** *(Blocked, 2026-12-17: one click needs a place to download the Chromium bundle from; none is hosted yet, see R-12.)* *(2026-12-17: the welcome wizard's last page has "Get a full web browser", which opens Software. Still open: one click that installs Chromium directly; not yet seen on a screen.)* offer the Chromium add-on in the welcome wizard (one click); MooLux Browser stays the light one.
 
 ### Stage 3 — Daily driver on a laptop
 - [ ] **[R-10] Laptop basics:** reliable suspend/resume, battery, brightness, WPA3 H2E, Bluetooth audio, HiDPI.
@@ -416,8 +416,8 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - **Context:** In `password_element()`, although `MIN_ROUNDS = 40` keeps the loop running for ≥40 iterations, `if found.is_none() && value[..] < p[..]` skips elliptic curve decompression (`AffinePoint::from_encoded_point`) on all iterations *after* a valid point is found — leaking the matching iteration via timing (Dragonblood-class side-channel).
 - **Tasks:**
   - [x] *(Already so: `sae.rs` works the candidate out in every round up to `MIN_ROUNDS` = 40, found or not.)* Refactor `password_element()` to perform constant-iteration candidate evaluation (execute the curve check even after `found` is set, and select the first valid point in constant time using `subtle` / conditional selection).
-  - [ ] Consider implementing **SAE Hash-to-Element (H2E)** (RFC 9380 / IEEE 802.11-2020) so MooLux works with WPA3-only APs that disable hunting-and-pecking.
-  - [ ] Add unit tests verifying H2E and hunting-and-pecking test vectors.
+  - [x] 2026-12-17 *(done: used when the beacon offers it, hunting and pecking otherwise; tested in QEMU against a hostapd that accepts only H2E; not yet on a real router)* Consider implementing **SAE Hash-to-Element (H2E)** (RFC 9380 / IEEE 802.11-2020) so MooLux works with WPA3-only APs that disable hunting-and-pecking.
+  - [~] 2026-12-17 *(unit tests and hostapd interop; the published test vectors of 802.11 annex J are not included)* Add unit tests verifying H2E and hunting-and-pecking test vectors.
 
 ### 3. Hardening Fixes in Backup Crypto & Build Permissions
 - **Tasks:**

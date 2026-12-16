@@ -1,14 +1,16 @@
 //! WPA3-Personal: SAE ("Dragonfly") with the NIST P-256 group, IEEE 802.11-2016 12.4.
 //!
-//! The password element is found by hunting and pecking, which every access point accepts.
+//! The password element comes from hash-to-element (802.11-2020, "H2E") where the access
+//! point offers it, and from hunting and pecking, which the older ones accept, otherwise.
 //! A pure state machine like `wpa.rs`: it builds and checks the commit and confirm bodies and
 //! knows nothing of the radio.
 
 use hmac::{Hmac, Mac};
+use p256::elliptic_curve::hash2curve::{ExpandMsg, Expander, GroupDigest};
 use p256::elliptic_curve::ops::Reduce;
 use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
 use p256::elliptic_curve::{Field, PrimeField};
-use p256::{AffinePoint, EncodedPoint, FieldBytes, ProjectivePoint, Scalar, U256};
+use p256::{AffinePoint, EncodedPoint, FieldBytes, NistP256, ProjectivePoint, Scalar, U256};
 use sha2::Sha256;
 
 /// The IANA number of the group (secp256r1).
@@ -94,7 +96,82 @@ fn password_element(password: &str, a: &[u8; 6], b: &[u8; 6]) -> Result<AffinePo
     found.ok_or_else(|| "could not derive the password element".to_string())
 }
 
+/// The status code that marks a commit as using hash-to-element.
+pub const STATUS_H2E: u16 = 126;
+/// The element that carries an anti-clogging token with H2E: extension, then its number.
+const EXTENSION: u8 = 255;
+const TOKEN_CONTAINER: u8 = 93;
+
+/// The bytes 802.11 wants mapped onto the curve for hash-to-element: two HKDF-Expand
+/// outputs of 48 bytes. The curve library does the rest (the same SSWU mapping as RFC 9380).
+struct Seeds {
+    bytes: [u8; 96],
+    at: usize,
+}
+
+impl<'a> ExpandMsg<'a> for Seeds {
+    type Expander = Seeds;
+
+    fn expand_message(msgs: &[&[u8]], _: &'a [&'a [u8]], length: usize) -> Result<Seeds, p256::elliptic_curve::Error> {
+        let [ssid, password] = msgs else { return Err(p256::elliptic_curve::Error) };
+        if length != 96 {
+            return Err(p256::elliptic_curve::Error);
+        }
+        let seed = hmac(ssid, &[password]);
+        let mut bytes = [0u8; 96];
+        for (half, label) in bytes.chunks_mut(48).zip(["SAE Hash to Element u1 P1", "SAE Hash to Element u2 P2"]) {
+            let first = hmac(&seed, &[label.as_bytes(), &[1]]);
+            let second = hmac(&seed, &[&first, label.as_bytes(), &[2]]);
+            half[..32].copy_from_slice(&first);
+            half[32..].copy_from_slice(&second[..16]);
+        }
+        Ok(Seeds { bytes, at: 0 })
+    }
+}
+
+impl Expander for Seeds {
+    fn fill_bytes(&mut self, out: &mut [u8]) {
+        out.copy_from_slice(&self.bytes[self.at..self.at + out.len()]);
+        self.at += out.len();
+    }
+}
+
+/// The password element by hash-to-element: a secret point for the network and password,
+/// then turned into one for these two addresses.
+fn hashed_element(password: &str, ssid: &str, a: &[u8; 6], b: &[u8; 6]) -> Result<ProjectivePoint, String> {
+    let secret = NistP256::hash_from_bytes::<Seeds>(&[ssid.as_bytes(), password.as_bytes()], &[b"SAE"])
+        .map_err(|_| "could not derive the password element".to_string())?;
+    let addresses: Vec<u8> = a.max(b).iter().chain(a.min(b)).copied().collect();
+    let digest = hmac(&[0u8; 32], &[&addresses]);
+    // val = digest mod (q - 1) + 1. The digest is below 2^256 < 2(q - 1).
+    let mut below = [0u8; 32];
+    hex(&mut below, "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550");
+    let mut value = digest;
+    if value >= below {
+        let mut borrow = 0i16;
+        for i in (0..32).rev() {
+            let difference = i16::from(value[i]) - i16::from(below[i]) - borrow;
+            borrow = i16::from(difference < 0);
+            value[i] = (difference & 0xff) as u8;
+        }
+    }
+    Ok(secret * (scalar_from(&value) + Scalar::ONE))
+}
+
+/// The token in the access point's "come back with this" answer (after the group number).
+pub fn token_in(body: &[u8], h2e: bool) -> &[u8] {
+    let rest = body.get(2..).unwrap_or(&[]);
+    if !h2e {
+        return rest;
+    }
+    match rest {
+        [EXTENSION, length, TOKEN_CONTAINER, token @ ..] if usize::from(*length) == token.len() + 1 => token,
+        _ => &[],
+    }
+}
+
 pub struct Sae {
+    h2e: bool,
     pwe: ProjectivePoint,
     rand: Scalar,
     scalar: Scalar,
@@ -109,6 +186,28 @@ impl Sae {
     /// `rand` and `mask` are fresh random numbers (fixed ones are for tests).
     pub fn new(password: &str, own_mac: [u8; 6], peer_mac: [u8; 6], rand: [u8; 32], mask: [u8; 32]) -> Result<Sae, String> {
         let pwe = ProjectivePoint::from(password_element(password, &own_mac, &peer_mac)?);
+        Sae::with_element(pwe, false, rand, mask)
+    }
+
+    /// The same login with hash-to-element, which also binds the network's name.
+    pub fn hash_to_element(password: &str, ssid: &str, own_mac: [u8; 6], peer_mac: [u8; 6], rand: [u8; 32], mask: [u8; 32]) -> Result<Sae, String> {
+        Sae::with_element(hashed_element(password, ssid, &own_mac, &peer_mac)?, true, rand, mask)
+    }
+
+    /// The status code our commit is sent with.
+    pub fn commit_status(&self) -> u16 {
+        if self.h2e {
+            STATUS_H2E
+        } else {
+            0
+        }
+    }
+
+    pub fn is_h2e(&self) -> bool {
+        self.h2e
+    }
+
+    fn with_element(pwe: ProjectivePoint, h2e: bool, rand: [u8; 32], mask: [u8; 32]) -> Result<Sae, String> {
         let (rand, mask) = (scalar_from(&rand), scalar_from(&mask));
         let scalar = rand + mask;
         if bool::from(rand.is_zero()) || bool::from(mask.is_zero()) || scalar == Scalar::ZERO || scalar == Scalar::ONE {
@@ -116,6 +215,7 @@ impl Sae {
         }
         let element = (-(pwe * mask)).to_affine();
         Ok(Sae {
+            h2e,
             pwe,
             rand,
             scalar,
@@ -130,9 +230,16 @@ impl Sae {
     /// Body of our commit message: group, optional anti-clogging token, scalar, element.
     pub fn commit(&self, token: &[u8]) -> Vec<u8> {
         let mut out = GROUP.to_le_bytes().to_vec();
-        out.extend(token);
+        // Before the scalar with hunting and pecking, in its own element after it with H2E.
+        if !self.h2e {
+            out.extend(token);
+        }
         out.extend(self.scalar.to_bytes());
         out.extend(coordinates(&self.element));
+        if self.h2e && !token.is_empty() && token.len() < 255 {
+            out.extend([EXTENSION, token.len() as u8 + 1, TOKEN_CONTAINER]);
+            out.extend(token);
+        }
         out
     }
 
@@ -230,6 +337,30 @@ mod tests {
         assert_eq!(sta.pmkid(), ap.pmkid());
         ap.check_confirm(&sta.confirm().unwrap()).unwrap();
         sta.check_confirm(&ap.confirm().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn both_sides_agree_with_hash_to_element() {
+        let side = |own, peer, password: &str, r| Sae::hash_to_element(password, "Rumah", own, peer, [r; 32], [9; 32]).unwrap();
+        let (mut sta, mut ap) = (side(STA, AP, "correct horse", 7), side(AP, STA, "correct horse", 3));
+        assert_eq!(sta.commit_status(), STATUS_H2E);
+        let (c1, c2) = (sta.commit(&[]), ap.commit(&[]));
+        sta.process_commit(&c2).unwrap();
+        ap.process_commit(&c1).unwrap();
+        assert_eq!(sta.pmk(), ap.pmk());
+        ap.check_confirm(&sta.confirm().unwrap()).unwrap();
+        // Not the element hunting and pecking gives.
+        assert_ne!(sta.pwe, Sae::new("correct horse", STA, AP, [7; 32], [9; 32]).unwrap().pwe);
+    }
+
+    #[test]
+    fn the_token_goes_back_where_the_method_puts_it() {
+        let h2e = Sae::hash_to_element("x", "n", STA, AP, [7; 32], [9; 32]).unwrap();
+        let body = [19, 0, 255, 4, 93, 1, 2, 3];
+        assert_eq!(token_in(&body, true), [1, 2, 3]);
+        assert!(h2e.commit(&[1, 2, 3]).ends_with(&[255, 4, 93, 1, 2, 3]));
+        assert!(token_in(&[19, 0, 255, 9, 93, 1], true).is_empty());
+        assert_eq!(token_in(&[19, 0, 1, 2], false), [1, 2]);
     }
 
     #[test]
