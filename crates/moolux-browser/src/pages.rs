@@ -80,7 +80,7 @@ form input{{width:100%;box-sizing:border-box;border-radius:24px;padding:13px 22p
 .tile:hover{{background:#383838;text-decoration:none}}
 .ic{{width:48px;height:48px;border-radius:24px;background:#474747;margin:0 auto 10px;line-height:48px;font-size:20px;color:#a9c48c;font-weight:bold}}
 .tile span{{display:block;font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}
-</style><div class=logo>Moo<b>Rust</b></div>
+</style><div class=logo>Moo<b>Lux</b></div>
 <form action=\"{}\" method=get><input name=q autofocus placeholder=\"Search {} or type a URL\"></form><div class=tiles>",
         STYLE,
         escape(logic::engine_url(&engine)),

@@ -17,7 +17,7 @@ use servo::{
     ContextMenu, ContextMenuAction, ContextMenuElementInformationFlags, CreateNewWebViewRequest, DeviceIntRect, DeviceIntSize, DevicePoint,
     EmbedderControl, EmbedderControlId, EventLoopWaker, InputEvent, JSValue, KeyboardEvent, MouseButton, MouseButtonAction, MouseButtonEvent,
     MouseMoveEvent, Opts, PixelFormat, RenderingContext, SelectElement, SelectElementOptionOrOptgroup, Servo, ServoBuilder, SimpleDialog,
-    SoftwareRenderingContext, WebView, WebViewBuilder, WebViewDelegate, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
+    SoftwareRenderingContext, WebResourceLoad, WebResourceResponse, WebView, WebViewBuilder, WebViewDelegate, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
 };
 use url::Url;
 
@@ -70,6 +70,8 @@ struct Shared {
     changed: Cell<bool>,
     pages: RefCell<HashMap<String, String>>,
     found: RefCell<String>,
+    /// The page's HTML, asked for by Reader view (F9), until `ready` shows it.
+    reader: RefCell<Option<String>>,
 }
 
 /// What Servo told about one tab.
@@ -174,6 +176,19 @@ impl WebViewDelegate for Delegate {
             request.allow();
         }
     }
+    /// Every request a page makes, pictures, scripts and frames too: ads and trackers are
+    /// not fetched.
+    fn load_web_resource(&self, _: WebView, load: WebResourceLoad) {
+        if adblock::is_blocked_host(load.request.url.host_str()) {
+            // The request's address type is Servo's own; the answer wants a `url::Url`.
+            if let Ok(url) = Url::parse(load.request.url.as_str()) {
+                // Answered with nothing rather than cancelled: a cancelled frame never counts
+                // as loaded, and the page would spin for ever.
+                load.intercept(WebResourceResponse::new(url)).finish();
+                self.shared.changed.set(true);
+            }
+        }
+    }
     /// A link that wants a window of its own gets a tab.
     fn request_create_new(&self, _: WebView, request: CreateNewWebViewRequest) {
         let (delegate, seen) = Delegate::new(&self.shared);
@@ -222,6 +237,7 @@ enum Act {
     Bookmark,
     Unbookmark(String),
     SavePage,
+    Reader,
     Page(&'static str),
     ToggleBar,
     ZoomIn,
@@ -644,6 +660,8 @@ impl Browser {
         if library::is_download(&url) {
             return self.download(url.as_str());
         }
+        // HTTPS-only (`https_only=on` in the profile settings) for typed and chosen addresses.
+        let url = if library::setting("https_only", "off") == "on" { Url::parse(&privacy::upgrade_https(url.as_str(), true)).unwrap_or(url) } else { url };
         self.view().load(url);
         self.servo.spin_event_loop();
     }
@@ -698,6 +716,22 @@ impl Browser {
         self.shelf.insert(0, (State::Busy, name));
         self.shelf.truncate(6);
         self.relayout();
+    }
+
+    /// Reader view: ask the page for its HTML; `ready` shows the cleaned text when it arrives.
+    fn reader_view(&mut self) {
+        if !self.seen().page.borrow().is_empty() {
+            return;
+        }
+        let shared = self.shared.clone();
+        self.view().evaluate_javascript("document.documentElement.outerHTML", move |r| {
+            if let Ok(JSValue::String(html)) = r {
+                *shared.reader.borrow_mut() = Some(html);
+                shared.changed.set(true);
+            }
+        });
+        self.busy = Instant::now();
+        self.servo.spin_event_loop();
     }
 
     fn stop(&mut self) {
@@ -758,6 +792,7 @@ impl Browser {
             None,
             item("Find...", "Ctrl+F", Act::Find),
             item("Save page", "Ctrl+S", Act::SavePage),
+            item("Reader view", "F9", Act::Reader),
             item(if self.full { "Exit full screen" } else { "Full screen" }, "F11", Act::Fullscreen),
             None,
             item("Settings", "", Act::Page("about:settings")),
@@ -876,6 +911,7 @@ impl Browser {
                 let url = self.seen().url.borrow().clone();
                 self.download(&url);
             }
+            Act::Reader => self.reader_view(),
             Act::Page(name) => self.open_page(name),
             Act::ToggleBar => {
                 self.bar = !self.bar;
@@ -1068,7 +1104,29 @@ impl Browser {
         } else {
             draw::icon(c, "search", r.x + 12, r.y + 7, ui::DIM);
         }
-        let right = l.zoom.map_or(l.star.x, |z| z.x) - 6;
+        let mut right = l.zoom.map_or(l.star.x, |z| z.x) - 6;
+        // The shield: how many ad and tracker requests were stopped, and a private window.
+        if !self.typing {
+            let blocked = adblock::blocked_total();
+            let mut pills: Vec<String> = Vec::new();
+            if blocked > 0 {
+                pills.push(format!("{} blocked", blocked.min(99_999)));
+            }
+            if library::is_private() {
+                pills.push("Private".to_string());
+            }
+            for label in pills {
+                let w = label.chars().count() as i32 * glyph_w() + 28;
+                if right - w - 6 <= text_x + 8 * glyph_w() {
+                    break;
+                }
+                let x = right - w;
+                c.round(x, r.y + 4, w, r.h - 8, (r.h - 8) / 2, 0x3a3a3a);
+                c.circle(x + 12, r.y + r.h / 2, 4, ui::ACCENT);
+                c.text(x + 22, ty, &label, ui::TEXT);
+                right = x - 6;
+            }
+        }
         let room = ((right - text_x) / glyph_w()).max(2) as usize;
         if self.typing {
             let chars = &self.omni.text;
@@ -1524,6 +1582,7 @@ impl Browser {
             64 => self.focus_omni(),
             63 => self.view().reload(),
             87 => self.fullscreen(),
+            67 => self.act(Act::Reader),
             61 if self.find.is_some() => self.find_step(if shift { -1 } else { 1 }),
             _ => return false,
         }
@@ -1886,6 +1945,14 @@ impl App for Browser {
             }
         }
         self.internal_actions();
+        let reader = self.shared.reader.borrow_mut().take();
+        if let Some(html) = reader {
+            let title = self.seen().title.borrow().clone();
+            let page = privacy::extract_reader_html(&html, &title, true);
+            if let Ok(url) = Url::parse(&format!("data:text/html;charset=utf-8,{}", url_escape(&page))) {
+                self.view().load(url);
+            }
+        }
         let mut redraw = self.shared.changed.replace(false) | std::mem::take(&mut self.hovered);
         if redraw {
             self.busy = Instant::now();
@@ -1935,6 +2002,8 @@ impl App for Browser {
             self.view().paint();
             redraw |= self.capture();
         }
+        let urls: Vec<String> = self.tabs.iter().map(|t| t.seen.url.borrow().clone()).collect();
+        library::save_session(&urls);
         redraw
     }
 
@@ -1956,6 +2025,8 @@ fn run() -> Result<(), String> {
     if unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) } != 0 {
         return Err(std::io::Error::last_os_error().to_string());
     }
+    let private = std::env::args().skip(1).any(|a| a == "--private");
+    library::set_private(private);
     let bar = library::setting("bar", "on") == "on";
     let top = TABS_H + TOOL_H + if bar { MARKS_H } else { 0 };
     let size = dpi::PhysicalSize::new(W as u32, (H - top) as u32);
@@ -1963,9 +2034,9 @@ fn run() -> Result<(), String> {
     context.make_current().map_err(|e| format!("rendering: {:?}", e))?;
     // Cookies and site storage are kept here when the browser is closed.
     let mut opts = Opts::default();
-    opts.config_dir = std::path::Path::new("/profile").is_dir().then(|| "/profile".into());
+    opts.config_dir = (!private && std::path::Path::new("/profile").is_dir()).then(|| "/profile".into());
     let servo = ServoBuilder::default().opts(opts).event_loop_waker(Box::new(Waker(pipe[1]))).build();
-    let shared = Rc::new(Shared { context, opened: RefCell::new(Vec::new()), changed: Cell::new(true), pages: RefCell::new(HashMap::new()), found: RefCell::new(String::new()) });
+    let shared = Rc::new(Shared { context, opened: RefCell::new(Vec::new()), changed: Cell::new(true), pages: RefCell::new(HashMap::new()), found: RefCell::new(String::new()), reader: RefCell::new(None) });
     let mut browser = Browser {
         servo,
         shared,
@@ -1999,8 +2070,15 @@ fn run() -> Result<(), String> {
         hovered: false,
     };
     let engine = browser.engine();
-    match std::env::args().nth(1).and_then(|a| logic::address(&a, &engine)) {
+    // Setting `startup=last` opens the tabs of the last session again (not in a private window).
+    let restore: Vec<Url> = if !private && library::setting("startup", "home") == "last" { library::last_session().iter().filter_map(|u| Url::parse(u).ok()).collect() } else { Vec::new() };
+    match std::env::args().skip(1).find(|a| !a.starts_with("--")).and_then(|a| logic::address(&a, &engine)) {
         Some(start) => browser.open(start),
+        None if !restore.is_empty() => {
+            for url in restore.into_iter().take(MAX_TABS) {
+                browser.open(url);
+            }
+        }
         None => match logic::address(&library::setting("home", ""), &engine) {
             Some(home) => browser.open(home),
             None => browser.new_tab(),
