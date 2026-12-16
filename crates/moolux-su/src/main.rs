@@ -11,6 +11,7 @@ use std::process::Command;
 
 use moolux_users::{self as users, User};
 
+mod audit;
 mod harden;
 
 const PATH: &str = "/bin:/data/bin";
@@ -114,12 +115,18 @@ fn run() -> Result<(), String> {
             if args.is_empty() || args[0].as_encoded_bytes().starts_with(b"-") {
                 return Err("usage: sudo [-S] COMMAND...".into());
             }
+            let line: String = args.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ");
             if !users::is_admin(&me.name) {
+                audit::record(&me.name, uid, &line, "denied (not an administrator)");
                 return Err(format!("{} is not an administrator (root: adduser --admin, or add the name to /etc/sudo.users)", me.name));
             }
             if uid != 0 {
-                check(uid, &me.name, &format!("[sudo] password for {}: ", me.name), stdin)?;
+                if let Err(e) = check(uid, &me.name, &format!("[sudo] password for {}: ", me.name), stdin) {
+                    audit::record(&me.name, uid, &line, &format!("denied ({})", e));
+                    return Err(e);
+                }
             }
+            audit::record(&me.name, uid, &line, "ok");
             let root = users::lookup("root").ok_or("no root account")?;
             let mut command = Command::new(&args[0]);
             command.args(&args[1..]);
@@ -150,13 +157,19 @@ fn run() -> Result<(), String> {
                 }
             }
             let user = users::lookup(&target).ok_or_else(|| format!("{}: no such user", target))?;
+            let what = format!("su {}{}", user.name, line.as_ref().map(|l| format!(" -c {}", l.to_string_lossy())).unwrap_or_default());
             if uid != 0 {
                 // An account without a password cannot be entered this way.
                 if !users::has_password(&user.name) {
+                    audit::record(&me.name, uid, &what, "denied (no password)");
                     return Err(format!("{} has no password, so nobody can su to it", user.name));
                 }
-                check(uid, &user.name, &format!("Password for {}: ", user.name), stdin)?;
+                if let Err(e) = check(uid, &user.name, &format!("Password for {}: ", user.name), stdin) {
+                    audit::record(&me.name, uid, &what, &format!("denied ({})", e));
+                    return Err(e);
+                }
             }
+            audit::record(&me.name, uid, &what, "ok");
             let mut command = Command::new("/bin/sh");
             match &line {
                 Some(l) => command.arg("-c").arg(l),

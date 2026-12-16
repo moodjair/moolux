@@ -569,3 +569,5 @@ Settings → Battery: sleep after 10, 20 or 30 minutes left alone while on the b
 ## Groups
 
 `groupadd [-g GID] NAME`, `groupdel NAME`, `gpasswd -a|-d USER GROUP` and `usermod -aG GROUP[,GROUP] USER` (root) edit `/etc/group`. A member has the group's rights in files and devices from the next login, on the console, over SSH, with `su` and `sudo`, on the desktop and in services started `--user`. `groups [USER]` and `id` show them. The groups of the system (root, audio, nobody) and any account's main group cannot be removed; removing an account takes it out of its groups.
+
+`sudo` and `su` record every try in `/var/log/sudo.log` (readable by root only): when, who, the command (the first 160 characters) and `ok` or why it was refused. `sudo` asks for the password every time.
