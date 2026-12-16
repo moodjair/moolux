@@ -84,7 +84,7 @@ Kernel boots (bzImage + initramfs)
 | Console | `moolux-sh` login on the serial/VT console | Wayland desktop (`desk`) with a graphical login |
 | Kernel | `virt` (VMs, servers) or `lts` (hardware, firmware, modules) | `lts` |
 
-**Core OS** is everything in the initramfs: static `x86_64-unknown-linux-musl` Rust binaries, no shared libraries, no C code of our own. **Add-ons** are optional programs that are not pure Rust and are never part of the core image. They are installed on demand into `/data` and run apart from the core:
+**Core OS** is everything in the initramfs: static `x86_64-unknown-linux-musl` Rust binaries, no shared libraries, no C code of our own. The one exception is cryptography: TLS (`curl`, `wget`, `moolux update`/`pkg`, Wi-Fi EAP) uses `ring`, the audited BoringSSL-derived C and assembly behind rustls, compiled into the static binaries. **Add-ons** are optional programs that are not pure Rust and are never part of the core image. They are installed on demand into `/data` and run apart from the core:
 
 - **Debian overlay** (`/data/apps/root`, `crates/moolux-desk/src/apps.rs`): glibc programs (VLC, Firefox, OnlyOffice, VS Code, ArtCraft...) run in a chroot made from a read-only Debian image with a writable overlay. `/dev`, the Wayland socket and the user's home are bound in; they run as the session user. Because it is a real glibc system, musl versus glibc is not what makes them slow or fast.
 - **Chromium / Chrome** (`chromium.rs`): the same idea with its own root, a private `/run`, a print bridge (`print::cups`) and the download folder bound to the user's Downloads.

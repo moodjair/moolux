@@ -5,7 +5,6 @@ edition = "2021"
 description = "A small HTTP and HTTPS client for MooLux OS (curl, wget, moolux pkg)"
 
 [dependencies]
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging", "ring"] }
 rustls-pki-types = { workspace = true }
-rustls-rustcrypto = { workspace = true }
 webpki-roots = { workspace = true }

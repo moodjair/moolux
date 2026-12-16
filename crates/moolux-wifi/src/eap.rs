@@ -251,7 +251,7 @@ pub struct Session {
 
 impl Session {
     pub fn new(credentials: Credentials) -> Result<Session, String> {
-        let provider = Arc::new(rustls_rustcrypto::provider());
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
         let seen = Arc::new(Mutex::new(Seen::default()));
         let verifier = Arc::new(Verifier {
             trust: credentials.trust.clone(),

@@ -33,3 +33,7 @@ The Linux kernel (GPL-2.0-only) and GRUB (GPL-3.0-or-later) in an image are Alpi
 On request MooLux sends the same source on a USB stick or by download for three years after a release; ask through the project's issue tracker.
 
 MooLux's own code is MIT and is not linked into the kernel or GRUB.
+
+## ring (TLS cryptography in the core image)
+
+`ring` 0.17 (https://github.com/briansmith/ring), compiled into the static binaries that do TLS. ISC-style license; parts derived from BoringSSL/OpenSSL under their licenses (see the crate's LICENSE file).
