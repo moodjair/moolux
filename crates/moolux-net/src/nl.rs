@@ -517,6 +517,32 @@ pub fn write_resolv_conf(dns: &[Ipv4Addr]) {
     let _ = fs::write("/etc/resolv.conf", body);
 }
 
+/// Add name servers (IPv6 ones from DHCPv6) to /etc/resolv.conf without disturbing the
+/// lines already there; one that is listed is not repeated.
+pub fn add_nameservers(extra: &[std::net::IpAddr]) {
+    if extra.is_empty() {
+        return;
+    }
+    let text = fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
+    let body = merge_nameservers(&text, extra);
+    let _ = fs::write("/etc/resolv.conf", body);
+}
+
+fn merge_nameservers(text: &str, extra: &[std::net::IpAddr]) -> String {
+    let mut body = text.to_string();
+    if !body.is_empty() && !body.ends_with('\n') {
+        body.push('\n');
+    }
+    for ns in extra {
+        let line = format!("nameserver {}", ns);
+        if !body.lines().any(|l| l.trim() == line) {
+            body.push_str(&line);
+            body.push('\n');
+        }
+    }
+    body
+}
+
 pub fn read_resolv_conf() -> Vec<Ipv4Addr> {
     fs::read_to_string("/etc/resolv.conf")
         .unwrap_or_default()
@@ -529,6 +555,15 @@ pub fn read_resolv_conf() -> Vec<Ipv4Addr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nameservers_are_added_once_and_the_rest_stays() {
+        let v6: std::net::IpAddr = "2001:db8::53".parse().unwrap();
+        let v4: std::net::IpAddr = "10.0.2.3".parse().unwrap();
+        let t = merge_nameservers("nameserver 10.0.2.3\nsearch lan", &[v4, v6]);
+        assert_eq!(t, "nameserver 10.0.2.3\nsearch lan\nnameserver 2001:db8::53\n");
+        assert_eq!(merge_nameservers(&t, &[v6]), t);
+    }
 
     #[test]
     fn masks() {

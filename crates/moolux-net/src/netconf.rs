@@ -14,7 +14,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use rtnetlink::Handle;
 
-use crate::dhcp;
+use crate::{dhcp, dhcp6};
 use crate::nl::*;
 
 pub const CONF_PATH: &str = "/etc/network.conf";
@@ -194,6 +194,36 @@ pub async fn dhcp_up(h: &Handle, iface: &str) -> Result<(), String> {
         } else {
             list.join(",")
         }
+    );
+    Ok(())
+}
+
+/// `netctl dhcp6 [-S] [IF]`: ask a DHCPv6 server for an address (and name servers), or with
+/// `-S` for the settings only. Addresses by router advertisement need no help from here.
+pub async fn dhcp6_up(h: &Handle, args: &[String]) -> Result<(), String> {
+    let stateless = args.iter().any(|a| a == "-S");
+    let iface = args.iter().find(|a| !a.starts_with('-')).map_or("eth0", String::as_str).to_string();
+    let link = find_link(h, &iface).await?;
+    let mac: [u8; 6] = link.mac.as_deref().and_then(|m| m.try_into().ok()).ok_or_else(|| format!("interface '{}' has no 6-byte MAC address", iface))?;
+    link_up(h, link.index).await?;
+    let (name, scope) = (iface.clone(), link.index);
+    let lease = tokio::task::spawn_blocking(move || {
+        let sock = dhcp6::client_socket(&name)?;
+        dhcp6::exchange(&sock, dhcp6::servers_on(scope), mac, stateless, std::time::Duration::from_millis(1500))
+    })
+    .await
+    .map_err(|e| format!("dhcp6 task error: {}", e))??;
+    if let Some(a) = lease.address {
+        // A /128: the prefix and the way out come from router advertisements.
+        add_addr(h, link.index, IpAddr::V6(a), 128).await?;
+    }
+    add_nameservers(&lease.dns.iter().map(|d| IpAddr::V6(*d)).collect::<Vec<_>>());
+    println!(
+        "[dhcp6] {}: {} dns={}{}",
+        iface,
+        lease.address.map_or("no address (stateless)".to_string(), |a| format!("{}/128 ({}s)", a, lease.valid_secs)),
+        if lease.dns.is_empty() { "none".to_string() } else { lease.dns.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(",") },
+        if lease.domains.is_empty() { String::new() } else { format!(" search={}", lease.domains.join(" ")) }
     );
     Ok(())
 }

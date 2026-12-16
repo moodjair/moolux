@@ -1,4 +1,5 @@
 mod dhcp;
+mod dhcp6;
 mod dhcpd;
 mod dnsfwd;
 mod diag;
@@ -117,6 +118,7 @@ MooLux network tools (run as `netctl <cmd>` or directly by name)
              netctl save | apply              store live config / re-apply the file
              ifup <if> | ifdown <if>
              dhclient [-r] [if]               (netctl dhcp [renew|release] [if])
+             dhcp6 [-S] [if]                  DHCPv6: an address, or with -S only name servers
   router     router setup <wan> <lan> [cidr]    NAT + DHCP + DNS for the LAN
              router status | stop | start
   diagnose   ping [-c N] [-i S] host   traceroute [-n] [-m N] host    nslookup name
@@ -193,6 +195,7 @@ async fn run_netlink(h: &Handle, cmd: &str, args: &[String]) -> Result<(), Strin
             Some("renew") => netconf::dhcp_up(h, arg(1).unwrap_or("eth0")).await,
             other => netconf::dhcp_up(h, other.unwrap_or("eth0")).await,
         },
+        "dhcp6" | "dhclient6" => netconf::dhcp6_up(h, args).await,
         "dhclient" => match arg(0) {
             Some("-r") => netconf::release(h, arg(1).unwrap_or("eth0")).await,
             other => netconf::dhcp_up(h, other.unwrap_or("eth0")).await,

@@ -474,7 +474,13 @@ mod tests {
             let mut answer = Vec::new();
             recorder.read_to_end(&mut answer).unwrap();
             assert_eq!(answer, b"ok\n", "accepted, then let go");
-            assert!(!hub.in_call());
+            // The session lets go of the call a moment after the voice link fails; how long
+            // that takes depends on the load of the machine, so wait for it.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while hub.in_call() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!hub.in_call(), "no call is left after the voice link failed");
             drop(theirs);
             assert!(session.join().unwrap().is_err());
         });

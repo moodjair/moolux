@@ -783,6 +783,8 @@ def box():
         check('nc listens and connects over IPv6', 'hello-v6' in out, out)
         out = vm.run('ping -c 1 -6 ::1; echo rc=$?')
         check('ping works over IPv6', '1 received' in out and 'rc=0' in out, out)
+        out = vm.run('netctl dhcp6 -S eth0 2>&1; echo rc=$?', 60)
+        check('dhcp6 sends its request and gives up cleanly when nobody answers (SLIRP has no DHCPv6)', 'no answer' in out and 'rc=1' in out, out)
         out = vm.run('ping -4 -c 1 ::1; echo rc=$?')
         check('ping -4 refuses an IPv6 address', 'is an IPv6 address' in out and 'rc=1' in out, out)
         out = vm.run('(nc -l 19102 >/dev/null &); sleep 1; nc -z 127.0.0.1 19100-19103; echo rc=$?')
