@@ -725,6 +725,25 @@ def box():
         check('--read-only keeps the root unwritable but tmpfs writable', 'w=1' in out and 't=0' in out and out.split()[-1] == 'y', out)
         out = vm.run('box run --net none kecil /bin/sh -c "ls /sys/class/net"; echo ---; box run kecil /bin/sh -c "ls /sys/class/net"')
         check('--net none leaves only the loopback', out.split('---')[0].split() == ['lo'] and 'eth0' in out.split('---')[1], out)
+        world = socket.socket()
+        world.bind(('0.0.0.0', 0))
+        world.listen(1)
+        world.settimeout(40)
+        got = []
+        def hear():
+            try:
+                c, _ = world.accept()
+                got.append(c.recv(100))
+                c.close()
+            except OSError:
+                pass
+        threading.Thread(target=hear, daemon=True).start()
+        out = vm.run("(nc -l 19200 > /tmp/p.out &); sleep 1; box run --net private kecil /bin/sh -c 'ls /sys/class/net; netctl ip -4 addr show eth0 | grep inet; echo via-veth | netctl nc 10.77.0.1 19200; echo via-nat | netctl nc 10.0.2.2 %d'; sleep 1; cat /tmp/p.out" % world.getsockname()[1], 90)
+        check('--net private gives its own address and reaches the host', 'eth0' in out and '10.77.0.2/30' in out and 'via-veth' in out, out)
+        check('--net private reaches the world through NAT', b'via-nat' in b''.join(got), str(got) + out)
+        world.close()
+        out = vm.run('ls /sys/class/net | tr "\\n" " "')
+        check('the veth pair is gone with the container', 'vb0' not in out, out)
         out = vm.run('box run kecil /bin/sh -c "exit 7"; echo $?')
         check('exit status is passed on', out.split()[-1] == '7', out)
         out = vm.run('box run kecil /bin/sh -c "echo 1 > /proc/sys/vm/drop_caches && echo BOCOR;'

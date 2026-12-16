@@ -26,7 +26,7 @@ const USAGE: &str = "usage:
       --dir DIR        working directory inside
       --read-only      the root filesystem cannot be written (/tmp and /run stay writable)
       --tmpfs PATH     a writable memory directory; may be repeated
-      --net none|host  no network but loopback, or the host's (default)
+      --net none|host|private  no network but loopback; the host's (default); or one of its own (10.77.x.x/30 through a veth pair, NAT via the host)
       --no-seccomp     do not refuse dangerous system calls (for programs that need them)
 
 examples:

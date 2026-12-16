@@ -29,6 +29,8 @@ struct Options {
     tmpfs: Vec<String>,
     /// No network but the loopback.
     no_network: bool,
+    /// A network of its own, reaching the world through the host (veth pair and NAT).
+    private_net: bool,
     no_seccomp: bool,
     name: String,
     command: Vec<String>,
@@ -88,9 +90,10 @@ fn parse(args: &[String]) -> Result<Options, String> {
             }
             "--net" => {
                 let v = value()?;
-                o.no_network = match v.as_str() {
-                    "none" => true,
-                    "host" => false,
+                (o.no_network, o.private_net) = match v.as_str() {
+                    "none" => (true, false),
+                    "host" => (false, false),
+                    "private" => (false, true),
                     _ => return Err(bad(v)),
                 };
             }
@@ -262,6 +265,91 @@ fn enter(o: &Options, root: &Path) -> Result<(), String> {
     }
 }
 
+fn pipe() -> Result<(i32, i32), String> {
+    let mut fds = [0; 2];
+    // SAFETY: two integers are valid for the call.
+    check("pipe", unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) })?;
+    Ok((fds[0], fds[1]))
+}
+
+/// The /30 for container number `k`: (host address, container address) inside 10.77.0.0/16.
+pub(crate) fn subnet(k: u32) -> (String, String) {
+    let base = (k % 16384) * 4;
+    let (a, b) = ((base >> 8) & 255, base & 255);
+    (format!("10.77.{}.{}", a, b + 1), format!("10.77.{}.{}", a, b + 2))
+}
+
+fn tool(program: &str, args: &[&str]) -> Result<(), String> {
+    let out = Command::new(program).args(args).output().map_err(|e| format!("{}: {}", program, e))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let text = String::from_utf8_lossy(&[out.stderr, out.stdout].concat()).trim().to_string();
+        Err(format!("{} {}: {}", program, args.join(" "), text))
+    }
+}
+
+/// In the container's namespace, before it has a root of its own: say it exists, wait for
+/// its end of the veth pair, and set it up.
+fn private_network(ready: i32, go: i32) -> Result<(), String> {
+    // SAFETY: plain system calls on descriptors this process owns.
+    unsafe {
+        check("unshare net", libc::unshare(libc::CLONE_NEWNET))?;
+        libc::write(ready, b"1".as_ptr().cast(), 1);
+    }
+    let mut text = Vec::new();
+    // SAFETY: the descriptor is ours and closed once; `File` takes it over.
+    std::io::Read::read_to_end(&mut unsafe { <fs::File as std::os::fd::FromRawFd>::from_raw_fd(go) }, &mut text).map_err(|e| e.to_string())?;
+    // SAFETY: closing the descriptor this side no longer needs.
+    unsafe { libc::close(ready) };
+    let text = String::from_utf8_lossy(&text).to_string();
+    let Some((host, guest)) = text.trim().split_once(' ') else {
+        return Err("the network could not be made".into());
+    };
+    loopback_up()?;
+    tool("ip", &["addr", "add", &format!("{}/30", guest), "dev", "eth0"])?;
+    tool("ip", &["link", "set", "eth0", "up"])?;
+    tool("ip", &["route", "add", "default", "via", host])
+}
+
+/// In the host's namespace: make the pair, give the container its end, set up NAT.
+/// `ip` is started after the unshare, so it lives in the container's pid namespace, where the
+/// container's first process is number 1 (the number it has for the host is not known there).
+fn host_side(ready: i32, go: i32) -> Result<(), String> {
+    // SAFETY: plain read of one byte from a pipe this process owns.
+    let mut byte = 0u8;
+    let n = unsafe { libc::read(ready, (&mut byte as *mut u8).cast(), 1) };
+    unsafe { libc::close(ready) };
+    if n != 1 {
+        return Err("the container did not start".into());
+    }
+    let mut made = None;
+    let mut last = String::from("no free veth name (vb0..vb63)");
+    for k in 0..64 {
+        let name = format!("vb{}", k);
+        if Path::new("/sys/class/net").join(&name).exists() {
+            continue;
+        }
+        match tool("ip", &["link", "add", &name, "type", "veth", "peer", "name", "eth0", "netns", "1"]) {
+            Ok(()) => {
+                made = Some((k, name));
+                break;
+            }
+            Err(e) => last = e,
+        }
+    }
+    let (k, name) = made.ok_or(last)?;
+    let (host, guest) = subnet(k);
+    tool("ip", &["addr", "add", &format!("{}/30", host), "dev", &name])?;
+    tool("ip", &["link", "set", &name, "up"])?;
+    tool("netctl", &["boxnat", "on", "10.77.0.0/16"])?;
+    // The container sets up its own end, and learns the addresses from this line.
+    // SAFETY: the descriptor is ours; `File` closes it, which ends the child's read.
+    let mut pipe = unsafe { <fs::File as std::os::fd::FromRawFd>::from_raw_fd(go) };
+    std::io::Write::write_all(&mut pipe, format!("{} {}\n", host, guest).as_bytes()).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// A network namespace of its own starts with `lo` down.
 fn loopback_up() -> Result<(), String> {
     // SAFETY: a plain datagram socket, closed below; the request structure is zeroed first.
@@ -388,9 +476,12 @@ fn wait_for(pid: i32) -> i32 {
 }
 
 /// Process 1 of the container: start the program, pass on signals, collect children.
-fn init(o: &Options, root: &Path) -> Result<i32, String> {
+fn init(o: &Options, root: &Path, link: Option<(i32, i32)>) -> Result<i32, String> {
     // SAFETY: die with the `box run` process that watches over us.
     unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) };
+    if let Some((ready, go)) = link {
+        private_network(ready, go)?;
+    }
     enter(o, root)?;
     let term = std::env::var("TERM").unwrap_or_else(|_| "xterm".into());
     let mut command = Command::new(&o.command[0]);
@@ -471,6 +562,9 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         detach(&o.name)?;
     }
     let group = cgroup(&o)?;
+    // Pipes for the private network: the child says its namespace exists, the parent says
+    // the veth pair is in place (a closed pipe means it could not be made).
+    let pipes = if o.private_net { Some((pipe()?, pipe()?)) } else { None };
     let mut flags = libc::CLONE_NEWNS | libc::CLONE_NEWPID | libc::CLONE_NEWUTS | libc::CLONE_NEWIPC;
     if o.no_network {
         flags |= libc::CLONE_NEWNET;
@@ -481,13 +575,35 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         match unsafe { libc::fork() } {
             -1 => Err(format!("fork: {}", io::Error::last_os_error())),
             0 => {
-                let code = init(&o, &root).unwrap_or_else(|e| {
+                let link = pipes.map(|(ready, go)| {
+                    // SAFETY: closing the ends this side does not use.
+                    unsafe {
+                        libc::close(ready.0);
+                        libc::close(go.1);
+                    }
+                    (ready.1, go.0)
+                });
+                let code = init(&o, &root, link).unwrap_or_else(|e| {
                     eprintln!("box: {}", e);
                     125
                 });
                 std::process::exit(code);
             }
             pid => {
+                if let Some((ready, go)) = pipes {
+                    // SAFETY: closing the ends this side does not use.
+                    unsafe {
+                        libc::close(ready.1);
+                        libc::close(go.0);
+                    }
+                    if let Err(e) = host_side(ready.0, go.1) {
+                        eprintln!("box: private network: {}", e);
+                        // SAFETY: the child is ours; it dies, and `wait_for` collects it.
+                        unsafe { libc::kill(pid, libc::SIGKILL) };
+                        wait_for(pid);
+                        return Err(e);
+                    }
+                }
                 forward_signals(pid);
                 Ok(wait_for(pid))
             }
@@ -524,6 +640,13 @@ mod tests {
         assert!(o.read_only && o.no_network && o.no_seccomp);
         assert_eq!(o.tmpfs, ["/var/cache"]);
         assert!(!parse(&args("--net host web")).unwrap().no_network);
+        let p = parse(&args("--net private web")).unwrap();
+        assert!(p.private_net && !p.no_network);
+        assert!(parse(&args("--net bogus web")).is_err());
+        assert_eq!(subnet(0), ("10.77.0.1".to_string(), "10.77.0.2".to_string()));
+        assert_eq!(subnet(1), ("10.77.0.5".to_string(), "10.77.0.6".to_string()));
+        assert_eq!(subnet(64), ("10.77.1.1".to_string(), "10.77.1.2".to_string()));
+        assert_eq!(subnet(16383).1, "10.77.255.254");
         assert!(parse(&args("--net bridge web")).is_err());
         assert!(parse(&args("--tmpfs ../x web")).is_err());
         assert!(parse(&args("--tmpfs tmp web")).is_err());

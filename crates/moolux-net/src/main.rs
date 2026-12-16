@@ -143,6 +143,8 @@ fn run_plain(cmd: &str, args: &[String]) -> Option<Result<(), String>> {
         "nc" => telnet::run_nc_cli(args),
         "ntp" | "ntpdate" => ntp::run_ntp(args),
         "firewall" => firewall::run(args),
+        // Used by `box run --net private`: masquerade for the containers' addresses.
+        "boxnat" => run_boxnat(args),
         "wol" => wol::run(args),
         "mdns" => mdns::run_responder(),
         "wget" => tools::run_wget(args),
@@ -157,6 +159,20 @@ fn run_plain(cmd: &str, args: &[String]) -> Option<Result<(), String>> {
         }
         _ => return None,
     })
+}
+
+fn run_boxnat(args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        Some("on") => {
+            let (ip, prefix) = args.get(1).and_then(|a| a.split_once('/')).ok_or("usage: boxnat on NET/PREFIX | boxnat off")?;
+            let ip: std::net::Ipv4Addr = ip.parse().map_err(|_| format!("'{}' is not an IPv4 address", ip))?;
+            let prefix: u8 = prefix.parse().ok().filter(|p| (8..=30).contains(p)).ok_or("the prefix must be between 8 and 30")?;
+            nl::write_ip_forward(true);
+            nft::apply_box_nat(ip, prefix).map_err(|e| format!("nftables: {}", e))
+        }
+        Some("off") => nft::remove_box_nat().map_err(|e| format!("nftables: {}", e)),
+        _ => Err("usage: boxnat on NET/PREFIX | boxnat off".into()),
+    }
 }
 
 async fn run_netlink(h: &Handle, cmd: &str, args: &[String]) -> Result<(), String> {

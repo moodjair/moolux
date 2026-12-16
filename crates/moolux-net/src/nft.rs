@@ -84,6 +84,7 @@ pub struct PortForward {
 const NAT_TABLE: &str = "moolux_nat";
 const FILTER_TABLE: &str = "moolux_filter";
 const HOST_TABLE: &str = "moolux_host";
+const BOX_TABLE: &str = "moolux_box";
 
 fn attr(kind: u16, data: &[u8]) -> Vec<u8> {
     let len = 4 + data.len();
@@ -177,6 +178,24 @@ fn dnat_to(ip: Ipv4Addr, port: u16) -> [Vec<u8>; 3] {
         ],
     );
     [load_ip, load_port, nat]
+}
+
+/// Matches a source address inside `net`/`prefix` (IPv4 source is at offset 12 of the header).
+fn source_net(net: Ipv4Addr, prefix: u8) -> Vec<Vec<u8>> {
+    let mask = (!0u32).checked_shl(32 - u32::from(prefix.min(32))).unwrap_or(0);
+    let load = expr("payload", vec![number(1, 1), number(2, 1), number(3, 12), number(4, 4)]);
+    let and = expr(
+        "bitwise",
+        vec![
+            number(1, 1),
+            number(2, 1),
+            number(3, 4),
+            nested(4, &[attr(1, &mask.to_be_bytes())]),
+            nested(5, &[attr(1, &[0; 4])]),
+        ],
+    );
+    let net = u32::from(net) & mask;
+    vec![load, and, compare(true, &net.to_be_bytes())]
 }
 
 /// Matches connections already established, or related to one.
@@ -500,6 +519,22 @@ pub fn apply_host(ports: &[(Proto, u16)], trusted_interface: Option<&str>) -> io
         }
         b.rule(f, t, "input", vec![verdict(DROP)]);
     })
+}
+
+/// Containers on a private network (`box run --net private`) reach the world as the host:
+/// masquerade what comes from their addresses `net`/`prefix`. Its own table, so that the
+/// router's and the firewall's are not touched.
+pub fn apply_box_nat(net: Ipv4Addr, prefix: u8) -> io::Result<()> {
+    Batch::send(|b| {
+        b.table(FAMILY_IPV4, BOX_TABLE);
+        b.chain(FAMILY_IPV4, BOX_TABLE, "postrouting", "nat", HOOK_POSTROUTING, 100, ACCEPT);
+        let masquerade = vec![expr("masq", Vec::new())];
+        b.rule(FAMILY_IPV4, BOX_TABLE, "postrouting", rule(&[&source_net(net, prefix), &masquerade]));
+    })
+}
+
+pub fn remove_box_nat() -> io::Result<()> {
+    Batch::send(|b| b.reset_table(FAMILY_IPV4, BOX_TABLE))
 }
 
 pub fn remove_host() -> io::Result<()> {

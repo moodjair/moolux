@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
 
-use rtnetlink::Handle;
+use rtnetlink::packet_route::link::{InfoData, InfoVeth};
+use rtnetlink::{Handle, LinkMessageBuilder, LinkUnspec, LinkVeth};
 
 use crate::nl::*;
 
@@ -194,6 +195,31 @@ async fn cmd_link(h: &Handle, o: Opts, args: &[String]) -> Result<(), String> {
                 i += 1;
             }
             link_set(h, l.index, up, mtu, mac).await
+        }
+        // ip link add NAME type veth peer name PEER [netns PID]: with netns the peer is
+        // made inside the namespace of that process (how a container gets its end).
+        "add" => {
+            let rest = &args[1..];
+            let name = rest.first().filter(|n| n.as_str() != "name").or_else(|| rest.get(1)).ok_or("Not enough information: a name is required.")?;
+            if kv(rest, "type") != Some("veth") {
+                return Err("Error: only \"type veth\" can be added.".into());
+            }
+            let peer = rest.iter().position(|a| a == "peer").and_then(|p| rest.get(p + 1..)).and_then(|r| if r.first().is_some_and(|a| a == "name") { r.get(1) } else { r.first() }).ok_or("Error: veth needs \"peer name PEER\".")?;
+            let pid = match rest.iter().position(|a| a == "netns") {
+                Some(p) => Some(rest.get(p + 1).and_then(|v| v.parse::<u32>().ok()).ok_or("Error: netns takes a process number.")?),
+                None => None,
+            };
+            let mut peer_msg = LinkMessageBuilder::<LinkUnspec>::new().name(peer.clone());
+            if let Some(pid) = pid {
+                peer_msg = peer_msg.setns_by_pid(pid);
+            }
+            let msg = LinkVeth::new(name, peer).set_info_data(InfoData::Veth(InfoVeth::Peer(peer_msg.build()))).build();
+            h.link().add(msg).execute().await.map_err(nlerr)
+        }
+        "del" | "delete" => {
+            let name = dev_arg(&args[1..]).or_else(|| args.get(1).cloned()).ok_or("Not enough information: \"dev\" argument is required.")?;
+            let l = need_link(h, &name).await?;
+            h.link().del(l.index).execute().await.map_err(nlerr)
         }
         other => Err(format!("Command \"{}\" is unknown, try \"ip link help\".", other)),
     }
