@@ -72,6 +72,7 @@ fn become_and_run(user: &User, mut command: Command) -> String {
     let term = std::env::var("TERM").ok().filter(|t| t.len() < 40 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).unwrap_or_else(|| "linux".into());
     command.env_clear().env("PATH", PATH).env("HOME", &user.home).env("USER", &user.name).env("LOGNAME", &user.name).env("TERM", term).env("LANG", "C.UTF-8");
     let (uid, gid) = (user.uid, user.gid);
+    let groups = moolux_users::groups::supplementary(user);
     // Who drops root must not be able to type into the terminal it shares with the caller.
     let filter = (uid != 0).then(harden::terminal_filter);
     // SAFETY: only async-signal-safe calls between fork and exec.
@@ -82,7 +83,7 @@ fn become_and_run(user: &User, mut command: Command) -> String {
                 harden::install(filter)?;
             }
             // Groups first, then the group, then the user, and for good.
-            if libc::setgroups(0, std::ptr::null()) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
+            if libc::setgroups(groups.len(), groups.as_ptr()) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
                 return Err(io::Error::last_os_error());
             }
             Ok(())

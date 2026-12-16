@@ -149,8 +149,10 @@ pub fn run_login() -> i32 {
         })
     };
     if user.uid != 0 {
-        // SAFETY: setgroups only drops privileges before exec.
-        unsafe { cmd.pre_exec(|| { libc::setgroups(0, std::ptr::null()); Ok(()) }) };
+        // The groups are read here, not between fork and exec.
+        let groups = moolux_users::groups::supplementary(&user);
+        // SAFETY: setgroups only changes privileges before exec; the list is valid for its length.
+        unsafe { cmd.pre_exec(move || { libc::setgroups(groups.len(), groups.as_ptr()); Ok(()) }) };
         cmd.uid(user.uid).gid(user.gid);
     }
     // Login waits for the shell instead of becoming it, so that it can record the logout

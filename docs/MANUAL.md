@@ -565,3 +565,7 @@ Tanpa `KERNEL_FLAVOR=lts` hasilnya ISO untuk VM (`-vm.iso`).
 ## Battery
 
 Settings → Battery: sleep after 10, 20 or 30 minutes left alone while on the battery (never by default; it counts keyboard, mouse and touch, so a film played without touching anything would sleep), the level that warns (10–30 %, 15 % by default), and what happens at 5 % unless the charger is plugged in within 30 seconds: sleep (default), shut down, or only warn. Sleeping locks the screen first. A computer without a battery, or on the mains, is left alone.
+
+## Groups
+
+`groupadd [-g GID] NAME`, `groupdel NAME`, `gpasswd -a|-d USER GROUP` and `usermod -aG GROUP[,GROUP] USER` (root) edit `/etc/group`. A member has the group's rights in files and devices from the next login, on the console, over SSH, with `su` and `sudo`, on the desktop and in services started `--user`. `groups [USER]` and `id` show them. The groups of the system (root, audio, nobody) and any account's main group cannot be removed; removing an account takes it out of its groups.

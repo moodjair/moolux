@@ -269,11 +269,11 @@ fn normal_oom_score() {
 /// Give up root for good, in the child between fork and exec. This is done here rather
 /// than with Command::uid(), which switches before pre_exec runs: too late for
 /// normal_oom_score(). Async-signal-safe.
-fn become_user(uid: u32, gid: u32) -> std::io::Result<()> {
-    // SAFETY: plain system calls; the null list is valid for a length of zero.
+fn become_user(uid: u32, gid: u32, groups: &[libc::gid_t]) -> std::io::Result<()> {
+    // SAFETY: plain system calls; the list is valid for its length.
     unsafe {
         // Without root (a test sshd) the groups cannot be changed, and need not be.
-        if libc::setgroups(0, std::ptr::null()) != 0 && libc::geteuid() == 0 {
+        if libc::setgroups(groups.len(), groups.as_ptr()) != 0 && libc::geteuid() == 0 {
             return Err(std::io::Error::last_os_error());
         }
         if libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
@@ -289,10 +289,12 @@ fn become_user(uid: u32, gid: u32) -> std::io::Result<()> {
 /// Only async-signal-safe calls are made between fork and exec.
 unsafe fn run_as(cmd: &mut Command, uid: u32, gid: u32, dir: &str) -> std::io::Result<()> {
     let dir = std::ffi::CString::new(dir)?;
+    // Read before the fork: the closure may only make async-signal-safe calls.
+    let groups = moolux_users::groups::for_uid(uid, gid);
     cmd.pre_exec(move || {
         normal_oom_score();
         if uid != 0 {
-            become_user(uid, gid)?;
+            become_user(uid, gid, &groups)?;
         }
         // After the switch, so that the directory is entered with the user's rights.
         if libc::chdir(dir.as_ptr()) != 0 {
@@ -907,6 +909,10 @@ async fn main() {
         "login" => std::process::exit(password::run_login()),
         "adduser" => std::process::exit(accounts_cli::run_adduser(&args)),
         "deluser" => std::process::exit(accounts_cli::run_deluser(&args)),
+        "groupadd" => std::process::exit(accounts_cli::run_groupadd(&args)),
+        "groupdel" => std::process::exit(accounts_cli::run_groupdel(&args)),
+        "gpasswd" => std::process::exit(accounts_cli::run_gpasswd(&args)),
+        "usermod" => std::process::exit(accounts_cli::run_usermod(&args)),
         "sftp-server" => std::process::exit(sftp_server::run(&args)),
         "sftp" => std::process::exit(sftp_client::run_sftp(&args).await),
         // One `scp` for both roles, as in OpenSSH: -t/-f is the far end of a copy.

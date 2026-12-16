@@ -46,13 +46,12 @@ pub fn run(name: &str, args: &[String]) -> Option<Res> {
                 rustix::process::getgid().as_raw(),
             );
             println!(
-                "uid={}({}) gid={}({}) groups={}({})",
+                "uid={}({}) gid={}({}) groups={}",
                 u,
                 user_name(u),
                 g,
-                user_name(g),
-                g,
-                user_name(g)
+                group_name(g),
+                process_groups(g).iter().map(|&x| format!("{}({})", x, group_name(x))).collect::<Vec<_>>().join(",")
             );
             Ok(0)
         }
@@ -939,4 +938,31 @@ fn rmmod(args: &[String]) -> Res {
         }
     }
     Ok(0)
+}
+
+/// The name of a group: from /etc/group, else the account of that number, else the number.
+fn group_name(gid: u32) -> String {
+    let text = std::fs::read_to_string("/etc/group").unwrap_or_default();
+    text.lines()
+        .find_map(|l| {
+            let c: Vec<&str> = l.split(':').collect();
+            (c.len() >= 3 && c[2].parse() == Ok(gid)).then(|| c[0].to_string())
+        })
+        .unwrap_or_else(|| user_name(gid))
+}
+
+/// The groups of this process: the main one first, then the others it holds.
+fn process_groups(primary: u32) -> Vec<u32> {
+    let mut list = vec![0 as libc::gid_t; 256];
+    // SAFETY: the list is valid for 256 entries.
+    let n = unsafe { libc::getgroups(list.len() as i32, list.as_mut_ptr()) };
+    let mut out = vec![primary];
+    if n > 0 {
+        for &g in &list[..n as usize] {
+            if !out.contains(&g) {
+                out.push(g);
+            }
+        }
+    }
+    out
 }

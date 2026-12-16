@@ -377,6 +377,9 @@ password login goes off). mypasswd changes your own."),
     ("adduser deluser", "adduser [--admin] NAME   |   deluser [--remove-home] NAME
 Create an account (home in /data/home/NAME; then passwd NAME) or remove one. --admin
 lets it use sudo."),
+    ("groupadd groupdel gpasswd usermod", "groupadd [-g GID] NAME   |   groupdel NAME   |   gpasswd -a|-d USER GROUP   |   usermod -aG GROUP[,GROUP] USER
+Make or remove a group, and add a person to a group or take them out. A member has the
+group's rights (shared folders, devices) from the next login. groups [USER] and id show them."),
     ("login", "login
 Ask for a user and password on the console and start a shell. Records the session for
 who and last."),
@@ -598,7 +601,7 @@ mod tests {
             "service", "moolux", "wifi", "netctl", "ip", "route", "firewall", "box", "desk", "sound", "timezone", "sudo", "su",
             "awk", "expr", "bc", "mktemp", "timeout", "nohup", "pgrep", "pkill", "watch", "cmp", "comm", "file", "vi", "zip",
             "unzip", "xz", "unxz", "bzip2", "bunzip2", "scp", "sftp", "swap", "zram", "lsblk", "blkid", "lsusb", "lspci", "who",
-            "w", "last", "hwclock", "logger", "ssh", "passwd", "ping",
+            "w", "last", "hwclock", "logger", "ssh", "passwd", "ping", "groupadd", "gpasswd",
         ];
         for n in names {
             assert!(page(n).is_some(), "no page for {}", n);

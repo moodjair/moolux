@@ -161,10 +161,12 @@ impl Entry {
             });
         }
         if uid != 0 {
+            // Read here: between fork and exec only async-signal-safe calls are allowed.
+            let groups = groups_of(uid, gid, &fs::read_to_string("/etc/passwd").unwrap_or_default(), &fs::read_to_string("/etc/group").unwrap_or_default());
             // SAFETY: only async-signal-safe calls between fork and exec.
             unsafe {
                 cmd.pre_exec(move || {
-                    if libc::setgroups(0, std::ptr::null()) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
+                    if libc::setgroups(groups.len(), groups.as_ptr()) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
                         return Err(std::io::Error::last_os_error());
                     }
                     Ok(())
@@ -394,4 +396,42 @@ pub fn run() -> Result<(), String> {
         e.signal(libc::SIGKILL);
     }
     Ok(())
+}
+
+/// The groups of the account `uid`: its own, then those whose member list names it (the
+/// same rule as moolux-users' groups, kept here so that svcd stays small).
+fn groups_of(uid: u32, gid: u32, passwd: &str, group: &str) -> Vec<libc::gid_t> {
+    let name = passwd.lines().find_map(|l| {
+        let c: Vec<&str> = l.split(':').collect();
+        (c.len() >= 3 && c[2].parse() == Ok(uid)).then(|| c[0])
+    });
+    let mut list = vec![gid];
+    if let Some(name) = name {
+        for l in group.lines() {
+            let c: Vec<&str> = l.split(':').collect();
+            if c.len() >= 4 && c[3].split(',').any(|m| m == name) {
+                if let Ok(g) = c[2].parse::<u32>() {
+                    if !list.contains(&g) {
+                        list.push(g);
+                    }
+                }
+            }
+        }
+    }
+    list
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::groups_of;
+
+    #[test]
+    fn a_service_user_gets_the_groups_it_is_a_member_of() {
+        let passwd = "root:x:0:0::/root:/bin/sh\nbudi:x:1000:1000::/data/home/budi:/bin/sh\n";
+        let group = "root:x:0:\naudio:x:29:budi\ndev:x:1001:other,budi\nops:x:1002:other\nown:x:1000:budi\n";
+        assert_eq!(groups_of(1000, 1000, passwd, group), [1000, 29, 1001]);
+        // An account that is not listed has its own group only.
+        assert_eq!(groups_of(4242, 4242, passwd, group), [4242]);
+        assert_eq!(groups_of(1000, 1000, "", ""), [1000]);
+    }
 }

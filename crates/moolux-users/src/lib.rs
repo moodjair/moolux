@@ -12,6 +12,8 @@ use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 
 /// Login records for `who`, `w` and `last`.
 pub mod sessions;
+/// `/etc/group`: groups and their members.
+pub mod groups;
 
 const PASSWD: &str = "/etc/passwd";
 const HOMES: &str = "/data/home";
@@ -317,7 +319,9 @@ fn remove_in(files: &Files, name: &str, purge: bool) -> Result<(), String> {
 }
 
 pub fn remove(name: &str, purge: bool) -> Result<(), String> {
-    remove_in(&Files::system(), name, purge)
+    remove_in(&Files::system(), name, purge)?;
+    groups::forget(name);
+    Ok(())
 }
 
 /// Accounts that may use `sudo`, one name per line.

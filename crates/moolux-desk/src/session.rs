@@ -81,10 +81,11 @@ impl Session {
             c.env("DESK_UID", u.uid.to_string()).env("DESK_GID", u.gid.to_string());
         } else if u.uid != 0 {
             let (uid, gid) = (u.uid, u.gid);
+            let groups = moolux_users::groups::supplementary(u);
             // SAFETY: only async-signal-safe calls between fork and exec.
             unsafe {
                 c.pre_exec(move || {
-                    if libc::setgroups(0, std::ptr::null()) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
+                    if libc::setgroups(groups.len(), groups.as_ptr()) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
                         return Err(std::io::Error::last_os_error());
                     }
                     Ok(())
