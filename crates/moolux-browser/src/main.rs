@@ -182,7 +182,9 @@ impl WebViewDelegate for Delegate {
         if adblock::is_blocked_host(load.request.url.host_str()) {
             // The request's address type is Servo's own; the answer wants a `url::Url`.
             if let Ok(url) = Url::parse(load.request.url.as_str()) {
-                load.intercept(WebResourceResponse::new(url)).cancel();
+                // Answered with nothing rather than cancelled: a cancelled frame never counts
+                // as loaded, and the page would spin for ever.
+                load.intercept(WebResourceResponse::new(url)).finish();
                 self.shared.changed.set(true);
             }
         }
