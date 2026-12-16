@@ -71,6 +71,7 @@ pub struct Extra {
     pub quick: super::quick::Quick,
     pub portal: super::portal::Portal,
     pub update: super::updatenote::UpdateNote,
+    pub battery: super::battery::Battery,
     pub clock: super::clocktools::ClockTools,
     pub privacy: super::privacy::Privacy,
     pub shortcuts: Vec<crate::shortcuts::Shortcut>,

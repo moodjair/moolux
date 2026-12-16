@@ -561,3 +561,7 @@ Tanpa `KERNEL_FLAVOR=lts` hasilnya ISO untuk VM (`-vm.iso`).
 ## Bug reports
 
 `moolux diag` writes `/tmp/moolux-diag-TIME.txt` (or the file you name; `--stdout` prints it): version, CPU, memory, `moolux doctor`, devices, disks, addresses, routes, kernel messages and logs. MAC addresses keep only the maker's part (also inside IPv6 addresses made from them), public IPs are cut, the computer's name and user names are replaced, and any line that looks like a password, key or Wi-Fi name is dropped. Read the file before you attach it to an issue.
+
+## Battery
+
+Settings → Battery: sleep after 10, 20 or 30 minutes left alone while on the battery (never by default; it counts keyboard, mouse and touch, so a film played without touching anything would sleep), the level that warns (10–30 %, 15 % by default), and what happens at 5 % unless the charger is plugged in within 30 seconds: sleep (default), shut down, or only warn. Sleeping locks the screen first. A computer without a battery, or on the mains, is left alone.

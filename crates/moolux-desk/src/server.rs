@@ -31,6 +31,7 @@ mod quick;
 mod keyleds;
 pub use keyleds::has_keyboard_light;
 mod privacy;
+mod battery;
 mod updatenote;
 mod clocktools;
 mod record;
@@ -3478,6 +3479,10 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             }
             state.battery = panel::battery();
             state.bluetooth = panel::bluetooth();
+            {
+                let home = state.session.as_ref().map(|s| s.user.home.clone());
+                state.battery_tick(&|key| setting(home.as_deref(), key).unwrap_or_default());
+            }
             for note in warnings.news(state.session.is_some() && !state.screen_locked, matches!(state.link, panel::Link::Wifi | panel::Link::Wired)) {
                 state.notify(note);
             }

@@ -87,7 +87,7 @@ pub fn startup_toggled(value: &str, name: &str) -> String {
     list.join(",")
 }
 
-const PAGES: [&str; 18] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Printers", "Update", "Backup", "Power", "Remote", "Web", "Touchpad", "Startup", "Shortcuts", "Web Apps"];
+const PAGES: [&str; 19] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Printers", "Update", "Backup", "Power", "Battery", "Remote", "Web", "Touchpad", "Startup", "Shortcuts", "Web Apps"];
 /// For everybody; each user's own choice is in `~/.desk.conf`.
 pub const CONFIG: &str = "/etc/desk.conf";
 pub const BACKGROUNDS: [(&str, u32); 5] = [("Mint", 0x1f2b24), ("Blue", 0x1d2b3a), ("Purple", 0x2c2140), ("Grey", 0x2a2a2a), ("Red", 0x3a1d22)];
@@ -540,7 +540,7 @@ impl Settings {
                 self.shortcuts = crate::shortcuts::parse(&read_setting("shortcuts").unwrap_or_default());
                 Vec::new()
             }
-            "Touchpad" => {
+            "Touchpad" | "Battery" => {
                 self.pad = fs::read_to_string(format!("{}/.desk.conf", std::env::var("HOME").unwrap_or_default())).unwrap_or_default();
                 Vec::new()
             }
@@ -639,6 +639,26 @@ impl Settings {
                     let at = on.contains(&name);
                     button(&mut out, LEFT, 40 + i as i32 * 34, 260, &format!("{} {}", if at { "[x]" } else { "[ ]" }, label), Do::Startup(name), if at { ui::ACCENT } else { ui::BUTTON });
                 }
+            }
+            "Battery" => {
+                let value = |key: &str| self.pad.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == key).map(|p| p.1));
+                let rows: [(&str, &str, &str, &[(&str, &str)]); 3] = [
+                    ("Sleep when left alone on the battery", "sleep_idle", "0", &[("Never", "0"), ("10 min", "10"), ("20 min", "20"), ("30 min", "30")]),
+                    ("Warn when the battery falls to", "battery_low", "15", &[("10%", "10"), ("15%", "15"), ("20%", "20"), ("30%", "30")]),
+                    ("At 5%, unless it is plugged in", "battery_critical_action", "suspend", &[("Sleep", "suspend"), ("Shut down", "shutdown"), ("Only warn", "warn")]),
+                ];
+                for (i, (label, key, usual, choices)) in rows.into_iter().enumerate() {
+                    let y = 16 + i as i32 * 70;
+                    text(&mut out, y, label.into());
+                    let now = value(key).unwrap_or(usual);
+                    for (k, &(name, v)) in choices.iter().enumerate() {
+                        button(&mut out, LEFT + k as i32 * 116, y + 24, 108, name, Do::Pad(key, v), if now == v { ui::ACCENT } else { ui::BUTTON });
+                    }
+                }
+                if crate::panel::battery().is_none() {
+                    text(&mut out, 240, "This computer has no battery: these settings do nothing.".into());
+                }
+                text(&mut out, 270, "Sleeping locks the screen first. Nothing happens on the mains.".into());
             }
             "Touchpad" => {
                 let value = |key: &str| self.pad.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == key).map(|p| p.1));

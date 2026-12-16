@@ -6,6 +6,7 @@ All notable changes to **MooLux OS** are documented in this file.
 
 ### Added
 - **IPv6 in the network tools:** `ping -6` (ICMPv6), `nslookup` asks for A and AAAA (`-type=`, optional server), `nc -6`, and `telnet`/`http` take IPv6 addresses (`[::1]:80`).
+- **Battery:** a warning when it runs low, sleep or shut down when nearly empty, and sleep when left alone on the battery (Settings → Battery).
 - **Log rotation:** `svcd` compresses every `/var/log/*.log` over 1 MiB into `NAME.log.1.gz` (4 copies, deleted after 30 days).
 - `moolux diag`: one text file for a bug report, with MAC and public IP addresses, passwords, Wi-Fi names and the computer's name removed.
 - `kernel.lock` pins the Alpine kernel and firmware; `scripts/bump-kernel.sh` moves it after the tests.
