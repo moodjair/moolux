@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use crate::{image, procs};
+use crate::{image, procs, seccomp};
 
 const CGROUP: &str = "/sys/fs/cgroup";
 /// chown, dac_override, fowner, fsetid, kill, setgid, setuid, setpcap,
@@ -24,6 +24,12 @@ struct Options {
     volumes: Vec<(String, String)>,
     dir: Option<String>,
     detach: bool,
+    /// The root filesystem cannot be written (volumes and tmpfs mounts can).
+    read_only: bool,
+    tmpfs: Vec<String>,
+    /// No network but the loopback.
+    no_network: bool,
+    no_seccomp: bool,
     name: String,
     command: Vec<String>,
 }
@@ -72,6 +78,23 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 o.volumes.push((host.into(), inside.into()));
             }
             "--dir" => o.dir = Some(value()?.clone()),
+            "--read-only" => o.read_only = true,
+            "--tmpfs" => {
+                let v = value()?;
+                if !v.starts_with('/') || v.contains("..") {
+                    return Err(bad(v));
+                }
+                o.tmpfs.push(v.clone());
+            }
+            "--net" => {
+                let v = value()?;
+                o.no_network = match v.as_str() {
+                    "none" => true,
+                    "host" => false,
+                    _ => return Err(bad(v)),
+                };
+            }
+            "--no-seccomp" => o.no_seccomp = true,
             "-d" | "--detach" => o.detach = true,
             flag if flag.starts_with('-') => return Err(format!("unknown option {}", flag)),
             name => {
@@ -203,6 +226,27 @@ fn enter(o: &Options, root: &Path) -> Result<(), String> {
         mount(host, &target, "", libc::MS_BIND | libc::MS_REC, "")?;
     }
 
+    // Writable scratch space for a read-only root: asked for, and /tmp and /run when present.
+    let mut scratch = o.tmpfs.clone();
+    if o.read_only {
+        for dir in ["/tmp", "/run"] {
+            let at = root.join(dir.trim_start_matches('/'));
+            if fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir()) && !scratch.iter().any(|t| t == dir) {
+                scratch.push(dir.into());
+            }
+        }
+    }
+    for dir in &scratch {
+        let target = inside(root, dir)?;
+        mount("tmpfs", &target, "tmpfs", libc::MS_NOSUID | libc::MS_NODEV, "mode=1777")?;
+    }
+    if o.read_only {
+        read_only(root)?;
+    }
+    if o.no_network {
+        loopback_up()?;
+    }
+
     // The initramfs cannot be pivoted away from, so move the new root over it.
     std::env::set_current_dir(root).map_err(|e| e.to_string())?;
     mount(".", Path::new("/"), "", libc::MS_MOVE, "")?;
@@ -210,7 +254,34 @@ fn enter(o: &Options, root: &Path) -> Result<(), String> {
     std::env::set_current_dir("/").map_err(|e| e.to_string())?;
     // SAFETY: valid pointer and length.
     unsafe { libc::sethostname(o.name.as_ptr().cast(), o.name.len()) };
-    drop_capabilities()
+    drop_capabilities()?;
+    if o.no_seccomp {
+        Ok(())
+    } else {
+        seccomp::install()
+    }
+}
+
+/// A network namespace of its own starts with `lo` down.
+fn loopback_up() -> Result<(), String> {
+    // SAFETY: a plain datagram socket, closed below; the request structure is zeroed first.
+    unsafe {
+        let fd = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
+        if fd < 0 {
+            return Err(format!("socket: {}", io::Error::last_os_error()));
+        }
+        let mut request: libc::ifreq = std::mem::zeroed();
+        for (i, b) in b"lo".iter().enumerate() {
+            request.ifr_name[i] = *b as libc::c_char;
+        }
+        let mut result = libc::ioctl(fd, libc::SIOCGIFFLAGS as _, &mut request);
+        if result == 0 {
+            request.ifr_ifru.ifru_flags |= (libc::IFF_UP | libc::IFF_RUNNING) as libc::c_short;
+            result = libc::ioctl(fd, libc::SIOCSIFFLAGS as _, &mut request);
+        }
+        libc::close(fd);
+        check("loopback up", result)
+    }
 }
 
 fn drop_capabilities() -> Result<(), String> {
@@ -400,7 +471,10 @@ pub fn run(args: &[String]) -> Result<i32, String> {
         detach(&o.name)?;
     }
     let group = cgroup(&o)?;
-    let flags = libc::CLONE_NEWNS | libc::CLONE_NEWPID | libc::CLONE_NEWUTS | libc::CLONE_NEWIPC;
+    let mut flags = libc::CLONE_NEWNS | libc::CLONE_NEWPID | libc::CLONE_NEWUTS | libc::CLONE_NEWIPC;
+    if o.no_network {
+        flags |= libc::CLONE_NEWNET;
+    }
     // SAFETY: no other threads exist, so unshare and fork are safe here.
     let code = check("unshare", unsafe { libc::unshare(flags) }).and_then(|()| {
         // SAFETY: as above; the child only continues in this single thread.
@@ -446,5 +520,12 @@ mod tests {
         assert_eq!(parse(&args("web")).unwrap().command, ["/bin/sh"]);
         assert!(parse(&args("--volume /a:/b/../c web")).is_err());
         assert!(parse(&args("--bogus web")).is_err());
+        let o = parse(&args("--read-only --tmpfs /var/cache --net none --no-seccomp web")).unwrap();
+        assert!(o.read_only && o.no_network && o.no_seccomp);
+        assert_eq!(o.tmpfs, ["/var/cache"]);
+        assert!(!parse(&args("--net host web")).unwrap().no_network);
+        assert!(parse(&args("--net bridge web")).is_err());
+        assert!(parse(&args("--tmpfs ../x web")).is_err());
+        assert!(parse(&args("--tmpfs tmp web")).is_err());
     }
 }

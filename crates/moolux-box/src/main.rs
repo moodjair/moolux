@@ -1,12 +1,15 @@
 //! `box`: run programs from their own root filesystem, with resource limits.
 //!
-//! This isolates files and processes. It is NOT a security boundary against hostile
-//! code: containers run as root, share the host network, and have no seccomp filter.
+//! This isolates files, processes and (with `--net none`) the network, drops capabilities and
+//! refuses a list of dangerous system calls (seccomp). It is still a thin boundary: containers
+//! run as root with the host's user numbers (no user namespace), and share the kernel. Do not
+//! run hostile code in it.
 
 mod image;
 mod procs;
 mod pull;
 mod run;
+mod seccomp;
 
 const USAGE: &str = "usage:
   box import NAME FILE.tar[.gz] | -      create a container from a root filesystem
@@ -21,6 +24,10 @@ const USAGE: &str = "usage:
       --env K=V        may be repeated
       --volume HOST:INSIDE   make a host directory visible
       --dir DIR        working directory inside
+      --read-only      the root filesystem cannot be written (/tmp and /run stay writable)
+      --tmpfs PATH     a writable memory directory; may be repeated
+      --net none|host  no network but loopback, or the host's (default)
+      --no-seccomp     do not refuse dangerous system calls (for programs that need them)
 
 examples:
   box pull alpine                                   (once; or box import NAME FILE.tar.gz)

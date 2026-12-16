@@ -497,7 +497,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 ### 2. Storage & Security at Rest
 - **Tasks:**
   - [ ] **Encrypted `/data` partition (LUKS2 / `dm-crypt`):** Add optional disk encryption during `moolux install` with passphrase unlock prompt in `moolux-init` (console + graphical splash for GUI edition).
-  - [ ] **Container Isolation (`moolux-box`):**
+  - [~] 2026-12-16 *(Done: baseline seccomp filter (denylist of 33 calls, `clone` with namespace flags, x32 ABI killed, `clone3` answers ENOSYS; BPF checked by a mini interpreter in the tests and `Seccomp: 2` in QEMU), `--read-only` with `--tmpfs`, `--net none` (own network namespace, loopback up); QEMU `box` group 0 failures. Not done: user-namespace mapping of root (the image's file owners would need mapping), a private network namespace with veth and NAT (`--net private`).)* **Container Isolation (`moolux-box`):**
     - Add optional rootless / user-namespace mapping (`CLONE_NEWUSER`), private network namespace (`CLONE_NEWNET` + `veth` + NAT), read-only rootfs mode, and baseline seccomp profile so `box` becomes a real security boundary.
   - [ ] **Multi-user & Permissions Hygiene:**
     - Complete `/etc/group` + `groupadd`/`usermod`/`groups` support in `moolux-users` and `moolux-sh`.

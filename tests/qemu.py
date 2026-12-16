@@ -709,6 +709,12 @@ def box():
         check('own hostname and root', out.split()[:1] == ['kecil'] and 'data' not in out.split(), out)
         out = vm.run('box run kecil ps')
         check('only its own processes are visible', len(out.splitlines()) <= 4 and 'sshd' not in out, out)
+        out = vm.run('box run kecil /bin/sh -c "grep Seccomp: /proc/self/status"; box run --no-seccomp kecil /bin/sh -c "grep Seccomp: /proc/self/status"')
+        check('a container runs under a seccomp filter unless told not to', out.split() == ['Seccomp:', '2', 'Seccomp:', '0'], out)
+        out = vm.run("box run --read-only --tmpfs /tmp kecil /bin/sh -c 'echo x > /nope; echo w=$?; echo y > /tmp/ok; echo t=$?; cat /tmp/ok'")
+        check('--read-only keeps the root unwritable but tmpfs writable', 'w=1' in out and 't=0' in out and out.split()[-1] == 'y', out)
+        out = vm.run('box run --net none kecil /bin/sh -c "ls /sys/class/net"; echo ---; box run kecil /bin/sh -c "ls /sys/class/net"')
+        check('--net none leaves only the loopback', out.split('---')[0].split() == ['lo'] and 'eth0' in out.split('---')[1], out)
         out = vm.run('box run kecil /bin/sh -c "exit 7"; echo $?')
         check('exit status is passed on', out.split()[-1] == '7', out)
         out = vm.run('box run kecil /bin/sh -c "echo 1 > /proc/sys/vm/drop_caches && echo BOCOR;'

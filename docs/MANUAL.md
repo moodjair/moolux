@@ -185,7 +185,7 @@ box run web apk add --no-cache nginx
 service add web -- box run --memory 256M --cpus 2 --pids 100 web nginx -g 'daemon off;'
 ```
 
-`--env K=V`, `--volume /data/site:/srv` and `--dir` are also accepted. `box run -d NAME ...` runs in the background (output in `box logs NAME`); `box ps` lists what is running and `box stop NAME` stops it. `box` separates files and processes and limits resources. It is **not a security boundary against hostile code**: containers run as root, share the host network, and have no seccomp filter. `box pull` fetches only the Alpine base, not images from a registry, and `box` does not run Docker Compose.
+`--env K=V`, `--volume /data/site:/srv` and `--dir` are also accepted. `box run -d NAME ...` runs in the background (output in `box logs NAME`); `box ps` lists what is running and `box stop NAME` stops it. `--read-only` makes the root filesystem unwritable (`/tmp` and `/run` stay writable memory directories; `--tmpfs PATH` adds more), and `--net none` gives the container nothing but its own loopback. `box` separates files and processes, limits resources, drops most capabilities and refuses a list of dangerous system calls with a seccomp filter (loading modules, mount, reboot, the clock, bpf, new namespaces and more; `--no-seccomp` for a program that needs one of them). It is still **not a security boundary against hostile code**: containers run as root with the host's user numbers (no user namespace), share the kernel, and by default the host network. `box pull` fetches only the Alpine base, not images from a registry, and `box` does not run Docker Compose.
 
 ---
 
