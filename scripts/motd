@@ -1,10 +1,10 @@
-Perintah yang sering dipakai (ketik `help` untuk daftar lengkap):
+Common commands (type `help` for the full list):
 
-  Berkas     ll  cd  cp  mv  rm  mkdir  grep  find        nano berkas   mc (file manager)
-  Sistem     top  free  df -h  ps  dmesg                  poweroff  reboot
-  Jaringan   ifconfig  ip addr  ping  netctl help         ssh user@host
-  WiFi       wifi (pilih jaringan dari layar)             wifi status
+  Files      ll  cd  cp  mv  rm  mkdir  grep  find        nano file     mc (file manager)
+  System     top  free  df -h  ps  dmesg                  poweroff  reboot
+  Network    ifconfig  ip addr  ping  netctl help         ssh user@host
+  WiFi       wifi (pick a network on screen)              wifi status
   Server     service list     box list     firewall status
-  Keamanan   passwd (kunci console & SSH)                 firewall on
-  Disk       moolux usb-data (data permanen di USB)      moolux install /dev/sdX
+  Security   passwd (locks console & SSH)                 firewall on
+  Disk       moolux usb-data (keep data on the USB)       moolux install /dev/sdX
   Dev        moolux dev install (python, git, node)      moolux dev claude / agy

@@ -65,7 +65,7 @@ class VM:
 
     def wait_boot(self, timeout=180):
         # Late kernel messages follow the first prompt, so wait for a pause and ask again.
-        self.log = ANSI.sub('', self.term.read(timeout, until=r'Perintah yang sering', idle=3.0))
+        self.log = ANSI.sub('', self.term.read(timeout, until=r'Common commands', idle=3.0))
         return re.search(PROMPT, self.send('\r')) is not None
 
     def send(self, text, timeout=15, until=PROMPT):

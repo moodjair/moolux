@@ -101,6 +101,7 @@ cp "$ROOT_DIR/scripts/sysctl.conf" "$ROOTFS_DIR/etc/sysctl.conf"
 mkdir -p "$ROOTFS_DIR/etc/moolux"
 cp "$ROOT_DIR/scripts/swap.conf" "$ROOTFS_DIR/etc/moolux/swap.conf"
 cp "$ROOT_DIR/scripts/motd" "$ROOTFS_DIR/etc/motd"
+cp "$ROOT_DIR/scripts/motd.id" "$ROOTFS_DIR/etc/motd.id"
 cp "$ROOT_DIR/scripts/profile" "$ROOTFS_DIR/etc/profile"
 
 # Standard Linux paths expected by #!/usr/bin/env scripts and agents (e.g. agy, claude).

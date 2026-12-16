@@ -144,7 +144,7 @@ def basic():
         raw = vm.keys('\r', 1.5)
         check('the prompt is coloured', '\x1b[1;32mroot@' in raw and '\x1b[1;34m' in raw, repr(raw))
         check('the login introduction is shown',
-              'Selamat datang' in vm.log and 'Perintah yang sering dipakai' in vm.log, vm.log[-2000:])
+              'Welcome to' in vm.log and 'Common commands' in vm.log, vm.log[-2000:])
         out = vm.run('ll /etc/motd; alias la')
         check('ll and la exist', '/etc/motd' in out and 'ls -A' in out, out)
         out = vm.run('ifconfig eth0')
@@ -935,9 +935,9 @@ def modified_initrd(files, executable=()):
 
 def booted(vm, timeout=240):
     """Wait for the console shell of an installed system (its menu boots by itself)."""
-    out = vm.term.read(timeout, until=r'Perintah yang sering', idle=3.0)
+    out = vm.term.read(timeout, until=r'Common commands', idle=3.0)
     vm.log += ANSI.sub('', out)
-    return 'Perintah yang sering' in ANSI.sub('', out)
+    return 'Common commands' in ANSI.sub('', out)
 
 
 def identity_on(image):
@@ -1555,8 +1555,8 @@ def datadisk():
         vm = VM(boot=[], extra=disks)
         try:
             # With a second account the console asks who is there.
-            seen = ANSI.sub('', vm.term.read(240, until=r'moolux login:|Perintah yang sering', idle=3.0))
-            if not check('boots from the system disk', 'moolux login:' in seen or 'Perintah yang sering' in seen, seen):
+            seen = ANSI.sub('', vm.term.read(240, until=r'moolux login:|Common commands', idle=3.0))
+            if not check('boots from the system disk', 'moolux login:' in seen or 'Common commands' in seen, seen):
                 return ''
             vm.send('root\r' if 'moolux login:' in seen else '\r')
             out = vm.run(command, 60)

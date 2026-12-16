@@ -41,6 +41,14 @@ pub struct Candidate {
     pub blocked: Option<String>,
 }
 
+/// Whether the disk seems to hold Windows (its partitions are NTFS, BitLocker or named so).
+pub fn holds_windows(contents: &[String]) -> bool {
+    contents.iter().any(|c| {
+        let c = c.to_ascii_lowercase();
+        c.contains("ntfs") || c.contains("bitlocker") || c.contains("windows")
+    })
+}
+
 /// The ISO 9660 signature at 32769: the disk the live system itself was started from.
 fn is_install_media(device: &str) -> bool {
     let read = || -> std::io::Result<[u8; 5]> {
@@ -255,6 +263,8 @@ impl Installer {
                 text(&mut out, 16, "Where should MooLux be installed?", ui::TEXT);
                 if self.alongside {
                     text(&mut out, 38, "MooLux is added in the free space; what is on the disk is kept.", ui::NOTE);
+                } else if self.disk().is_some_and(|d| holds_windows(&d.contents)) {
+                    text(&mut out, 38, "WINDOWS is on this disk and will be DELETED. To keep it, tick 'alongside'.", ui::WARN);
                 } else {
                     text(&mut out, 38, "EVERYTHING on the disk you choose will be ERASED.", ui::WARN);
                 }
@@ -328,7 +338,8 @@ impl Installer {
                         }
                     }
                 } else {
-                    text(&mut out, 126, &format!("ALL DATA ON {} WILL BE ERASED and cannot be recovered.", name.to_uppercase()), ui::WARN);
+                    let warning = if d.is_some_and(|d| holds_windows(&d.contents)) { format!("WINDOWS AND ALL FILES ON {} WILL BE DELETED for good.", name.to_uppercase()) } else { format!("ALL DATA ON {} WILL BE ERASED and cannot be recovered.", name.to_uppercase()) };
+                    text(&mut out, 126, &warning, ui::WARN);
                     if let Some(d) = d {
                         for (k, c) in d.contents.iter().take(4).enumerate() {
                             text(&mut out, 148 + k as i32 * 18, &format!("   lost: {}", c), ui::NOTE);
@@ -595,6 +606,15 @@ mod tests {
             parts: vec![Part { name: format!("{}1", name), bytes: 1_000_000_000, label: "Windows".into(), fs: "ntfs".into(), mounted_at: mounted.into(), usage: None }],
             system: false,
         }
+    }
+
+    #[test]
+    fn windows_on_a_disk_is_noticed() {
+        let has = |c: &str| holds_windows(&[c.to_string()]);
+        assert!(has("sda1 1.0 GB (Windows, ntfs)"));
+        assert!(has("nvme0n1p3 200 GB (BitLocker)"));
+        assert!(!has("sda1 1.0 GB (data, ext4)"));
+        assert!(!holds_windows(&[]));
     }
 
     #[test]

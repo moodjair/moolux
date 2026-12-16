@@ -53,6 +53,8 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("start.try.hint", "Nothing is changed on the computer's disks.", "Tidak ada yang diubah pada disk komputer."),
     ("start.install.hint", "Opens the guided installer.", "Membuka pemasang terpandu."),
     ("start.done", "Start using MooLux", "Mulai memakai MooLux"),
+    ("start.browser", "Get a full web browser", "Pasang peramban lengkap"),
+    ("start.browser.hint", "Opens Software: Chromium and other add-ons.", "Membuka Software: Chromium dan tambahan lain."),
     ("nav.next", "Next", "Lanjut"),
     ("nav.back", "Back", "Kembali"),
 ];

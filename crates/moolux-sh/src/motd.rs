@@ -35,26 +35,51 @@ fn addresses() -> Vec<String> {
     out
 }
 
+/// Indonesian when asked for: `LANG=id...`, or the desktop's choice (`lang=id` in ~/.desk.conf).
+fn indonesian(lang: Option<&str>, desktop: &str) -> bool {
+    match lang.filter(|l| !l.is_empty() && !l.starts_with('C') && *l != "POSIX") {
+        Some(l) => l.starts_with("id"),
+        None => desktop.lines().any(|l| l.trim() == "lang=id"),
+    }
+}
+
 pub fn show() {
-    let Ok(text) = fs::read_to_string("/etc/motd") else {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
+    let desktop = fs::read_to_string(format!("{}/.desk.conf", home)).unwrap_or_default();
+    let id = indonesian(std::env::var("LANG").ok().as_deref(), &desktop);
+    let file = if id { "/etc/motd.id" } else { "/etc/motd" };
+    let Ok(text) = fs::read_to_string(file) else {
         return;
     };
     let release = rustix::system::uname().release().to_string_lossy().into_owned();
-    println!("\n\x1b[1;32mSelamat datang di MooLux OS\x1b[0m (Linux {})\n", release);
+    println!("\n\x1b[1;32m{} MooLux OS\x1b[0m (Linux {})\n", if id { "Selamat datang di" } else { "Welcome to" }, release);
     let network = addresses();
     println!(
         "  IP       : {}",
-        if network.is_empty() { "belum ada".into() } else { network.join(", ") }
+        if network.is_empty() { if id { "belum ada".into() } else { "none yet".into() } } else { network.join(", ") }
     );
     let persistent = fs::read_to_string("/proc/mounts")
         .is_ok_and(|m| m.lines().any(|l| l.split(' ').nth(1) == Some("/data")));
-    println!(
-        "  Simpanan : {}\n",
-        if persistent {
-            "permanen (/data, /etc, /root)"
-        } else {
-            "\x1b[33mhanya RAM, hilang saat reboot\x1b[0m"
-        }
-    );
+    let storage = match (persistent, id) {
+        (true, true) => "permanen (/data, /etc, /root)",
+        (true, false) => "persistent (/data, /etc, /root)",
+        (false, true) => "\x1b[33mhanya RAM, hilang saat reboot\x1b[0m",
+        (false, false) => "\x1b[33mRAM only, lost at reboot\x1b[0m",
+    };
+    println!("  {} : {}\n", if id { "Simpanan" } else { "Storage " }, storage);
     println!("{}", text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::indonesian;
+
+    #[test]
+    fn english_unless_indonesian_is_asked_for() {
+        assert!(!indonesian(None, ""));
+        assert!(!indonesian(Some("C.UTF-8"), ""));
+        assert!(!indonesian(Some("en_US.UTF-8"), "lang=id"));
+        assert!(indonesian(Some("id_ID.UTF-8"), ""));
+        assert!(indonesian(None, "theme=dark\nlang=id\n"));
+    }
 }
