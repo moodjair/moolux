@@ -18,8 +18,9 @@ libc = { workspace = true }
 md4 = "0.10"
 p256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging"] }
 rustls-pki-types = { workspace = true }
+rustls-rustcrypto = { workspace = true }
 webpki = { package = "rustls-webpki", version = "0.103" }
 sha1 = { workspace = true }
 sha2 = { workspace = true }

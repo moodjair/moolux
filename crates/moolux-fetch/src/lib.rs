@@ -93,7 +93,7 @@ impl ServerCertVerifier for AcceptAny {
 }
 
 fn tls_config(verify: bool, tls12_only: bool) -> Result<Arc<ClientConfig>, String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls_rustcrypto::provider());
     let versions: &[&'static rustls::SupportedProtocolVersion] =
         if tls12_only { &[&rustls::version::TLS12] } else { rustls::ALL_VERSIONS };
     let builder = ClientConfig::builder_with_provider(provider.clone())
