@@ -4,6 +4,9 @@ All notable changes to **MooLux OS** are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- The desktop toolkit is its own crate (`moolux-ui`); the compositor, Files and the shell are split into smaller files.
+
 ### Added
 - `moolux pkg search` and `pkg upgrade`; the programs of `moolux pkg` can be installed and removed from MooLux Web, also on a server without a desktop.
 - **Folder install with updates:** `moolux frugal setup` puts the system in a folder of another Linux's ext4 partition with two slots, trial boot and rollback.

@@ -358,10 +358,11 @@
   - *Verify:* `cargo test -p moolux-os -p moolux-desk -p moolux-web --target x86_64-unknown-linux-musl`.
   - 2026-12-17: the signed downloadable list, `check`/`update` and the store (with search box) already existed; added `pkg search`/`upgrade` and the programs in MooLux Web. The list format stays `pkg.list`+`.sig` (no `index.toml`): changing it would cut off installed systems.
 
-- [ ] **[REC-08] Pecah File Monolitik & Ekstrak Crate Internal `moolux-ui` (`moolux-desk`, `moolux-sh`)**
+- [x] **[REC-08] Pecah File Monolitik & Ekstrak Crate Internal `moolux-ui` (`moolux-desk`, `moolux-sh`)**
   - *(Assigned by Antigravity 2026-12-17)* Beberapa file inti sudah sangat besar (`moolux-desk/src/server.rs`, `moolux-sh/src/shell.rs`, `moolux-desk/src/files.rs`).
   - Ekstrak komponen bersama (`canvas`, `ui`, `theme`, `app`, widget) ke crate `moolux-ui` dan pecah file raksasa menjadi submodul terfokus untuk mempercepat kompilasi inkremental, mengurangi konflik antar-branch, dan mempermudah pembuatan aplikasi GUI native baru.
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` dan `./tests/run.sh`.
+  - 2026-12-17: `crates/moolux-ui` extracted; `server.rs` 3646 → 1180, `files.rs` 2838 → 830, `shell.rs` 3198 → 1930 lines (moves only). Unit test counts unchanged. Still large: `impl Shell` (the executor).
 
 - [ ] **[Q-62] NUC Field Test Round 1 (dual-boot folder install, `moolux.persist=<dev>:/subdir`): Windows Resize, Clock Font, Light Theme, Chrome Downloads, ArtCraft/PDFCraft (`moolux-desk`)**
   - *Reported from a NUC test (2026-12-15). Core OS is musl, but every add-on (Chromium, ArtCraft, VLC, Firefox, ...) already runs on a Debian glibc overlay (`apps.rs`), so glibc is NOT the cause of slowness; see the analysis in the Q-62h item.*
