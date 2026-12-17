@@ -48,12 +48,12 @@ impl State {
             return;
         }
         if let Some(r) = self.resize.clone() {
-            if let Some(i) = self.windows.iter().position(|w| w.surface == r.surface) {
+            if self.windows.iter().any(|w| w.surface == r.surface) {
                 let (dx, dy) = (x - r.from.0, y - r.from.1);
                 let size = touch::resized(r.edges, r.start, dx, dy, (MIN_W, MIN_H), self.floor(), self.min_y());
                 if size != r.asked {
                     self.resize = Some(Resize { asked: size, ..r });
-                    self.ask_size(i, size.0, size.1);
+                    self.send_resize(false);
                 }
             }
             return;
@@ -147,6 +147,8 @@ impl State {
             }
             self.drag = None;
             self.tear = None;
+            // The last size wanted is sent, even if it is not a frame since the one before.
+            self.send_resize(true);
             if let Some(r) = self.resize.take() {
                 self.settle = Some((r, Instant::now()));
             }
@@ -285,7 +287,7 @@ impl State {
             self.raise(i);
             let w = &self.windows[self.windows.len() - 1];
             let (ww, wh) = Self::size_of(&w.surface);
-            self.resize = Some(Resize { surface: w.surface.clone(), edges, from: (x, y), start: (w.x, w.y, ww, wh), asked: (ww, wh) });
+            self.resize = Some(Resize { surface: w.surface.clone(), edges, from: (x, y), start: (w.x, w.y, ww, wh), asked: (ww, wh), sent: (ww, wh), sent_at: Instant::now() });
             return;
         }
         let Some((i, title)) = self.window_at(x, y) else {

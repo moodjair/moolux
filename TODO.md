@@ -801,8 +801,9 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [ ] **[REC-24] Cache Backdrop Glass/Blur & 9-Slice Shadow Texture (`moolux-desk/src/canvas.rs`, `server.rs`)**
   - Pre-render bayangan sudut/tepi jendela sebagai tekstur 9-slice sekali saat startup dan cache hasil blur backdrop panel/dock (hanya dihitung ulang saat wallpaper berubah atau ada jendela bergerak di belakang panel) agar redraw kecil tidak menghitung ulang `blur()`/`shadow()` dari nol.
   - 2026-12-17: blur wallpaper sudah di-cache (`wallpaper.rs`, `frost`) dan bayangan 0,24 ms; 9-slice belum perlu.
-- [ ] **[REC-25] VSync Frame Coalescing & Interactive Resize Throttling (`moolux-desk/src/server.rs`, `output.rs`)**
+- [x] **[REC-25] VSync Frame Coalescing & Interactive Resize Throttling (`moolux-desk/src/server.rs`, `output.rs`)**
   - Gabungkan (`coalesce`) permintaan `xdg_toplevel::configure` dan commit buffer klien maksimal 1× per VBlank (60 Hz / 16.6 ms) sehingga resize jendela (Chrome/PDFCraft) tetap mulus tanpa mengirim puluhan configure per detik yang membakar CPU.
+  - 2026-12-17: selesai. Selama resize, jendela hanya diminta ukuran baru sekali per frame (16 ms; ukuran terakhir selalu dikirim saat tombol dilepas), dan baris log `desk: asking window ...` per permintaan dihapus (membuat `desk.log` 500 KB di NUC).
 - [ ] **[REC-26] Hardware Video Decode (VA-API) Lengkap di Runtime Chrome/Add-on (`chromium.rs`, `apps.rs`)**
   - Sertakan driver `intel-media-va-driver` / `mesa-va-drivers` di runtime Debian/Chromium dan pastikan flag VA-API aktif saat `/dev/dri/renderD128` tersedia agar decoding video YouTube 1080p/4K, Google Meet, dan VLC ditangani blok hardware GPU Intel/AMD.
 - [x] **[REC-27] Parallel Early-Boot: Luncurkan Desktop Lebih Awal (`moolux-init`)**
@@ -812,6 +813,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
   - Aktifkan Multi-Gen LRU (`/sys/kernel/mm/lru_gen/enabled = y`) dan Transparent Huge Pages mode `madvise` saat boot agar multitasking berat (Chrome banyak tab + VS Code + PDFCraft) tetap responsif tanpa *micro-stutter*.
 - [ ] **[REC-29] Pre-Warm Overlay Add-on Saat Login (`moolux-desk/src/apps.rs`)**
   - Siapkan mount overlay read-only/merged untuk add-on Debian secara ringan di background sesaat setelah login sehingga klik pertama pada Chrome, VS Code, atau PDFCraft terbuka instan tanpa jeda mount awal.
+  - 2026-12-17: diukur di NUC: `modprobe overlay` instan (modul sudah dipakai untuk /etc dan /root) dan mount overlay hitungan milidetik; jeda klik pertama berasal dari pembacaan file aplikasi dari disk dingin, jadi pemanasan hanya berguna di flashdisk/HDD. Ukur dulu di flashdisk (cold `cat` file terbesar add-on) sebelum menambah proses latar.
 - [x] **[REC-30] Dynamic Accent Color dari Wallpaper (Ala Material You / COSMIC) (`moolux-desk/src/wallpaper.rs`, `theme.rs`)**
   - Tambahkan opsi **Accent: Auto (dari Wallpaper)** yang mengekstrak warna dominan harmonis dari wallpaper aktif (dengan jaminan kontras WCAG ≥ 4.5) untuk highlight taskbar, tombol, dan fokus jendela.
   - 2026-12-17: selesai. Appearance → Accent → Wallpaper (`accent=auto`). Kontras teks terang/gelap ≥ 3 (4,5 untuk keduanya sekaligus tidak mungkin di satu warna); wallpaper abu-abu memakai Mint.

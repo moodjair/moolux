@@ -168,7 +168,11 @@ struct Resize {
     edges: u8,
     from: (i32, i32),
     start: (i32, i32, i32, i32),
+    /// The size wanted now, the size last sent to the window and when: the window is asked
+    /// at most once a frame, however fast the pointer moves.
     asked: (i32, i32),
+    sent: (i32, i32),
+    sent_at: Instant,
 }
 
 #[derive(Default)]
@@ -498,6 +502,7 @@ impl State {
                 self.click_at(at, 0x111);
             }
         }
+        self.send_resize(false);
         self.follow_resize();
         self.osk_tick();
         self.desk_tick();
@@ -519,6 +524,7 @@ impl State {
         let wait = if self.leave_waits() { wait.min(100) } else { wait };
         let wait = if self.fade.is_some() { wait.min(16) } else if self.starting.is_some() { wait.min(120) } else { wait };
         let wait = if self.recording.is_some() { wait.min(100) } else { wait };
+        let wait = self.resize_wait().map_or(wait, |t| t.min(wait));
         let wait = if self.frames_due { wait.min(FRAME.saturating_sub(self.framed.elapsed()).as_millis() as i32 + 1) } else { wait };
         let wait = match self.osd {
             Some((_, since)) => wait.min(OSD_TIME.saturating_sub(since.elapsed()).as_millis() as i32 + 10),

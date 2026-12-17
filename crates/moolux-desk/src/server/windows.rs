@@ -91,8 +91,28 @@ impl State {
         }
     }
 
+    /// Ask the window being resized for the size wanted now, when it is a frame since the last
+    /// time (or `now`: the last size, at the end). Chrome and the like redraw everything for
+    /// each size they are given, so dozens a second would only keep the processor busy.
+    pub(super) fn send_resize(&mut self, now: bool) {
+        let Some(r) = self.resize.as_mut() else { return };
+        if r.asked == r.sent || !(now || r.sent_at.elapsed() >= super::FRAME) {
+            return;
+        }
+        (r.sent, r.sent_at) = (r.asked, Instant::now());
+        let (surface, (w, h)) = (r.surface.clone(), r.asked);
+        if let Some(i) = self.windows.iter().position(|win| win.surface == surface) {
+            self.ask_size(i, w, h);
+        }
+    }
+
+    /// How long until a size that is waiting is due, for the main loop's sleep.
+    pub(super) fn resize_wait(&self) -> Option<i32> {
+        let r = self.resize.as_ref().filter(|r| r.asked != r.sent)?;
+        Some(super::FRAME.saturating_sub(r.sent_at.elapsed()).as_millis() as i32 + 1)
+    }
+
     pub(super) fn ask_size(&mut self, i: usize, w: i32, h: i32) {
-        eprintln!("desk: asking window {} for {}x{} at {},{}", i, w, h, self.windows[i].x, self.windows[i].y);
         let serial = self.serial();
         let win = &self.windows[i];
         win.toplevel.configure(w, h, Vec::new());
