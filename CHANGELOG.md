@@ -10,6 +10,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - **Browser:** tab search from the address bar, and a QR code of the page to open it on a phone; `netctl qr TEXT`.
 
 ### Fixed
+- **Installer: no Windows warning** for a disk whose Windows partitions were not mounted (the normal case). The file system is now read from the partition.
 - **Mouse in virtual machines:** an absolute mouse (VMware, QEMU) was taken for a touchscreen.
 - **Security: `tar -x` could write outside the destination** through a symlink in the archive. It now refuses.
 - `tar` hard links are found under the destination, so installing the browser bundle works again.

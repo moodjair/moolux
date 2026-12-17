@@ -2,6 +2,7 @@
 //! Formatting runs `moolux disk format` as root, which refuses the system's own disks.
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
@@ -79,6 +80,30 @@ fn usage(at: &str) -> Option<(u64, u64)> {
     Some((total - s.f_bfree as u64 * s.f_frsize as u64, total))
 }
 
+/// The filesystem that the first 4 KiB of a partition show, for what is not mounted.
+fn sniff(head: &[u8]) -> Option<&'static str> {
+    let at = |offset: usize, magic: &[u8]| head.get(offset..offset + magic.len()) == Some(magic);
+    [
+        (3, &b"NTFS    "[..], "ntfs"),
+        (3, b"-FVE-FS-", "BitLocker"),
+        (3, b"EXFAT   ", "exfat"),
+        (82, b"FAT32   ", "vfat"),
+        (54, b"FAT1", "vfat"),
+        (1080, b"\x53\xef", "ext4"),
+        (0, b"LUKS\xba\xbe", "encrypted"),
+    ]
+    .into_iter()
+    .find(|(offset, magic, _)| at(*offset, magic))
+    .map(|(_, _, name)| name)
+}
+
+/// What an unmounted partition holds; only root can read it.
+fn probe(name: &str) -> Option<&'static str> {
+    let mut head = Vec::new();
+    fs::File::open(format!("/dev/{}", name)).ok()?.take(4096).read_to_end(&mut head).ok()?;
+    sniff(&head)
+}
+
 pub fn scan() -> Vec<Disk> {
     let mounts: Vec<(String, String, String)> = fs::read_to_string("/proc/mounts")
         .unwrap_or_default()
@@ -96,7 +121,7 @@ pub fn scan() -> Vec<Disk> {
             name: name.to_string(),
             bytes: sectors_to_bytes(&read(&sys.join("size"))),
             label,
-            fs: m.map_or(String::new(), |m| m.2.clone()),
+            fs: m.map_or_else(|| probe(name).unwrap_or_default().to_string(), |m| m.2.clone()),
             mounted_at: m.map_or(String::new(), |m| m.1.clone()),
             usage: m.and_then(|m| usage(&m.1)),
         }
@@ -542,6 +567,20 @@ impl App for Disks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unmounted_windows_partitions_are_recognised() {
+        let head = |offset: usize, magic: &[u8]| {
+            let mut h = vec![0u8; 4096];
+            h[offset..offset + magic.len()].copy_from_slice(magic);
+            h
+        };
+        assert_eq!(sniff(&head(3, b"NTFS    ")), Some("ntfs"));
+        assert_eq!(sniff(&head(3, b"-FVE-FS-")), Some("BitLocker"));
+        assert_eq!(sniff(&head(1080, b"\x53\xef")), Some("ext4"));
+        assert_eq!(sniff(&vec![0; 4096]), None);
+        assert_eq!(sniff(b"short"), None);
+    }
 
     #[test]
     fn sizes() {
