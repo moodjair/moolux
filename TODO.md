@@ -792,7 +792,8 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [ ] **[REC-20] Hotplug Multi-Monitor DRM Dinamis & Hardware Night Light (`Gamma LUT`) (`moolux-desk`)**
   - **Catatan 2026-12-17 (Claude):** monitor tambahan sudah otomatis ditampilkan (mirror) saat dicolok/dicabut; Night Light ada (filter software). Belum: hotplug monitor utama, profil per monitor, gamma LUT.
   - Tangani uevent hotplug DRM saat monitor HDMI/USB-C dipasang atau dicabut di tengah sesi tanpa restart compositor (dengan profil layout tersimpan per-monitor), dan tambahkan fitur Night Light berbasis hardware CRTC gamma LUT (nol beban CPU) dengan jadwal otomatis sore–pagi.
-- [ ] **[REC-22] Profile Kompilasi Khusus `opt-level = 3` untuk Crate Grafis (`Cargo.toml`)**
+- [x] **[REC-22] Profile Kompilasi Khusus `opt-level = 3` untuk Crate Grafis (`Cargo.toml`)**
+  - **2026-12-17 (Claude):** `opt-level = 3` untuk `moolux-ui` (tempat `canvas` sekarang), `moolux-desk`, `moolux-picture`. Full HD di server ini: blend 13,8 -> 1,3 ms, shadow 0,83 -> 0,24 ms, blur 41,8 -> 25,3 ms; `desk` +3,9 MB (+1,1 MB terkompresi).
   - Saat ini seluruh workspace memakai `opt-level = "z"` yang mengorbankan kecepatan loop pixel di compositor (`moolux-desk`) dan decoder gambar (`moolux-picture`). Tambahkan override `[profile.release.package.moolux-desk] opt-level = 3` dan `[profile.release.package.moolux-picture] opt-level = 3` agar compositing, blur, dan render teks jauh lebih cepat dengan tambahan ukuran initramfs minimal.
 - [ ] **[REC-23] Akselerasi SIMD (`SSE2` / `AVX2`) untuk `blit`, `alpha_blend`, `blur` & `shadow` (`moolux-desk/src/canvas.rs`)**
   - Proses alpha blending, frosted blur, dan bayangan jendela di `canvas.rs` masih skalar per pixel. Gunakan SIMD `SSE2` (baseline `x86_64`) dengan runtime dispatch `AVX2` (`is_x86_feature_detected!("avx2")`) untuk memproses 4–8 pixel sekaligus agar beban CPU `/bin/desk --boot` dan suhu laptop/NUC turun signifikan.
