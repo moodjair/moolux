@@ -286,7 +286,7 @@ def desktop():
         key('alt-f4')
 
         type_text('desk settings &\n', 4)  # window 3, its content at (156, 144)
-        click(220, 357)                    # Users
+        click(220, 310)                    # Users
         click(556, 252, 0.5)
         type_text('siti')
         click(556, 282, 0.5)
@@ -296,7 +296,7 @@ def desktop():
         screen('users')
         click(696, 312, 6)                 # Add user
         expect(vm, 'settings: add a user', 'grep -c ^siti: /etc/passwd; ls /etc/ssh', 'password.siti')
-        click(220, 389)                    # Timers
+        click(220, 336)                    # Timers
         click(556, 404, 0.5)
         type_text('gui')
         click(556, 434, 0.5)
@@ -695,7 +695,7 @@ def dragging():
 
         def log_out():
             key('meta_l', wait=3)
-            click(56, 751 - 2 * 28, 9)  # above Restart and Power off
+            click(26, 646, 9)  # the icon rail: Lock, Log out, Restart, Power off
 
         log_out()
         out = running('edit')
