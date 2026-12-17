@@ -23,6 +23,7 @@ const EVIOCGBIT_EV: u64 = 0x8004_4520;
 const EVIOCGBIT_KEY: u64 = 0x8060_4521;
 /// EVIOCGPROP: bit 1 (INPUT_PROP_DIRECT) is a screen that is touched where it shows.
 const EVIOCGPROP: u64 = 0x8004_4509;
+const BTN_LEFT: u16 = 0x110;
 const BTN_TOUCH: u16 = 0x14a;
 const BTN_TOOL_PEN: u16 = 0x140;
 const BTN_TOOL_FINGER: u16 = 0x145;
@@ -158,7 +159,8 @@ fn kind_of(file: &File) -> (Kind, bool) {
 }
 
 /// Told apart by INPUT_PROP_DIRECT (bit 1) and INPUT_PROP_POINTER (bit 0); else, absolute
-/// without relative motion, or with a "touched" key, is a finger, not a mouse.
+/// without relative motion, or with a "touched" key, is a finger, not a mouse. An absolute
+/// device with a mouse button and no "touched" key is the mouse of a virtual machine.
 fn classify(kinds: &[u8], keys: &[u8], props: &[u8]) -> Kind {
     let has = |bits: &[u8], n: u16| bits[n as usize / 8] & (1 << (n % 8)) != 0;
     let absolute = has(kinds, EV_ABS);
@@ -166,7 +168,7 @@ fn classify(kinds: &[u8], keys: &[u8], props: &[u8]) -> Kind {
         Kind::Screen
     } else if absolute && !has(keys, BTN_TOOL_PEN) && (has(keys, BTN_TOOL_FINGER) || (has(props, 0) && has(keys, BTN_TOUCH))) {
         Kind::Pad
-    } else if has(keys, BTN_TOUCH) || (absolute && !has(kinds, EV_REL)) {
+    } else if has(keys, BTN_TOUCH) || (absolute && !has(kinds, EV_REL) && !has(keys, BTN_LEFT)) {
         Kind::Screen
     } else {
         Kind::Other
@@ -302,6 +304,8 @@ mod tests {
         assert_eq!(kind(&[EV_KEY, EV_ABS], &[BTN_TOUCH, BTN_TOOL_FINGER], &[]), Kind::Pad);
         assert_eq!(kind(&[EV_KEY, EV_ABS], &[BTN_TOUCH, BTN_TOOL_FINGER], &[1]), Kind::Screen);
         assert_eq!(kind(&[EV_KEY, EV_REL, EV_ABS], &[0x110], &[]), Kind::Other);
+        // VMware's and QEMU's absolute mice.
+        assert_eq!(kind(&[EV_KEY, EV_ABS], &[0x110], &[]), Kind::Other);
         assert_eq!(kind(&[EV_KEY, EV_REL], &[0x110], &[0]), Kind::Other);
         assert_eq!(kind(&[EV_KEY, EV_ABS], &[BTN_TOUCH, BTN_TOOL_PEN], &[0]), Kind::Screen);
     }

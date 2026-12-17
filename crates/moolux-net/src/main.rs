@@ -10,6 +10,7 @@ mod mdns;
 mod netconf;
 mod nft;
 mod nl;
+mod qr;
 mod ntp;
 mod route;
 mod router;
@@ -187,6 +188,7 @@ async fn run_netlink(h: &Handle, cmd: &str, args: &[String]) -> Result<(), Strin
         "router" => router::run(h, args).await,
         "route" => route::run(h, args).await,
         "wg" => wg::run(h, args).await,
+        "qr" => wg::qr(args),
         "addr" => ip::run(h, &["addr".to_string()]).await,
         "init" | "apply" => netconf::apply_all(h).await,
         "save" => netconf::save(h).await,

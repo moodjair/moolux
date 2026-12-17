@@ -132,6 +132,19 @@ fn data_on(device: &str) -> Option<String> {
         .find(|d| is_data(d, 0))
 }
 
+/// Whether the boot sector is that of a Windows volume.
+fn windows_volume(head: &[u8]) -> bool {
+    matches!(head.get(3..11), Some(b"NTFS    " | b"-FVE-FS-"))
+}
+
+/// The first partition (or whole disk) of `device` with a Windows volume on it.
+fn windows_on(device: &str) -> Option<String> {
+    disk::block_devices()
+        .into_iter()
+        .filter(|d| d.strip_prefix(device).is_some_and(|r| r.trim_start_matches('p').chars().all(|c| c.is_ascii_digit())))
+        .find(|d| disk::read_at(d, 0, 11).is_some_and(|b| windows_volume(&b)))
+}
+
 fn confirmed(device: &str, size: u64) -> Result<bool, String> {
     let name = device.strip_prefix("/dev/").unwrap_or(device);
     let model = fs::read_to_string(format!("/sys/block/{}/device/model", name)).unwrap_or_default();
@@ -377,6 +390,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         } else if let Some(found) = data_on(data_disk.unwrap_or(device)) {
             println!("WARNING: {} holds MooLux data and it will be lost. To keep it, add --keep-data.", found);
         }
+        if let Some(found) = windows_on(device).or_else(|| data_disk.filter(|_| !keep).and_then(windows_on)) {
+            println!("WARNING: {} is a Windows volume. WINDOWS AND ALL FILES ON THAT DISK WILL BE DELETED. To keep it, stop now and add --alongside.", found);
+        }
         if !yes && !confirmed(device, size)? {
             return Err("cancelled; nothing was changed".into());
         }
@@ -478,6 +494,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_volumes_are_known_by_their_boot_sector() {
+        assert!(windows_volume(b"\xebR\x90NTFS    "));
+        assert!(windows_volume(b"\xebX\x90-FVE-FS-"));
+        assert!(!windows_volume(b"\xeb<\x90MSDOS5.0"));
+        assert!(!windows_volume(b"short"));
+    }
 
     #[test]
     fn computer_names() {

@@ -30,7 +30,7 @@ pub fn run(name: &str, args: &[String]) -> Option<Res> {
         "head" => head(args),
         "tail" => tail(args),
         "wc" => wc(args),
-        "sort" => sort(args),
+        "sort" => super::sort::sort(args),
         "uniq" => uniq(args),
         "cut" => cut(args),
         "tr" => tr(args),
@@ -941,35 +941,70 @@ fn count_flags(args: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// A count with GNU's suffixes: `b` 512, `K`, `M`, `G` in 1024s, `KB`, `MB`, `GB` in 1000s.
+fn parse_count(text: &str) -> Result<usize, String> {
+    let split = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
+    let factor: usize = match &text[split..] {
+        "" => 1,
+        "b" => 512,
+        "K" | "k" | "KiB" => 1 << 10,
+        "M" | "MiB" => 1 << 20,
+        "G" | "GiB" => 1 << 30,
+        "kB" | "KB" => 1000,
+        "MB" => 1_000_000,
+        "GB" => 1_000_000_000,
+        _ => return Err(format!("invalid number '{}'", text)),
+    };
+    let number: usize = text[..split].parse().map_err(|_| format!("invalid number '{}'", text))?;
+    Ok(number.saturating_mul(factor))
+}
+
 fn head(args: &[String]) -> Res {
-    let o = Opts::parse(&count_flags(args), "qv", "nc")?;
-    let parse = |v: &str| v.parse::<usize>().map_err(|_| format!("invalid number '{}'", v));
+    let args = super::longopts::expand("head", args);
+    let o = Opts::parse(&count_flags(&args), "qvz", "nc")?;
+    // `-N` means "all but the last N".
+    let parse = |v: &str| Ok::<_, String>((v.starts_with('-'), parse_count(v.trim_start_matches(['+', '-']))?));
     let bytes = o.value('c').map(parse).transpose()?;
-    let n = o.value('n').map(parse).transpose()?.unwrap_or(10);
-    let many = o.args.len() > 1;
+    let (all_but, n) = o.value('n').map(parse).transpose()?.unwrap_or((false, 10));
+    let headers = o.has('v') || (o.args.len() > 1 && !o.has('q'));
+    let end = if o.has('z') { 0 } else { b'\n' };
     let mut out = io::stdout().lock();
     let mut first = true;
     Ok(each_input("head", &o.args, |path, r| {
-        if many && !o.has('q') {
-            writeln!(out, "{}==> {} <==", if first { "" } else { "\n" }, path)?;
+        if headers {
+            let name = if path == "-" { "standard input" } else { path };
+            writeln!(out, "{}==> {} <==", if first { "" } else { "\n" }, name)?;
             first = false;
         }
         match bytes {
-            Some(b) => {
+            Some((false, b)) => {
                 io::copy(&mut r.take(b as u64), &mut out)?;
             }
+            Some((true, b)) => {
+                let data = read_all(r)?;
+                out.write_all(&data[..data.len().saturating_sub(b)])?;
+            }
             None => {
-                let mut line = Vec::new();
-                for _ in 0..n {
-                    line.clear();
-                    if r.read_until(b'\n', &mut line)? == 0 {
+                let mut held: VecDeque<Vec<u8>> = VecDeque::new();
+                let mut left = n;
+                while all_but || left > 0 {
+                    let mut line = Vec::new();
+                    if r.read_until(end, &mut line)? == 0 {
                         break;
                     }
-                    out.write_all(&line)?;
+                    if !all_but {
+                        out.write_all(&line)?;
+                        left -= 1;
+                        continue;
+                    }
+                    held.push_back(line);
+                    if held.len() > n {
+                        out.write_all(&held.pop_front().unwrap_or_default())?;
+                    }
                 }
             }
         }
-        Ok(())
+        out.flush()
     }))
 }
 
@@ -1004,19 +1039,23 @@ fn tail(args: &[String]) -> Res {
         .map_err(|_| format!("invalid number '{}'", raw))?;
     let bytes = o
         .value('c')
-        .map(|v| v.parse::<usize>().map_err(|_| format!("invalid number '{}'", v)))
+        .map(|v| Ok::<_, String>((v.starts_with('+'), parse_count(v.trim_start_matches(['+', '-']))?)))
         .transpose()?;
-    let many = o.args.len() > 1;
+    let headers = o.has('v') || (o.args.len() > 1 && !o.has('q'));
+    let many = o.args.len() > 1 || o.has('v');
     let mut out = io::stdout().lock();
     let mut first = true;
     let rc = each_input("tail", &o.args, |path, r| {
-        if many && !o.has('q') {
-            writeln!(out, "{}==> {} <==", if first { "" } else { "\n" }, path)?;
+        if headers {
+            let name = if path == "-" { "standard input" } else { path };
+            writeln!(out, "{}==> {} <==", if first { "" } else { "\n" }, name)?;
             first = false;
         }
-        if let Some(b) = bytes {
+        if let Some((from_start, b)) = bytes {
             let data = read_all(r)?;
-            out.write_all(&data[data.len().saturating_sub(b)..])?;
+            // `+N` starts at byte N.
+            let start = if from_start { b.saturating_sub(1).min(data.len()) } else { data.len().saturating_sub(b) };
+            out.write_all(&data[start..])?;
             return Ok(());
         }
         let mut ring: VecDeque<Vec<u8>> = VecDeque::new();
@@ -1179,72 +1218,6 @@ fn leading_number(s: &str) -> f64 {
         .find(|&(i, c)| !(c.is_ascii_digit() || c == '.' || (i == 0 && c == '-')))
         .map_or(s.len(), |(i, _)| i);
     s[..end].parse().unwrap_or(0.0)
-}
-
-fn sort(args: &[String]) -> Res {
-    let o = Opts::parse(args, "rnuf", "kto")?;
-    let sep = o.value('t').and_then(|s| s.chars().next());
-    let field: Option<usize> = o
-        .value('k')
-        .map(|k| {
-            k.split([',', '.'])
-                .next()
-                .unwrap_or("")
-                .parse()
-                .map_err(|_| format!("invalid key '{}'", k))
-        })
-        .transpose()?;
-    let mut all: Vec<String> = Vec::new();
-    let rc = each_input("sort", &o.args, |_, r| {
-        for l in lines(r) {
-            all.push(l?);
-        }
-        Ok(())
-    });
-    let key = |l: &str| -> String {
-        let k = match field {
-            Some(n) if n > 0 => match sep {
-                Some(c) => l.split(c).skip(n - 1).collect::<Vec<_>>().join(&c.to_string()),
-                None => l.split_whitespace().skip(n - 1).collect::<Vec<_>>().join(" "),
-            },
-            _ => l.to_string(),
-        };
-        if o.has('f') {
-            k.to_lowercase()
-        } else {
-            k
-        }
-    };
-    let cmp = |a: &String, b: &String| {
-        let (ka, kb) = (key(a), key(b));
-        if o.has('n') {
-            leading_number(&ka).total_cmp(&leading_number(&kb))
-        } else {
-            ka.cmp(&kb)
-        }
-    };
-    all.sort_by(|a, b| {
-        let mut ord = cmp(a, b);
-        if !o.has('u') {
-            ord = ord.then_with(|| a.cmp(b));
-        }
-        if o.has('r') {
-            ord.reverse()
-        } else {
-            ord
-        }
-    });
-    if o.has('u') {
-        all.dedup_by(|a, b| cmp(a, b).is_eq());
-    }
-    let mut out: Box<dyn Write> = match o.value('o') {
-        Some(p) => Box::new(fs::File::create(p).map_err(|e| format!("{}: {}", p, e))?),
-        None => Box::new(io::stdout()),
-    };
-    for l in all {
-        writeln!(out, "{}", l).map_err(|e| e.to_string())?;
-    }
-    Ok(rc)
 }
 
 fn uniq(args: &[String]) -> Res {

@@ -88,7 +88,12 @@ pub enum Kind {
     Address,
     Bookmark,
     History,
+    /// A tab that is already open; `url` is then `TAB` and its number.
+    Tab,
 }
+
+/// What an open tab is offered as, followed by its position.
+pub const TAB: &str = "moo-tab:";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Suggestion {
@@ -126,6 +131,20 @@ pub fn suggestions(typed: &str, engine: &str, bookmarks: &[(String, String)], hi
         out.push(Suggestion { kind, title: if title.is_empty() { url.clone() } else { title.clone() }, url: url.clone() });
     }
     out
+}
+
+/// Tab search: offer the open tabs (title, address) that match what was typed, after the
+/// entry itself. The tab being shown is left out.
+pub fn add_tabs(out: &mut Vec<Suggestion>, typed: &str, tabs: &[(String, String)], active: usize, most: usize) {
+    let needle = typed.trim().to_lowercase();
+    if needle.is_empty() {
+        return;
+    }
+    let found = tabs.iter().enumerate().filter(|(i, (title, url))| *i != active && (title.to_lowercase().contains(&needle) || url.to_lowercase().contains(&needle)));
+    let found: Vec<Suggestion> = found.map(|(i, (title, url))| Suggestion { kind: Kind::Tab, title: format!("Switch to tab: {}", if title.is_empty() { url } else { title }), url: format!("{}{}", TAB, i) }).collect();
+    let at = out.len().min(1);
+    out.splice(at..at, found);
+    out.truncate(most);
 }
 
 /// The tab to show after tab `closed` goes, when `active` was showing; None when none is left.
@@ -320,6 +339,15 @@ mod tests {
         assert_eq!(display("https://www.example.com/"), ("example.com".into(), "".into()));
         assert_eq!(display("https://example.com/a/b?c"), ("example.com".into(), "/a/b?c".into()));
         assert_eq!(display("http://x.org/p"), ("http://x.org".into(), "/p".into()));
+    }
+
+    #[test]
+    fn searching_the_tabs() {
+        let tabs: Vec<(String, String)> = [("Rust", "https://rust-lang.org/"), ("News", "https://a.id/rust"), ("Maps", "https://m.id/")].map(|(t, u)| (t.to_string(), u.to_string())).to_vec();
+        let mut out = suggestions("rust", "DuckDuckGo", &[], &[], 7);
+        add_tabs(&mut out, "rust", &tabs, 0, 7);
+        assert_eq!(out.len(), 2);
+        assert_eq!((out[1].kind.clone(), out[1].url.as_str()), (Kind::Tab, "moo-tab:1"));
     }
 
     #[test]

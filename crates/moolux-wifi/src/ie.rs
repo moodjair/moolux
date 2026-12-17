@@ -158,6 +158,14 @@ impl Rsn {
     }
 }
 
+/// Our RSN extension element: we derive the WPA3 password element by hash-to-element.
+pub const OWN_RSNXE: [u8; 3] = [244, 1, 0x20];
+
+/// Whether this RSN extension element (244) offers SAE hash-to-element.
+pub fn offers_h2e(rsnxe: &[u8]) -> bool {
+    matches!(rsnxe, [244, length, first, ..] if *length >= 1 && first & 0x20 != 0)
+}
+
 pub fn security(rsn_element: &[u8], privacy: bool) -> Security {
     if rsn_element.is_empty() {
         return if privacy { Security::Unsupported } else { Security::Open };

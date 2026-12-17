@@ -111,7 +111,7 @@ fn sae_refusal(status: u16) -> String {
     match status {
         77 => "the access point wants a WPA3 group that is not supported".into(),
         123 => "the access point wants a WPA3 password identifier, which is not supported".into(),
-        126 | 127 => "the access point only accepts WPA3 with hash-to-element, which is not supported yet (set it to WPA2/WPA3 mixed mode)".into(),
+        126 | 127 => "the access point wants WPA3 with hash-to-element but did not announce it".into(),
         _ => format!("the access point refused the WPA3 login (status {})", status),
     }
 }
@@ -201,9 +201,11 @@ impl Link {
         }
         // The access point is busy and wants its token back with the same commit.
         if status == 76 {
-            return wifi.authenticate_sae(&self.network, 1, 0, &login.sae.commit(body.get(2..).unwrap_or(&[])));
+            let token = crate::sae::token_in(body, login.sae.is_h2e());
+            return wifi.authenticate_sae(&self.network, 1, login.sae.commit_status(), &login.sae.commit(token));
         }
-        if status != 0 {
+        // With hash-to-element the commit itself carries that as its status.
+        if status != 0 && !(sequence == 1 && login.sae.is_h2e() && status == login.sae.commit_status()) {
             return Err(sae_refusal(status));
         }
         match sequence {
@@ -220,7 +222,8 @@ impl Link {
                 login.sae.check_confirm(body)?;
                 let mut rsn = self.rsn.clone().ok_or("no security settings")?;
                 rsn.pmkid = Some(login.sae.pmkid());
-                self.handshake = Some(Handshake::new(rsn.clone(), &login.sae.pmk(), wifi.mac, self.bssid, &self.beacon_rsn));
+                let handshake = Handshake::new(rsn.clone(), &login.sae.pmk(), wifi.mac, self.bssid, &self.beacon_rsn);
+                self.handshake = Some(handshake.with_rsnxe(&self.network.rsnxe));
                 self.sae = None;
                 let result = wifi.associate(&self.network, &rsn);
                 self.rsn = Some(rsn);
@@ -316,7 +319,12 @@ pub fn connect(wifi: &mut Wireless, network: &Network, profile: &Profile) -> Res
         Login::Sae(password) => {
             let (mut rand, mut mask) = ([0u8; 32], [0u8; 32]);
             crate::random(&mut rand).and_then(|()| crate::random(&mut mask)).map_err(failure)?;
-            let state = Sae::new(password, wifi.mac, network.bssid, rand, mask).map_err(failure)?;
+            let state = if crate::ie::offers_h2e(&network.rsnxe) {
+                Sae::hash_to_element(password, &network.ssid, wifi.mac, network.bssid, rand, mask)
+            } else {
+                Sae::new(password, wifi.mac, network.bssid, rand, mask)
+            }
+            .map_err(failure)?;
             sae = Some(SaeLogin { sae: state, got_commit: false });
             (None, None)
         }
@@ -332,7 +340,7 @@ pub fn connect(wifi: &mut Wireless, network: &Network, profile: &Profile) -> Res
     // Forget events about the old connection.
     wifi.events(Duration::ZERO);
     let begin = |wifi: &mut Wireless| match &sae {
-        Some(login) => wifi.authenticate_sae(network, 1, 0, &login.sae.commit(&[])),
+        Some(login) => wifi.authenticate_sae(network, 1, login.sae.commit_status(), &login.sae.commit(&[])),
         None => wifi.connect(network, rsn.as_ref()),
     };
     if let Err(first) = begin(wifi) {

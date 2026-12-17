@@ -165,6 +165,8 @@ pub struct Handshake {
     own: [u8; 6],
     peer: [u8; 6],
     beacon_rsn: Vec<u8>,
+    /// The beacon's RSN extension element, checked and answered for WPA3.
+    beacon_rsnxe: Vec<u8>,
     nonces: Option<([u8; 32], Vec<u8>)>,
     /// Derived from the latest first message, not yet proven by the other side.
     pending: Option<Vec<u8>>,
@@ -182,6 +184,7 @@ impl Handshake {
             own,
             peer,
             beacon_rsn: beacon_rsn.to_vec(),
+            beacon_rsnxe: Vec::new(),
             nonces: None,
             pending: None,
             ptk: None,
@@ -189,6 +192,21 @@ impl Handshake {
             group: Vec::new(),
             management: Vec::new(),
         }
+    }
+
+    /// WPA3: what the beacon said about extensions, to be repeated by the access point.
+    pub fn with_rsnxe(mut self, beacon_rsnxe: &[u8]) -> Handshake {
+        self.beacon_rsnxe = beacon_rsnxe.to_vec();
+        self
+    }
+
+    /// Our elements in the second message: what we associated with.
+    fn own_elements(&self) -> Vec<u8> {
+        let mut out = self.rsn.element();
+        if self.rsn.akm == Akm::Sae && ie::offers_h2e(&self.beacon_rsnxe) {
+            out.extend(ie::OWN_RSNXE);
+        }
+        out
     }
 
     /// Key descriptor version: HMAC-SHA1 and RC4/AES (2), AES-CMAC (3), or 0 where the AKM
@@ -233,7 +251,7 @@ impl Handshake {
         };
         self.nonces = Some((own_nonce, k.nonce.to_vec()));
         let ptk = derive_ptk(self.rsn.akm, &self.pmk, &self.peer, &self.own, k.nonce, &own_nonce);
-        let reply = build(self.version() | PAIRWISE | MIC, k.replay, &own_nonce, &[], &self.rsn.element());
+        let reply = build(self.version() | PAIRWISE | MIC, k.replay, &own_nonce, &[], &self.own_elements());
         let reply = sign(self.rsn.akm, &ptk[..16], reply);
         self.pending = Some(ptk);
         vec![Action::Send(reply)]
@@ -257,6 +275,14 @@ impl Handshake {
         // The authenticated element must match the beacon, or somebody downgraded us.
         if ie::whole_element(&data, 48) != Some(&self.beacon_rsn[..]) {
             return Err("the access point's security settings changed during login (attack?)".into());
+        }
+        // Also for the extension element: removing it from the beacon would turn H2E off.
+        if self.rsn.akm == Akm::Sae {
+            let proven = ie::whole_element(&data, 244);
+            let seen = (!self.beacon_rsnxe.is_empty()).then_some(&self.beacon_rsnxe[..]);
+            if proven != seen {
+                return Err("the access point's security settings changed during login (attack?)".into());
+            }
         }
         let reply = build(self.version() | PAIRWISE | MIC | SECURE, k.replay, &[], &[], &[]);
         let mut actions = vec![Action::Send(sign(self.rsn.akm, &ptk[..16], reply))];

@@ -59,12 +59,14 @@ Examples:
   find / -name '*.conf'
   find /var/log -type f -size +1M
   find /tmp -mtime +7 -delete"),
-    ("du", "du [-shak] [-d DEPTH] [FILE...]
-Disk usage of directories. -s total only, -h human sizes, -a files too, -d depth.
+    ("du", "du [-abcshkmSxL0] [-d DEPTH] [-B SIZE] [--exclude=PATTERN] [FILE...]
+Disk usage of directories. -s total only, -h human sizes, -a files too, -d depth,
+-b bytes of the files, -c grand total, -x stay on one file system.
 Example:
   du -sh /data/*"),
-    ("df", "df [-hkaT] [PATH...]
-Free space on mounted filesystems. -h human sizes, -T show the type, -a all mounts.
+    ("df", "df [-ahHiklPT] [-t TYPE] [-x TYPE] [-B SIZE] [--total] [--output[=LIST]] [PATH...]
+Free space on mounted filesystems. -h human sizes, -i inodes, -T show the type,
+-a all mounts.
 Example:
   df -h"),
     ("basename", "basename PATH [SUFFIX]

@@ -32,7 +32,7 @@ pub fn run(name: &str, args: &[String]) -> Option<Res> {
         "basename" => basename(args),
         "dirname" => dirname(args),
         "stat" => each(name, args, stat),
-        "du" => du(args),
+        "du" => crate::applets::du::du(args),
         "find" => find(args),
         _ => return None,
     })
@@ -709,57 +709,6 @@ fn stat(p: &Path) -> io::Result<()> {
         println!("{}: {}", label, fmt_time(t, "%Y-%m-%d %H:%M:%S"));
     }
     Ok(())
-}
-
-fn du(args: &[String]) -> Res {
-    let o = Opts::parse(args, "shak", "d")?;
-    let depth: usize = match o.value('d') {
-        Some(v) => v.parse().map_err(|_| "invalid depth")?,
-        None if o.has('s') => 0,
-        None => usize::MAX,
-    };
-    fn go(p: &Path, level: usize, depth: usize, o: &Opts, rc: &mut i32) -> u64 {
-        let m = match fs::symlink_metadata(p) {
-            Ok(m) => m,
-            Err(e) => {
-                eprintln!("du: {}: {}", p.display(), e);
-                *rc = 1;
-                return 0;
-            }
-        };
-        let mut total = m.blocks() * 512;
-        if m.is_dir() {
-            match fs::read_dir(p) {
-                Ok(rd) => {
-                    for e in rd.flatten() {
-                        total += go(&e.path(), level + 1, depth, o, rc);
-                    }
-                }
-                Err(e) => {
-                    eprintln!("du: {}: {}", p.display(), e);
-                    *rc = 1;
-                }
-            }
-        }
-        if level == 0 || (level <= depth && (m.is_dir() || o.has('a'))) {
-            if o.has('h') {
-                println!("{}\t{}", format_bytes(total), p.display());
-            } else {
-                println!("{}\t{}", total.div_ceil(1024), p.display());
-            }
-        }
-        total
-    }
-    let mut rc = 0;
-    let targets = if o.args.is_empty() {
-        vec![".".to_string()]
-    } else {
-        o.args.clone()
-    };
-    for t in &targets {
-        go(Path::new(t), 0, depth, &o, &mut rc);
-    }
-    Ok(rc)
 }
 
 enum Test {

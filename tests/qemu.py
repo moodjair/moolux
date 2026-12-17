@@ -640,10 +640,10 @@ def server():
         vm.run('yes ein-langer-protokolleintrag | head -c 3000000 > /var/log/big.log', 60)
 
         def fill_to(percent, name):
-            line = [l for l in vm.run('df').splitlines() if l.endswith(' /persist')]
+            line = [l for l in vm.run('df /persist').splitlines() if l.endswith(' /persist')]
             if not line:
                 return
-            used, avail = int(line[0].split()[3]), int(line[0].split()[4])
+            used, avail = int(line[0].split()[2]), int(line[0].split()[3])
             extra = max(0, int((used + avail) * percent / 100) - used)
             vm.run('head -c %d /dev/zero > /data/%s' % (extra * 1024, name), 120)
 
@@ -1236,7 +1236,7 @@ def usb():
     def use(vm):
         out = vm.run('df -k /data | tail -n 1; ls /etc/services; firewall status')
         check('data partition is mounted and fills the stick',
-              int(out.split()[2]) > 3_000_000, out)
+              int(out.split()[1]) > 3_000_000, out)
         check('settings were carried over, firewall unchanged',
               'x.conf' in out and 'firewall: off' in out, out)
         vm.run('echo tersimpan > /data/catatan')
@@ -1496,6 +1496,17 @@ def wireless():
         check('the access point sees an authorised WPA3 station', '[AUTHORIZED]' in out, out)
         check('WPA3 traffic gets through', encrypted_traffic())
         vm.run('wifi forget "Rumah WPA3"')
+
+        access_point('h2e')
+        out = connect('"Rumah H2E"', 'sandi-yang-salah', r'wifi: ')
+        check('a wrong password is reported with hash-to-element',
+              'wrong password' in out or 'no answer' in out or 'refused' in out, out)
+        out = connect('"Rumah H2E"', wifi.PASSWORD, r'connected to Rumah H2E on')
+        check('WPA3 with hash-to-element only connects', 'connected to Rumah H2E' in out, out + station_log())
+        out = vm.run('hostapd_cli -p /run/hostapd -i wlan1 all_sta | grep flags')
+        check('the access point sees an authorised H2E station', '[AUTHORIZED]' in out, out)
+        check('H2E traffic gets through', encrypted_traffic())
+        vm.run('wifi forget "Rumah H2E"')
 
         access_point('eap')
         base = '"Kantor Uji" --identity %s' % wifi.USER
