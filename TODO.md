@@ -346,6 +346,57 @@
   - *(Done in `crates/moolux-desk/src/server/menu.rs`: 560 px wide 3-column Mint Cinnamon layout with 52 px left icon rail, 176 px categories starting with `"All Applications"`, 332 px scrollable app list with 34 px rows & 24 px icons, and wide top search bar.)*
 ---
 
+- [x] **[Q-63] Classic Taskbar Height & Official MooLux 6.0 Start Menu Logo (`moolux-desk`)**
+  - **2026-12-17 (Claude):** taskbar 42 px, logo MooLux di tombol Menu. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/server.rs`: increase Classic taskbar height (`PANEL_H`) from `34` to `42`–`44` px (adjusting button padding, quick-launch icons, clock/tray vertical centering, and popup offsets) so it feels more comfortable on desktop & touchscreen.
+  - Replace the plain accent circle (`c.circle(20, ...)`) in the Classic Start button with the official **MooLux 6.0 mark** (reference: `/home/moolux/moolux-build/branding/moolux-mark.svg` — dark green rounded tile `#12201a`, green gradient border `#5fd47f`→`#2b9a4d`, bold curved green `M`, and two green dots underneath).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/desktop.py`.
+
+- [x] **[Q-64] Distinct, High-Contrast Start Menu Power/Session Icons (`moolux-desk`)**
+  - **2026-12-17 (Claude):** empat ikon sesi berbeda bentuk & warna, nama saat disorot. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/ui.rs` (`icon()` for `"poweroff"`, `"restart"`, `"logout"`, `"lock"`) and `crates/moolux-desk/src/server/menu.rs`: `"poweroff"` and `"restart"` currently share nearly identical grey rings at 20 px rail size and are hard to tell apart.
+  - Redesign each with distinct silhouettes and clear semantic colors (e.g., **Power off** in red `#e05252`, **Restart** in amber/blue `#e5a93b` with a bold circular arrow head, **Log out** as a crisp door + exit arrow in cyan/teal, **Lock** as a bold gold padlock) plus ensure hover tooltips on the Start Menu rail clearly display the action label.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [~] **[Q-65] Native User Home, Styling & Persistent Resize for Chrome/Chromium "Save As" Dialog (`moolux-desk`)**
+  - **2026-12-17 (Claude):** home asli pengguna, tema dialog GTK, ukuran dialog diingat (720x480 awal); perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/chromium.rs`: for non-root sessions (e.g. `moodjair`), use the real user home path (`/home/<user>`) instead of hardcoded `HOME = "/home/user"`, bind-mounting the user's real home folders so Chrome's Save As / Open dialog matches `desk files` natively.
+  - Fix the washed-out all-grey GTK3 Save As buttons by setting a proper GTK3 theme & `settings.ini` (matching MooLux Dark/Light theme, e.g., `Adwaita` / `Adwaita-dark` or clean CSS overrides inside the sandbox) so active/primary buttons have clear contrast.
+  - Persist GTK3 `GSETTINGS_BACKEND=keyfile` (`~/.config/glib-2.0/settings/keyfile`) inside `/profile/` instead of ephemeral `tmpfs` `/home`, initialize a sensible smaller default dialog size (e.g., `720x480`), and ensure `server.rs` respects and preserves user-resized Save As / transient dialog dimensions instead of snapping back.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [~] **[Q-66] Text Editor Essentials: Word Wrap, Line Numbers, Find & Replace, Go to Line & Status Bar (`moolux-desk`)**
+  - **2026-12-17 (Claude):** word wrap (Alt+Z), ganti (Ctrl+H), ke baris (Ctrl+G, cari lagi = F3), indentasi otomatis; zoom huruf belum ada. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/editor.rs`: add **Word Wrap** toggle (toolbar/View button + `Alt+Z`), **Line Numbers** gutter on the left, **Find & Replace** (`Ctrl+H`), **Go to Line** (`Ctrl+G`), font zoom (`Ctrl++`/`-`/`0`), auto-indent on Enter, and a clearer status bar showing `Ln X, Col Y`, total lines, `Wrap: ON/OFF`, and modified indicator (`*`).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-67] Desktop Shortcuts & Taskbar Pinning / Reordering (`moolux-desk`)**
+  - **2026-12-17 (Claude):** pin/pindah/lepas di taskbar, shortcut ke desktop; hanya tata letak classic. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/server/menu.rs` & `crates/moolux-desk/src/server.rs`: add right-click context menu on Start Menu apps with **Pin to Taskbar** and **Add to Desktop** (creates a `.desktop` shortcut in `~/Desktop`).
+  - Add right-click context menu on Classic Taskbar items (both pinned quick-launch icons and running app buttons) with **Pin to Taskbar** / **Unpin**, **Move Left** / **Move Right** (reorder shortcuts), and **Close**, persisting pinned shortcuts in `~/.desk.conf` (`pinned=...`).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [~] **[Q-68] Hardware GPU Acceleration for ArtCraft / PDFCraft & Debian Add-ons (`moolux-desk`)**
+  - **2026-12-17 (Claude):** program add-on diberi akses renderD128; perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/apps.rs` (`run()`): unlike `chromium.rs`, `apps.rs` does not grant `/dev/dri/renderD128` ownership/permissions to the session user (causing Mesa EGL/OpenGL in ArtCraft/PDFCraft to fail GPU access and fall back to slow CPU `llvmpipe` rendering).
+  - Grant `/dev/dri/renderD128` access (`chown` / `0o660`, matching `chromium.rs`) for add-on sandboxes when `MOOLUX_SW_GL` is not set, ensure required Mesa DRI/EGL/Vulkan libraries are available for ArtCraft/PDFCraft, and verify `appimage_unpacked` cache is reused cleanly without repeated `/tmp` extraction.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (and measure PDFCraft smoothness/CPU on NUC).
+
+- [~] **[Q-69] Native Wayland `wl_touch` Protocol & Stylus Drawing Fix (`moolux-desk`)**
+  - **2026-12-17 (Claude):** wl_touch satu jari untuk program yang memintanya (mis. Chromium), stylus tidak lagi jadi geser; perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/server/proto.rs`, `server.rs`, `server/touch.rs`, `input.rs`: signing a PDF on a touchscreen fails because the compositor lacks `wl_touch` and funnels all finger motion through `wl_pointer` + `touch::classify()`, which hijacks vertical strokes (`|dy| >= |dx|`) into `Gesture::Scroll` while dragging the mouse cursor erratically.
+  - Advertise `wl_seat::Capability::Touch` and implement `wl_touch` (`down`, `up`, `motion`, `frame`, `cancel`) so Wayland clients (Chrome, PDFCraft, etc.) receive direct multi-touch/drawing coordinates without warping the mouse pointer or hijacking vertical strokes into scroll. For clients without `wl_touch` or when using a stylus (`BTN_TOOL_PEN`), forward direct pointer drag without `Gesture::Scroll` interception.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[REC-03] Dukungan Slot A/B untuk Instalasi Frugal / Dual-Boot (`--alongside`) (`moolux-os/src/install.rs`, `slots.rs`)**
+
 - [x] **[REC-03] Dukungan Slot A/B untuk Instalasi Frugal / Dual-Boot (`--alongside`) (`moolux-os/src/install.rs`, `slots.rs`)**
   - *(Assigned by Antigravity 2026-12-17)* `ARCHITECTURE.md` mencatat instalasi folder/frugal di samping Windows/Linux lain belum punya slot A/B sehingga tidak bisa memakai `moolux update` otomatis.
   - Dukung folder `slot-a/` & `slot-b/` + GRUB env flip agar pengguna dual-boot juga mendapat OTA atomik & rollback otomatis (pertahankan `init=/init panic=10`, trial boot, dan `moolux confirm`).
