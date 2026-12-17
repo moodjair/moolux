@@ -772,7 +772,8 @@ Do not block early public releases on long-horizon items. Ship iteratively:
   - 2026-12-17: `service logs` and `moolux diag` (the sanitised bundle) already existed; added crash records and made `/metrics` loopback by default.
 - [ ] **[REC-15] Backup Inkremental Terenkripsi & Terjadwal untuk `/data` (`moolux-os/src/backup.rs`, `moolux-desk`, `moolux-web`)**
   - Slot A/B melindungi OS dan kernel, tetapi `/data` masih berupa satu partisi `ext4` tunggal. Lengkapi `backup.rs` dengan deduplikasi chunk terenkripsi, jadwal otomatis (`svcd` timer) ke USB/SFTP/S3/WebDAV, kebijakan retensi harian/mingguan, dan tombol Restore langsung dari Settings & Web UI.
-- [ ] **[REC-16] Upgrade `moolux-box`: Limit `cgroups v2` & Pull/Run Image OCI (`moolux-box`)**
+- [x] **[REC-16] Upgrade `moolux-box`: Limit `cgroups v2` & Pull/Run Image OCI (`moolux-box`)**
+  - **2026-12-17 (Claude):** batas `--memory`/`--cpus`/`--pids` (cgroups v2) ternyata sudah ada; ditambah `box pull IMAGE[:TAG]` dari registry (digest diperiksa, whiteout aman). Diuji nyata di kontainer: `hello-world`, `busybox`, `nginx:alpine` terunduh & terbongkar. Belum: `box run` image registry di MooLux sungguhan, login, zstd. Binary `box` 0,68 -> 1,6 MB (TLS).
   - Tambahkan dukungan `cgroups v2` (`memory.max`, `cpu.max`, `pids.max`) dan perintah `box pull` (ekstrak layer OCI dari registry) agar MooLux CLI dapat berfungsi sebagai host container edge/homelab yang ringan tanpa Docker/containerd.
 - [x] **[REC-17] Paritas IPv6 Dual-Stack & Firewall `inet` Penuh (`moolux-net`)**
   - Pastikan SLAAC/RA, DNS `AAAA`, WireGuard dual-stack, dan seluruh aturan `nftables` memakai tabel keluarga `inet` (IPv4 + IPv6) agar firewall melindungi kedua protokol secara setara di ISP modern, tethering seluler, dan jaringan kantor.

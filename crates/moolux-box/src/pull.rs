@@ -60,10 +60,14 @@ pub fn pull(args: &[String]) -> Result<(), String> {
     let (image, name) = match args {
         [i] => (i.as_str(), i.as_str()),
         [i, n] => (i.as_str(), n.as_str()),
-        _ => return Err("usage: box pull alpine [NAME]".into()),
+        _ => return Err("usage: box pull IMAGE[:TAG] [NAME]".into()),
     };
+    // Plain `alpine` is the pinned base, which needs no TLS roots and no registry.
     if image != "alpine" {
-        return Err(format!("unknown image '{}': only 'alpine' is available", image));
+        let r = crate::oci::reference(image).ok_or_else(|| format!("not an image name: '{}'", image))?;
+        let name = if args.len() == 1 { crate::oci::default_name(&r) } else { name };
+        fs::create_dir_all("/data/box").map_err(|e| format!("/data/box: {} (is the data disk mounted?)", e))?;
+        return crate::oci::pull(&r, name);
     }
     if !image::valid_name(name) {
         return Err(format!("invalid container name '{}'", name));

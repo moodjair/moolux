@@ -437,11 +437,17 @@ fn one_request(url: &Url, o: &Options, tls12_only: bool, until: Option<Instant>)
 /// Send the request and follow redirects. HTTPS tries TLS 1.3 first, then 1.2.
 pub fn request(url: &str, o: &Options) -> Result<Response, String> {
     let mut url = parse_url(url)?;
+    let host = url.host.clone();
+    let mut o = o.clone();
     let until = o.deadline.and_then(|d| Instant::now().checked_add(d));
     for _ in 0..=o.max_redirects {
-        let response = match one_request(&url, o, false, until) {
+        // What identifies the caller to one server is not handed to another it points to.
+        if url.host != host {
+            o.headers.retain(|h| !h.0.eq_ignore_ascii_case("authorization") && !h.0.eq_ignore_ascii_case("cookie"));
+        }
+        let response = match one_request(&url, &o, false, until) {
             Ok(r) => r,
-            Err(first) if url.https && !first.contains("certificate") => one_request(&url, o, true, until).map_err(|_| first)?,
+            Err(first) if url.https && !first.contains("certificate") => one_request(&url, &o, true, until).map_err(|_| first)?,
             Err(e) => return Err(e),
         };
         if matches!(response.status, 301 | 302 | 303 | 307 | 308) {
