@@ -818,4 +818,4 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [ ] **[REC-31] Animasi Micro-Easing 60 FPS & Thermal/Power Profile Otomatis (`moolux-desk`, `moolux-os`)**
   - Tambahkan kurva *ease-out cubic* halus (120–180 ms) untuk Start Menu, Quick Settings, Virtual Workspace, dan buka/minimize jendela (dengan toggle `animations=on|off`), serta profil daya pintar `intel_pstate`/`amd-pstate` EPP di `moolux-os` yang menjaga suhu tetap adem dan mencegah lonjakan panas >90 °C.
 
-  - 2026-12-17: sebagian. Selesai: penjaga suhu otomatis di svcd (`thermal.rs`: ≥85 °C 10 dtk → 70 % frekuensi + EPP power; ≥92 °C → 50 % + turbo mati; pulih <78 °C 30 dtk). Belum: animasi ease-out dan toggle `animations=`.
+  - 2026-12-17: sebagian. Selesai: penjaga suhu otomatis di svcd (`thermal.rs`: ≥85 °C 10 dtk → 70 % frekuensi + EPP power; ≥92 °C → 50 % + turbo mati; pulih <68 °C 30 dtk (terukur di NUC: 78 membuat naik-turun tiap ±100 dtk)). Belum: animasi ease-out dan toggle `animations=`.

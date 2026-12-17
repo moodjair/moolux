@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 /// Degrees at which the guard acts, and below which it lets go.
 const HOT: u32 = 85;
 const CRITICAL: u32 = 92;
-const COOL: u32 = 78;
+// Under load and held back the processor settles around 70 degrees: letting go above that
+// would only bring the heat back (measured on a NUC: 94 degrees, then 70, again and again).
+const COOL: u32 = 68;
 /// For how long (seconds) the temperature must stay beyond a limit before the guard acts.
 const RISE_FOR: u64 = 10;
 const FALL_FOR: u64 = 30;
@@ -217,8 +219,11 @@ mod tests {
         assert_eq!(g.step(83, 130), None);
         assert_eq!(g.step(70, 135), None);
         assert_eq!(g.step(70, 165), Some(Level::Hot));
-        assert_eq!(g.step(70, 170), None);
-        assert_eq!(g.step(70, 200), Some(Level::Normal));
+        // Held back and still working: about 70 degrees is no reason to let go.
+        assert_eq!(g.step(72, 170), None);
+        assert_eq!(g.step(71, 300), None);
+        assert_eq!(g.step(60, 310), None);
+        assert_eq!(g.step(60, 340), Some(Level::Normal));
         assert_eq!(g.level, Level::Normal);
     }
 
