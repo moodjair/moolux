@@ -125,10 +125,17 @@ def heard_tone(path, hz):
 
 
 def machine(initrd, console, extra=(), vga='std'):
-    return VM(nics=[], extra=list(extra), boot=[
+    # No vmport: the guest would take QEMU's mouse for VMware's absolute one, which the
+    # monitor's mouse_move does not drive.
+    return VM(nics=[], extra=['-machine', 'vmport=off'] + list(extra), boot=[
         '-kernel', KERNEL, '-initrd', initrd, '-m', '3G', '-smp', '4', '-append', console + ' panic=10',
         '-vga', vga, '-display', 'none', '-monitor', 'unix:%s,server,nowait' % SOCKET,
         '-netdev', 'user,id=n', '-device', 'virtio-net-pci,netdev=n'])
+
+
+def quiet_initrd():
+    """The image without the first-boot wizard, which would cover what the tests look at."""
+    return initrd_with(WORK, {'etc/desk.conf': b'welcome=done\n'}, base=INITRD)
 
 
 def until(vm, command, wanted, seconds=20):
@@ -610,7 +617,7 @@ def dragging():
 
     # virtio has a cursor plane, so the pointer is the display controller's here; the
     # other tests run on a screen without one.
-    vm = machine(INITRD, 'console=tty0 console=ttyS0', vga='virtio')
+    vm = machine(quiet_initrd(), 'console=tty0 console=ttyS0', vga='virtio')
     try:
         vm.term.read(90, until=r'# ', idle=6)
         vm.send('\r')
@@ -704,7 +711,7 @@ def dragging():
 
 def autostart():
     """With only an open root account the desktop edition boots straight into the desktop."""
-    vm = machine(INITRD, 'console=ttyS0 console=tty0')
+    vm = machine(quiet_initrd(), 'console=ttyS0 console=tty0')
     try:
         end = time.time() + 120
         while True:
