@@ -15,8 +15,62 @@ use crate::browser::{mount, own};
 
 pub const ROOT: &str = "/data/chromium";
 pub const CHROME: &str = "/data/google-chrome";
-/// The user's home inside; made anew at every start.
+/// The home inside for a root session, whose browser is nobody. Made anew at every start;
+/// a user's browser sees their home under its own name, and this name leads there too
+/// (profiles written before say it).
 const HOME: &str = "/home/user";
+
+/// Where the home is inside: the user's own path when it is a plain one under `/home`.
+fn inside_home(session_uid: u32, mine: &str) -> String {
+    let plain = mine.strip_prefix("/home/").is_some_and(|n| !n.is_empty() && !n.starts_with('.') && !n.contains('/'));
+    if session_uid != 0 && plain { mine.to_string() } else { HOME.to_string() }
+}
+
+/// What makes the Open and Save dialogs (GTK 3) look like the desktop: its light or dark
+/// theme, buttons that stand out, and a size that fits a small screen. The sizes the user
+/// gives the dialogs are kept in the profile, which outlives the home.
+fn dress(home: &str, dark: bool) -> std::io::Result<()> {
+    use std::fs;
+    let gtk = format!("{}/.config/gtk-3.0", home);
+    fs::create_dir_all(&gtk)?;
+    let theme = if dark { "Adwaita-dark" } else { "Adwaita" };
+    fs::write(format!("{}/settings.ini", gtk), format!("[Settings]\ngtk-theme-name={}\ngtk-application-prefer-dark-theme={}\n", theme, dark))?;
+    fs::write(format!("{}/gtk.css", gtk), "dialog button.suggested-action, dialog button:default { background-image: none; background-color: #3b7d4f; color: #ffffff; }\n")?;
+    fs::create_dir_all("/profile/glib-2.0/settings")?;
+    let keep = "/profile/glib-2.0/settings/keyfile";
+    let text = fs::read_to_string(keep).unwrap_or_else(|_| "[org/gtk/settings/file-chooser]\nwindow-size=(720, 480)\n".into());
+    fs::write(keep, with_theme(&text, theme))?;
+    match std::os::unix::fs::symlink("/profile/glib-2.0", format!("{}/.config/glib-2.0", home)) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// The kept settings with the theme of the interface set to `theme`.
+fn with_theme(keyfile: &str, theme: &str) -> String {
+    const GROUP: &str = "[org/gnome/desktop/interface]";
+    let ours = format!("gtk-theme='{}'", theme);
+    let mut lines: Vec<&str> = Vec::new();
+    let mut inside = false;
+    for line in keyfile.lines() {
+        if line.starts_with('[') {
+            inside = line == GROUP;
+        }
+        if !(inside && line.starts_with("gtk-theme=")) {
+            lines.push(line);
+        }
+    }
+    let at = match lines.iter().position(|l| *l == GROUP) {
+        Some(k) => k + 1,
+        None => {
+            lines.push(GROUP);
+            lines.len()
+        }
+    };
+    lines.insert(at, &ours);
+    lines.iter().map(|l| format!("{}\n", l)).collect()
+}
+
 /// The group the sound devices are lent to, for a browser started from a root session.
 pub(crate) const AUDIO_GROUP: u32 = 29;
 
@@ -55,11 +109,12 @@ impl Browser {
 
 /// A new profile uses the desktop's title bar instead of drawing a second set of buttons, and
 /// saves into Downloads without asking: the rest of the home inside is gone at the end.
-fn first_settings() {
+fn first_settings(home: &str) {
     let settings = "/profile/Default/Preferences";
     if !Path::new(settings).exists() {
         let _ = std::fs::create_dir_all("/profile/Default");
-        let _ = std::fs::write(settings, r#"{"browser":{"custom_chrome_frame":false},"download":{"default_directory":"/home/user/Downloads","prompt_for_download":false},"savefile":{"default_directory":"/home/user/Downloads"},"selectfile":{"last_directory":"/home/user/Downloads"}}"#);
+        let preferences = r#"{"browser":{"custom_chrome_frame":false},"download":{"default_directory":"HOME/Downloads","prompt_for_download":false},"savefile":{"default_directory":"HOME/Downloads"},"selectfile":{"last_directory":"HOME/Downloads"}}"#;
+        let _ = std::fs::write(settings, preferences.replace("HOME", home));
     }
 }
 
@@ -180,6 +235,10 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         user_folder(&downloads, uid, gid)?;
         downloads
     };
+    let mine = std::env::var("HOME").unwrap_or_default();
+    let inside = inside_home(session_uid, &mine);
+    // Read with the user's rights: the file is theirs to point anywhere.
+    let dark = as_user(uid, gid, || std::fs::read_to_string(format!("{}/.desk.conf", mine))).map_or(true, |c| !c.lines().any(|l| l == "theme=light"));
     // Settings, cookies and the cache stay outside the bundle, so that an update keeps them.
     // The parent is root's, so a user cannot put a link in their folder's place.
     let profile = format!("/data/{}-profile/{}", command, name);
@@ -212,15 +271,17 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
     std::fs::set_permissions(at("/dev/shm"), std::os::unix::fs::PermissionsExt::from_mode(0o1777)).map_err(|e| e.to_string())?;
     mount(&tmp, &at("/tmp"), "none", libc::MS_BIND)?;
     // Mount points in the new, still root-only home; then it is handed to the user.
-    let home = at(HOME);
+    let home = at(&inside);
     let inside_downloads = format!("{}/Downloads", home);
     dir(&inside_downloads)?;
     bind_own(&downloads, &inside_downloads, uid, gid)?;
     own(&home, uid, gid)?;
+    if inside != HOME {
+        std::os::unix::fs::symlink(&inside, at(HOME)).map_err(|e| format!("{}: {}", HOME, e))?;
+    }
     // The user's other folders and the USB sticks, to open files from and save into. Not
     // for a root session, whose browser is nobody.
     if session_uid != 0 {
-        let mine = std::env::var("HOME").map_err(|_| "no HOME".to_string())?;
         for folder in ["Documents", "Pictures", "Desktop"] {
             let (from, to) = (format!("{}/{}", mine, folder), format!("{}/{}", home, folder));
             if let Err(e) = user_folder(&from, uid, gid).and_then(|()| dir(&to)).and_then(|()| bind_own(&from, &to, uid, gid)) {
@@ -326,15 +387,18 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
     std::env::set_current_dir(ROOT).map_err(|e| e.to_string())?;
     mount(".", "/", "none", libc::MS_MOVE)?;
     std::os::unix::fs::chroot(".").map_err(|e| format!("chroot: {}", e))?;
-    std::env::set_current_dir(HOME).map_err(|e| e.to_string())?;
+    std::env::set_current_dir(&inside).map_err(|e| e.to_string())?;
     // SAFETY: dropping privileges for good, groups first.
     if unsafe { libc::setgroups(1, &audio) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0 } {
         return Err(format!("cannot drop privileges: {}", std::io::Error::last_os_error()));
     }
-    first_settings();
+    first_settings(&inside);
+    if let Err(e) = dress(&inside, dark) {
+        eprintln!("desk: {}: the dialogs' looks: {}", command, e);
+    }
     let mut c = Command::new(browser.program());
     c.env_clear()
-        .env("HOME", HOME)
+        .env("HOME", &inside)
         .env("USER", &name)
         .env("LOGNAME", &name)
         .env("PATH", "/usr/bin:/bin")
@@ -401,5 +465,23 @@ mod downloads_tests {
         link_downloads(&other, "/data/downloads");
         assert!(other.join("Downloads").is_dir() && std::fs::read_link(other.join("Downloads")).is_err());
         let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::{inside_home, with_theme};
+
+    #[test]
+    fn a_user_sees_their_own_home_and_the_dialogs_keep_their_size() {
+        assert_eq!(inside_home(1000, "/home/sari"), "/home/sari");
+        assert_eq!(inside_home(0, "/root"), "/home/user");
+        for odd in ["/root", "/home/", "/home/a/b", "/home/..", ""] {
+            assert_eq!(inside_home(1000, odd), "/home/user", "{}", odd);
+        }
+        let new = with_theme("[org/gtk/settings/file-chooser]\nwindow-size=(720, 480)\n", "Adwaita");
+        assert_eq!(new, "[org/gtk/settings/file-chooser]\nwindow-size=(720, 480)\n[org/gnome/desktop/interface]\ngtk-theme='Adwaita'\n");
+        // A second start changes the theme only.
+        assert_eq!(with_theme(&new, "Adwaita-dark"), new.replace("'Adwaita'", "'Adwaita-dark'"));
     }
 }
