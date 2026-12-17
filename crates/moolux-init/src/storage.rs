@@ -309,6 +309,8 @@ fn disk_mounts(table: &str) -> Vec<(String, String)> {
 pub fn unmount_persistent() {
     // A swap file keeps its filesystem busy.
     moolux_health::swap::stop_files();
+    // Drivers and firmware may be served from the disk.
+    crate::drivers::detach();
     // The `moolux dev` overlay holds files on the disk.
     let _ = unmount("/usr", UnmountFlags::DETACH);
     for (_, target) in BOUND {

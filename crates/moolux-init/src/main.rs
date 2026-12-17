@@ -1,4 +1,5 @@
 mod bootlog;
+mod drivers;
 mod power;
 mod splash;
 mod storage;
@@ -563,6 +564,7 @@ fn main() {
     let swap = moolux_health::swap::boot();
     init_network();
     print_banner();
+    let on_disk = disk.is_some();
     match disk {
         Some(device) => println!("Storage: {} keeps /etc, /root, /data and /var/log.", device),
         None => println!("Storage: RAM only, changes are lost at reboot."),
@@ -573,6 +575,10 @@ fn main() {
     match swap {
         Some(s) => println!("Swap   : {} (moolux swap)\n", s),
         None => println!("Swap   : off (moolux swap)\n"),
+    }
+    // Last, and beside everything else: reading the drivers takes a few seconds on a stick.
+    if on_disk {
+        thread::spawn(drivers::to_disk);
     }
     supervise_forever(bootlog);
 }

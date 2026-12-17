@@ -1586,7 +1586,67 @@ def datadisk():
     check('files and accounts survive', out.split() == ['disimpan', '1'], out)
 
 
-GROUPS = {'sound': sound, 'microphone': microphone, 'datadisk': datadisk, 'eject': usb_eject, 'wifi': wireless, 'usb': usb, 'firewall': firewall, 'install': install, 'box': box, 'server': server, 'basic': basic, 'storage': storage, 'router': router, 'iso': iso}
+def drivers():
+    """With a data disk, drivers and firmware are used from it and leave the memory [REC-01]."""
+    kernel, initrd = ROOT + '/build/lts/bzImage', ROOT + '/build/lts/initramfs.cpio.gz'
+    if not check('the hardware image is built', os.path.exists(kernel) and os.path.exists(initrd), initrd):
+        return
+    disk = WORK + '/drivers.img'
+    subprocess.run([ROOT + '/scripts/make-disk.sh', disk, '1G'], check=True, capture_output=True)
+
+    def start(extra=''):
+        return VM(boot=['-kernel', kernel, '-initrd', initrd, '-m', '1G', '-append', 'console=ttyS0 panic=10 ' + extra],
+                  extra=['-drive', 'file=%s,format=raw,if=virtio' % disk])
+
+    def settled(vm):
+        return vm.run('for i in $(seq 1 60); do grep -q " /lib/modules " /proc/mounts && break; sleep 1; done; sleep 2; cat /proc/mounts', 90)
+
+    def shmem(vm):
+        return int(vm.run("grep ^Shmem: /proc/meminfo").split()[1])
+
+    sums = 'find /lib/modules /lib/firmware -type f | sort | xargs sha256sum | sha256sum'
+    vm = start('moolux.ramdrivers')
+    try:
+        if not check('boots with drivers kept in memory', vm.wait_boot(), vm.log):
+            return
+        out = vm.run('sleep 8; cat /proc/mounts; ls /persist/.moolux-drivers')
+        check('moolux.ramdrivers leaves them in memory', ' /lib/modules ' not in out and 'No such file' in out, out)
+        in_memory, before = shmem(vm), vm.run(sums, 60)
+        vm.poweroff()
+    finally:
+        vm.kill()
+
+    vm = start()
+    try:
+        if not check('boots with a data disk', vm.wait_boot(), vm.log):
+            return
+        out = settled(vm)
+        check('modules and firmware come from the disk, read-only',
+              re.search(r'/dev/vda /lib/modules ext4 ro', out) and re.search(r'/dev/vda /lib/firmware ext4 ro', out), out)
+        check('every file is the same', vm.run(sums, 90) == before, before)
+        freed = in_memory - shmem(vm)
+        check('the memory is given back (%d MiB)' % (freed >> 10), freed > 30 * 1024, '%d kB' % freed)
+        out = vm.run('modprobe veth; grep -c ^veth /proc/modules', 30)
+        check('a module loads from the disk', out.split()[-1:] == ['1'], out)
+        # Damage a copy: the next boot has the original in memory to compare with.
+        vm.run('echo rusak > /persist/.moolux-drivers/modules/modules.dep; echo asing > /persist/.moolux-drivers/modules/tambahan')
+        check('poweroff with the drivers on the disk', vm.poweroff())
+    finally:
+        vm.kill()
+    fsck = subprocess.run(['/usr/sbin/e2fsck', '-fn', disk], capture_output=True, text=True)
+    check('filesystem is clean after poweroff', fsck.returncode == 0, fsck.stdout + fsck.stderr)
+
+    vm = start()
+    try:
+        if not check('boots again', vm.wait_boot(), vm.log):
+            return
+        settled(vm)
+        check('a damaged copy is replaced', vm.run(sums, 90) == before, before)
+    finally:
+        vm.kill()
+
+
+GROUPS = {'drivers': drivers, 'sound': sound, 'microphone': microphone, 'datadisk': datadisk, 'eject': usb_eject, 'wifi': wireless, 'usb': usb, 'firewall': firewall, 'install': install, 'box': box, 'server': server, 'basic': basic, 'storage': storage, 'router': router, 'iso': iso}
 
 if __name__ == '__main__':
     try:

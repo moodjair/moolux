@@ -5,6 +5,7 @@ All notable changes to **MooLux OS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Less memory on installed systems:** drivers and firmware are used from the data disk (about 80 MiB less on the desktop).
 - **Browser:** `!g`, `!gh`, `!yt`, `!w`, `!id` searches; view page source; save a picture of the page; import bookmarks from Downloads.
 - **WPA3 hash-to-element (H2E):** `wifi` now joins access points that accept only H2E, and uses it wherever it is offered.
 - **`sort`, `head`, `tail`, `seq`** follow GNU more closely: version, human-size and month order, several keys, `head -n -N`, `tail -c +N`, `seq -w` and decimals.

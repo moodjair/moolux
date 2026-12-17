@@ -14,7 +14,7 @@ if command -v grub-mkrescue >/dev/null 2>&1; then
     # test-modules also tells an older download (without WiFi) from a current one.
     [ -f build/lts/test-modules/mac80211_hwsim.ko.gz ] && [ -f build/lts/modules/modules.dep ] || KERNEL_FLAVOR=lts ./scripts/fetch-kernel.sh
     KERNEL_FLAVOR=lts ./scripts/make-iso.sh
-    python3 tests/qemu.py iso wifi
+    python3 tests/qemu.py iso wifi drivers
     ./scripts/make-iso.sh
     python3 tests/qemu.py usb install datadisk
 fi

@@ -27,6 +27,8 @@ Measured with `python3 tests/bench.py` (QEMU/KVM, 2 virtual CPUs; real hardware 
 | Boot to a shell | about 4 s | about 4 s |
 | Memory in use | 67 MiB | about 410 MiB with the desktop running |
 
+With a data disk (an installed system), drivers and firmware are used from the disk instead of memory: about 80 MiB less on the desktop (QEMU, `free -m`).
+
 ## Try it
 
 1. Download an ISO and `SHA256SUMS` from [Releases](https://github.com/moodjair/moolux/releases).

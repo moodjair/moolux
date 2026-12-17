@@ -275,7 +275,9 @@ Without a disk everything lives in RAM. Give MooLux an ext4 filesystem labelled 
 sudo mkfs.ext4 -L MOOPERSIST /dev/sdXN       # a real partition: this ERASES it
 ```
 
-Boot options: `moolux.wait=N` waits N seconds for a slow USB disk, `moolux.nopersist` ignores the disk (useful if a bad setting locks you out). Always use `poweroff` or `reboot`.
+With a data disk, drivers and firmware are copied to it after boot, compared with the copy in memory at every boot, used from there, and the memory is freed. Removing that disk while the system runs also removes the drivers for hardware plugged in later.
+
+Boot options: `moolux.wait=N` waits N seconds for a slow USB disk, `moolux.nopersist` ignores the disk (useful if a bad setting locks you out), `moolux.ramdrivers` keeps drivers and firmware in memory. Always use `poweroff` or `reboot`.
 
 **Power cuts and damage.** Before mounting, init reads the disk's ext4 superblock: an unclean
 shutdown is only noted (the kernel replays the journal), but errors the kernel has recorded
