@@ -1,19 +1,6 @@
-//! What desktop applications are built from; also used by the browser, which is built apart.
+//! The toolkit (`moolux-ui`) under the names the desktop's programs and the browser use,
+//! and what of the desktop the browser shares.
 
-pub mod app;
-pub mod canvas;
-pub mod clip;
-pub mod dialog;
-pub mod i18n;
-pub mod ipc;
-pub mod keys;
+pub use moolux_ui::{app, canvas, clip, dialog, i18n, ipc, keys, theme, ui, unicode, uri, winsize};
 pub mod print;
 pub mod rfb;
-pub mod theme;
-pub mod ui;
-pub mod uri;
-pub mod winsize;
-// Shared with the shell so the terminal and the programs in it agree on how many
-// columns each character takes.
-#[path = "../../moolux-sh/src/unicode.rs"]
-pub mod unicode;

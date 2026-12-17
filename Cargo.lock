@@ -1705,6 +1705,7 @@ dependencies = [
  "moolux-health",
  "moolux-picture",
  "moolux-sound",
+ "moolux-ui",
  "moolux-users",
  "noto-sans-mono-bitmap",
  "symphonia",
@@ -1846,6 +1847,17 @@ dependencies = [
  "libc",
  "moolux-health",
  "moolux-ntp",
+]
+
+[[package]]
+name = "moolux-ui"
+version = "0.1.0"
+dependencies = [
+ "fontdue",
+ "libc",
+ "noto-sans-mono-bitmap",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]
