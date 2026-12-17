@@ -34,7 +34,16 @@ pub fn apply() {
         if let Err(e) = fs::write(format!("/proc/sys/{}", path), value) {
             eprintln!("[init] sysctl {}: {}", path.replace('/', "."), e);
         }
-    }    quiet_corrected_pcie_errors();
+    }
+    memory();
+    quiet_corrected_pcie_errors();
+}
+
+/// Keep the desktop answering when memory runs short: the kernel's multi-generation page
+/// ageing, and huge pages only for programs that ask (kernels without them say nothing).
+fn memory() {
+    let _ = fs::write("/sys/kernel/mm/lru_gen/enabled", "y");
+    let _ = fs::write("/sys/kernel/mm/transparent_hugepage/enabled", "madvise");
 }
 
 /// Errors that PCIe corrected by itself are logged for every one; a flaky device (such as

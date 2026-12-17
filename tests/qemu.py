@@ -131,6 +131,8 @@ def basic():
         check('/media shares its mounts', 'shared:' in out, out)
         out = vm.run('ls -ld /home')
         check('/home leads to the homes in /data', '-> /data/home' in out, out)
+        out = vm.run('cat /sys/kernel/mm/transparent_hugepage/enabled; cat /sys/kernel/mm/lru_gen/enabled')
+        check('huge pages only on request, multi-generation LRU', '[madvise]' in out and '0x0000' not in out, out)
         out = vm.run('lsblk')
         check('lsblk shows the disk', 'vda' in out and 'disk' in out and '8M' in out, out)
         out = vm.run('blkid /dev/vda')
