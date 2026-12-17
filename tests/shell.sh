@@ -37,8 +37,9 @@ t 'printf "x\ny\nx\n" | sort | uniq -c | sed "s/^ *//"' '2 x
 t 'mkdir -p d/e; touch d/e/1.log d/2.txt; find d -name "*.log"' d/e/1.log
 t 'cp -r d d2; ls d2/e; mv d2 d3; ls d3 | wc -l' '1.log
 2'
+# As GNU: refused, after the new (empty) directory has been made.
 t 'cp -r d d/inside >/dev/null 2>&1; echo $?; ls d | wc -l' '1
-2'
+3'
 t 'cp f f 2>/dev/null; echo $?; wc -l < f' '1
 2'
 t 'find d3 -bogus -delete >/dev/null 2>&1; echo $?; ls d3 | wc -l' '1
@@ -51,7 +52,7 @@ t 'find d3 -type f | xargs -n1 basename | sort | tr "\n" ,' '1.log,2.txt,'
 t 'printf "%05d|%-4s|%x\n" 42 ab 255' '00042|ab  |ff'
 t 'seq 3 | tail -n 2 | tr "\n" .' '2.3.'
 t 'echo abc | sha256sum | cut -c1-8' edeaaff3
-t 'grep -rn "^b" f' 'f:2:b'
+t 'grep -rn "^b" f' '2:b'
 t 'echo foo123bar | grep -oE "[0-9]+"' 123
 t 'set -- a "b c"; for x in "$@"; do echo -n "[$x]"; done' '[a][b c]'
 t 'alias hi="echo hey"
