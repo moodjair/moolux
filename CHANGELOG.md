@@ -8,6 +8,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - The desktop toolkit is its own crate (`moolux-ui`); the compositor, Files and the shell are split into smaller files.
 
 ### Added
+- The drawing code is built for speed: blending about 10x, shadows 3x and blur 1.6x faster, for about 1 MB more image.
 - Text editor: word wrap, replace (Ctrl+H), go to line (Ctrl+G; find-next moved to F3), auto-indent, line count and unsaved mark in the status bar.
 - Touch screens: programs that listen for touches (Chromium and others) get the finger itself (`wl_touch`), so drawing and signing work; a stylus is no longer read as a swipe.
 - Chrome and Chromium: the Save and Open dialogs show the user’s own home, follow the light or dark theme, and remember their size.

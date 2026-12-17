@@ -498,3 +498,30 @@ mod tests {
         assert!(dot[4 * 9 + 4] != 0 && dot[3 * 9 + 3] != 0 && dot[0] == 0 && dot[4 * 9 + 4] < 0xffffff);
     }
 }
+
+#[cfg(test)]
+mod speed {
+    use super::*;
+
+    /// How long the costly drawing of one full-HD frame takes. Run by hand:
+    /// `cargo test --release -p moolux-ui speed -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn drawing() {
+        let (w, h) = (1920, 1080);
+        let mut px: Vec<u32> = (0..w * h).map(|i| (i as u32).wrapping_mul(2_654_435_761) & 0xff_ffff).collect();
+        let timed = |name: &str, f: &mut dyn FnMut()| {
+            let start = std::time::Instant::now();
+            for _ in 0..20 {
+                f();
+            }
+            println!("{:>8}: {:.2} ms", name, start.elapsed().as_secs_f64() * 50.0);
+        };
+        timed("blur", &mut || blur(&mut px, w, 8));
+        let mut c = Canvas { px: &mut px, w: w as i32, h: h as i32 };
+        timed("shadow", &mut || c.shadow(100, 100, 1500, 800, 24));
+        timed("round", &mut || c.round(10, 10, 1900, 1000, 24, 0x336699));
+        timed("mix", &mut || c.px.iter_mut().for_each(|p| *p = mix(*p, 0x202020, 90)));
+        std::hint::black_box(c.px[0]);
+    }
+}
