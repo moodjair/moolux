@@ -640,10 +640,10 @@ def server():
         vm.run('yes ein-langer-protokolleintrag | head -c 3000000 > /var/log/big.log', 60)
 
         def fill_to(percent, name):
-            line = [l for l in vm.run('df').splitlines() if l.endswith(' /persist')]
+            line = [l for l in vm.run('df /persist').splitlines() if l.endswith(' /persist')]
             if not line:
                 return
-            used, avail = int(line[0].split()[3]), int(line[0].split()[4])
+            used, avail = int(line[0].split()[2]), int(line[0].split()[3])
             extra = max(0, int((used + avail) * percent / 100) - used)
             vm.run('head -c %d /dev/zero > /data/%s' % (extra * 1024, name), 120)
 
