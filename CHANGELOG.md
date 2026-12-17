@@ -5,6 +5,7 @@ All notable changes to **MooLux OS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Setup without a screen:** `moolux-init.conf` on a FAT stick, the ESP or a CD gives a new machine its name, SSH keys, network, Wi-Fi, firewall and time zone at first boot.
 - **Updates:** a broken download goes on where it stopped, also after a restart; images can trust the next update key beside the present one (`EXTRA_UPDATE_PUBKEYS`).
 - **Less memory on installed systems:** drivers and firmware are used from the data disk (about 80 MiB less on the desktop).
 - **Browser:** `!g`, `!gh`, `!yt`, `!w`, `!id` searches; view page source; save a picture of the page; import bookmarks from Downloads.

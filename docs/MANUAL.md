@@ -189,6 +189,25 @@ service add web -- box run --memory 256M --cpus 2 --pids 100 web nginx -g 'daemo
 
 ---
 
+### Setting up without a screen
+
+Put a file `moolux-init.conf` on a FAT partition (a second stick, or the ESP of the boot disk) or on a CD, and start the machine. It is read only while the system has **no password and no SSH key**, so a stick plugged into a configured machine changes nothing. Anyone who can plug a stick into a machine that was never set up can set it up: set it up before leaving it alone.
+
+```
+hostname=gudang
+ssh_key=ssh-ed25519 AAAA... you@pc
+# ip=INTERFACE dhcp, or ip=INTERFACE ADDRESS/PREFIX [GATEWAY]
+ip=eth0 192.168.1.20/24 192.168.1.1
+dns=1.1.1.1 9.9.9.9
+wifi_ssid=Office
+wifi_password=the password
+firewall=on
+allow=80
+timezone=Asia/Jakarta
+```
+
+Lines that are not understood are shown on the console and skipped. The settings survive a restart only with persistent storage (installed system, or a data disk). The file holds the Wi-Fi password in plain text: remove the stick afterwards. `moolux seed FILE` applies a file by hand.
+
 ## Install to a disk, update, roll back
 
 Boot the ISO, then:

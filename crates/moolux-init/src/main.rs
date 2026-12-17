@@ -559,6 +559,10 @@ fn main() {
     if let Ok(name) = fs::read_to_string("/etc/hostname") {
         let _ = sethostname(name.trim().as_bytes());
     }
+    // A machine that was never set up may bring its settings on a stick or a CD.
+    if let Err(e) = command("/bin/moolux").arg("seed").env("PATH", "/bin").status() {
+        eprintln!("[init] moolux seed: {}", e);
+    }
     tune::apply();
     // After the sysctl settings (swappiness) and before services start using memory.
     let swap = moolux_health::swap::boot();

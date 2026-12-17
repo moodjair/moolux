@@ -1586,6 +1586,56 @@ def datadisk():
     check('files and accounts survive', out.split() == ['disimpan', '1'], out)
 
 
+def seed():
+    """A new machine takes its settings from moolux-init.conf on a FAT stick [REC-10a]."""
+    stick = WORK + '/seed.img'
+    with open(stick, 'wb') as f:
+        f.truncate(4 << 20)
+    subprocess.run([shutil.which('mkfs.vfat') or '/usr/sbin/mkfs.vfat', stick], check=True, capture_output=True)
+    disk = WORK + '/seed-data.img'
+    subprocess.run([ROOT + '/scripts/make-disk.sh', disk, '64M'], check=True, capture_output=True)
+    key = WORK + '/seed-key'
+    subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', key], check=True)
+    with open(key + '.pub') as f:
+        public = f.read().strip()
+
+    def write(text):
+        conf = WORK + '/moolux-init.conf'
+        with open(conf, 'w') as f:
+            f.write(text)
+        subprocess.run(['mcopy', '-o', '-i', stick, conf, '::moolux-init.conf'], check=True)
+
+    write('hostname=gudang\nssh_key=%s\nip=eth0 10.0.2.55/24 10.0.2.2\ndns=10.0.2.3\nfirewall=on\nallow=8080\n'
+          'timezone=Asia/Jakarta\nwarna=biru\n' % public)
+    drives = ['-drive', 'file=%s,format=raw,if=virtio' % stick, '-drive', 'file=%s,format=raw,if=virtio' % disk]
+    port = free_port()
+    vm = VM(nics=user_nic(ssh_port=port), extra=drives)
+    try:
+        if not check('boots with a settings stick', vm.wait_boot(), vm.log):
+            return
+        check('says what it does, and what it cannot read',
+              'Setting up from moolux-init.conf' in vm.log and 'warna is not understood' in vm.log, vm.log)
+        out = vm.run('hostname; ip -4 addr show eth0; cat /etc/resolv.conf; cat /etc/TZ /etc/timezone 2>/dev/null')
+        check('name, address and DNS are set', 'gudang' in out and '10.0.2.55/24' in out and '10.0.2.3' in out, out)
+        out = vm.run('firewall status')
+        check('firewall is on with the extra port', 'firewall: off' not in out and '8080' in out, out)
+        out = vm.run('cat /etc/ssh/authorized_keys; grep -c . /etc/moolux/seeded; grep " /run/moolux/seed " /proc/mounts')
+        check('the key is in place and the stick is let go', public in out and 'vfat' not in out, out)
+        check('poweroff', vm.poweroff())
+    finally:
+        vm.kill()
+    # A configured machine ignores the stick.
+    write('hostname=penyusup\nssh_key=ssh-ed25519 AAAAorangLain x\n')
+    vm = VM(extra=drives)
+    try:
+        if not check('boots again', vm.wait_boot(), vm.log):
+            return
+        out = vm.run('hostname; cat /etc/ssh/authorized_keys')
+        check('a configured machine is not changed', 'gudang' in out and 'penyusup' not in out and 'orangLain' not in out, out)
+    finally:
+        vm.kill()
+
+
 def drivers():
     """With a data disk, drivers and firmware are used from it and leave the memory [REC-01]."""
     kernel, initrd = ROOT + '/build/lts/bzImage', ROOT + '/build/lts/initramfs.cpio.gz'
@@ -1646,7 +1696,7 @@ def drivers():
         vm.kill()
 
 
-GROUPS = {'drivers': drivers, 'sound': sound, 'microphone': microphone, 'datadisk': datadisk, 'eject': usb_eject, 'wifi': wireless, 'usb': usb, 'firewall': firewall, 'install': install, 'box': box, 'server': server, 'basic': basic, 'storage': storage, 'router': router, 'iso': iso}
+GROUPS = {'seed': seed, 'drivers': drivers, 'sound': sound, 'microphone': microphone, 'datadisk': datadisk, 'eject': usb_eject, 'wifi': wireless, 'usb': usb, 'firewall': firewall, 'install': install, 'box': box, 'server': server, 'basic': basic, 'storage': storage, 'router': router, 'iso': iso}
 
 if __name__ == '__main__':
     try:

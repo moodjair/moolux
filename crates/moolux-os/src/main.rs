@@ -21,6 +21,7 @@ mod mtp;
 mod pkg;
 mod power;
 mod print;
+mod seed;
 mod sensors;
 mod share;
 mod slots;
@@ -36,6 +37,7 @@ const USAGE: &str = "usage:
           [--user NAME --password-stdin]  its first account (administrator); the password is the first line of stdin, needs --yes
           [--data DISK2]     keep files and settings on a second disk
           [--keep-data]      reinstall the system, leave files and settings as they are
+  moolux seed [FILE]                    first-boot setup from moolux-init.conf (init runs it)
   moolux update BUNDLE|URL|- [--reboot] install a signed new version in the unused slot
   moolux update check|apply|source [..]  look for, fetch and install from the configured source
   moolux usb-data [DISK] [--yes]        live USB: use the free space for persistent data
@@ -108,6 +110,7 @@ fn main() {
         Some("bench") => bench::run(rest),
         Some("doctor") => doctor::run(rest),
         Some("diag") => diag::run(rest),
+        Some("seed") => seed::run(rest),
         Some("usb-data") => usb::run(rest),
         Some("live-usb") => usb::live_usb(rest),
         Some("rollback") => slots::rollback(),
