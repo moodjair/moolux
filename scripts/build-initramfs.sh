@@ -205,6 +205,10 @@ if [ -f "$UPDATE_KEY" ]; then
     mkdir -p "$ROOTFS_DIR/usr/lib/moolux"
     # The last 32 bytes of the DER form are the key itself.
     openssl pkey -in "$UPDATE_KEY" -pubout -outform DER | tail -c 32 > "$ROOTFS_DIR/usr/lib/moolux/update.pub"
+    # Changing keys: EXTRA_UPDATE_PUBKEYS lists public keys (PEM) that are trusted too.
+    for extra in ${EXTRA_UPDATE_PUBKEYS:-}; do
+        openssl pkey -pubin -in "$extra" -pubout -outform DER | tail -c 32 >> "$ROOTFS_DIR/usr/lib/moolux/update.pub"
+    done
 fi
 
 # Optional extra tools: EXTRA_BIN=dir copies static x86_64 binaries into /bin

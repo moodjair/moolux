@@ -164,6 +164,37 @@ impl Source {
         }
     }
 
+    /// The file from byte `offset` on; the number says where the reader really starts (0
+    /// when the server cannot send a part).
+    fn open_from(&self, name: &str, offset: u64) -> Result<(Box<dyn Read>, u64), String> {
+        if offset == 0 {
+            return Ok((self.open(name)?.0, 0));
+        }
+        match self {
+            Source::Url(base) => {
+                let url = format!("{}/{}", base, name);
+                let mut options = moolux_fetch::Options::new();
+                options.headers.push(("Range".into(), format!("bytes={}-", offset)));
+                let response = moolux_fetch::request(&url, &options)?;
+                let wanted = format!("bytes {}-", offset);
+                match response.status {
+                    206 if response.header("content-range").is_some_and(|r| r.starts_with(&wanted)) => Ok((Box::new(response), offset)),
+                    200 => Ok((Box::new(response), 0)),
+                    // A part that does not fit: take the whole file.
+                    206 | 416 => Ok((self.open(name)?.0, 0)),
+                    status => Err(format!("{}: the server answered {}", url, status)),
+                }
+            }
+            Source::Dir(dir) => {
+                let path = dir.join(name);
+                let fail = |e: io::Error| format!("{}: {}", path.display(), e);
+                let mut file = fs::File::open(&path).map_err(fail)?;
+                io::Seek::seek(&mut file, io::SeekFrom::Start(offset)).map_err(fail)?;
+                Ok((Box::new(file), offset))
+            }
+        }
+    }
+
     fn small(&self, name: &str, limit: u64) -> Result<Vec<u8>, String> {
         let (reader, _) = self.open(name)?;
         let mut out = Vec::new();
@@ -338,40 +369,120 @@ pub fn check(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Download, check and stage. `stage` puts the checked payload where it boots from.
+/// What has arrived of a bundle, kept on the data disk so that the next attempt, also
+/// after a restart, goes on from there.
+struct Partial {
+    path: Option<PathBuf>,
+    file: Option<fs::File>,
+}
+
+impl Partial {
+    /// Named after the checksum in the signed manifest; parts of other bundles are removed.
+    fn open(keep: Option<&Path>, manifest: &Manifest) -> (Partial, Vec<u8>) {
+        let none = (Partial { path: None, file: None }, Vec::new());
+        let Some(dir) = keep else { return none };
+        if fs::create_dir_all(dir).is_err() {
+            return none;
+        }
+        let path = dir.join(format!("{}.part", manifest.sha256));
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if entry.path() != path && entry.path().extension().is_some_and(|e| e == "part") {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        let mut bytes = fs::read(&path).unwrap_or_default();
+        if bytes.len() as u64 > manifest.size {
+            bytes.clear();
+        }
+        let mut partial = Partial { path: Some(path), file: None };
+        partial.restart(&bytes);
+        (partial, bytes)
+    }
+
+    /// Start the file again with what is held. A disk that is full only costs resuming.
+    fn restart(&mut self, held: &[u8]) {
+        let Some(path) = &self.path else { return };
+        self.file = fs::File::create(path).ok().filter(|mut f| io::Write::write_all(&mut f, held).is_ok());
+    }
+
+    fn add(&mut self, chunk: &[u8]) {
+        if self.file.as_mut().is_some_and(|f| io::Write::write_all(f, chunk).is_err()) {
+            self.remove();
+        }
+    }
+
+    fn remove(&mut self) {
+        self.file = None;
+        if let Some(path) = &self.path {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// How often in a row a connection may give nothing before the download is given up.
+const TRIES: u32 = 5;
+
+/// Download, check and stage. `stage` puts the checked payload where it boots from; `keep`
+/// is where a part of a download may wait.
 fn fetch(
     source: &Source,
     manifest: &Manifest,
     key: &[u8],
     running: Option<&Release>,
+    keep: Option<&Path>,
     progress: &Progress,
     stage: &mut dyn FnMut(&Payload) -> Result<String, String>,
 ) -> Result<String, String> {
     allowed(running, &manifest.release, false)?;
-    let (mut reader, _) = source.open(&manifest.bundle)?;
-    let mut bytes = Vec::with_capacity(manifest.size as usize);
+    let (mut partial, mut bytes) = Partial::open(keep, manifest);
+    bytes.reserve(manifest.size as usize - bytes.len());
     let mut chunk = vec![0u8; 1 << 16];
     let mut shown = 101;
-    loop {
-        let n = reader.by_ref().take(manifest.size + 1 - bytes.len() as u64).read(&mut chunk).map_err(|e| format!("download: {}", e))?;
-        if n == 0 {
+    let mut failures = 0;
+    while (bytes.len() as u64) < manifest.size {
+        let held = bytes.len();
+        let problem = match source.open_from(&manifest.bundle, held as u64) {
+            Ok((mut reader, start)) => {
+                if start != held as u64 {
+                    bytes.clear();
+                    partial.restart(&bytes);
+                }
+                loop {
+                    let n = match reader.by_ref().take(manifest.size + 1 - bytes.len() as u64).read(&mut chunk) {
+                        Ok(0) => break "the connection ended early".to_string(),
+                        Ok(n) => n,
+                        Err(e) => break e.to_string(),
+                    };
+                    bytes.extend_from_slice(&chunk[..n]);
+                    partial.add(&chunk[..n]);
+                    let percent = (bytes.len() as u64 * 100 / manifest.size).min(100) as u32;
+                    if percent != shown {
+                        shown = percent;
+                        progress.set("downloading", percent, &format!("{} of {} MiB", bytes.len() >> 20, manifest.size >> 20));
+                    }
+                    if bytes.len() as u64 > manifest.size {
+                        break String::new();
+                    }
+                }
+            }
+            Err(e) => e,
+        };
+        if bytes.len() as u64 >= manifest.size {
             break;
         }
-        bytes.extend_from_slice(&chunk[..n]);
-        let percent = (bytes.len() as u64 * 100 / manifest.size).min(100) as u32;
-        if percent != shown {
-            shown = percent;
-            progress.set("downloading", percent, &format!("{} of {} MiB", bytes.len() >> 20, manifest.size >> 20));
+        failures = if bytes.len() > held { 1 } else { failures + 1 };
+        if failures >= TRIES {
+            return Err(format!("download: {} ({} of {} bytes; run it again to go on from there)", problem, bytes.len(), manifest.size));
         }
-        if bytes.len() as u64 > manifest.size {
-            break;
-        }
+        std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 1 } else { 2000 * failures as u64 }));
     }
     if bytes.len() as u64 != manifest.size {
+        partial.remove();
         return Err(format!("the download has {} bytes, the manifest says {}", bytes.len(), manifest.size));
     }
     progress.set("verifying", 100, "checking the signature");
     if hex(&Sha256::digest(&bytes)) != manifest.sha256 {
+        partial.remove();
         return Err("the download does not match the manifest's checksum; nothing was changed".into());
     }
     let payload = Payload::from_bundle(&bytes[..], Some(key))?;
@@ -382,7 +493,14 @@ fn fetch(
     drop(bytes);
     progress.set("writing", 100, "writing the other slot and reading it back");
     let slot = stage(&payload)?;
+    partial.remove();
     Ok(format!("{} is ready in slot {}; restart to try it (the old version returns by itself if it does not come up)", manifest.release.show(), slot))
+}
+
+/// A folder on the data disk; without one `/data` is memory and nothing is kept there.
+fn keep_dir() -> Option<PathBuf> {
+    let mounts = fs::read_to_string("/proc/mounts").ok()?;
+    mounts.lines().any(|l| l.split_whitespace().nth(1) == Some("/data")).then(|| PathBuf::from("/data/.moolux-update"))
 }
 
 fn parse_apply_args(args: &[String]) -> Result<(bool, Option<&str>), String> {
@@ -409,7 +527,7 @@ pub fn apply(args: &[String]) -> Result<(), String> {
         progress.set("checking", 0, "reading the update source");
         slots::can_stage()?;
         let (source, manifest) = best(configured(source_arg)?, &key)?;
-        fetch(&source, &manifest, &key, Release::running().as_ref(), &progress, &mut |p| slots::stage(p).map(String::from))
+        fetch(&source, &manifest, &key, Release::running().as_ref(), keep_dir().as_deref(), &progress, &mut |p| slots::stage(p).map(String::from))
     })();
     match &result {
         Ok(text) => {
@@ -524,11 +642,83 @@ mod tests {
         };
         let progress = Progress(f.dir.join("progress"));
         let mut staged = 0;
-        let r = fetch(&source, &manifest, &f.public, running, &progress, &mut |_| {
+        let r = fetch(&source, &manifest, &f.public, running, Some(&f.dir.join("keep")), &progress, &mut |_| {
             staged += 1;
             Ok("b".into())
         });
         (r, staged)
+    }
+
+    /// A web server for one folder that stops after `most` bytes of an answer, and sends
+    /// parts when asked to (and when `ranges`).
+    fn flaky_server(dir: PathBuf, most: usize, ranges: bool) -> (String, std::sync::Arc<std::sync::Mutex<Vec<usize>>>) {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = asked.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut lines = io::BufReader::new(stream.try_clone().unwrap()).lines().map_while(Result::ok);
+                let name = lines.next().and_then(|l| l.split(' ').nth(1).map(str::to_string)).unwrap_or_default();
+                let mut from = 0;
+                for line in lines.by_ref().take_while(|l| !l.is_empty()) {
+                    if let Some(range) = line.strip_prefix("Range: bytes=") {
+                        from = range.trim_end_matches('-').parse().unwrap();
+                    }
+                }
+                log.lock().unwrap().push(from);
+                let body = fs::read(dir.join(name.trim_start_matches('/'))).unwrap();
+                let from = if ranges { from } else { 0 };
+                let head = if from > 0 {
+                    format!("HTTP/1.1 206 Partial\r\nContent-Range: bytes {}-{}/{}\r\n", from, body.len() - 1, body.len())
+                } else {
+                    "HTTP/1.1 200 OK\r\n".to_string()
+                };
+                let mut stream = stream;
+                let _ = write!(stream, "{}Content-Length: {}\r\nConnection: close\r\n\r\n", head, body.len() - from);
+                let _ = stream.write_all(&body[from..body.len().min(from + most)]);
+            }
+        });
+        (address, asked)
+    }
+
+    #[test]
+    fn a_broken_download_goes_on_where_it_stopped() {
+        let new = release(20260202000000);
+        let f = fixture("flaky", &new);
+        let size = fs::metadata(f.dir.join("moolux-test.bundle")).unwrap().len() as usize;
+        let manifest = Source::Dir(f.dir.clone()).manifest(&f.public).unwrap();
+        let progress = Progress(f.dir.join("progress"));
+        let keep = f.dir.join("keep");
+        let (address, asked) = flaky_server(f.dir.clone(), size / 3 + 1, true);
+        let r = fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &mut |_| Ok("b".into()));
+        assert!(r.is_ok(), "{:?}", r);
+        assert_eq!(*asked.lock().unwrap(), [0, size / 3 + 1, 2 * (size / 3 + 1)]);
+        assert_eq!(fs::read_dir(&keep).unwrap().count(), 0, "the part is removed when done");
+        // A part from before, also one of another bundle: only what is missing is asked for.
+        let bytes = fs::read(f.dir.join("moolux-test.bundle")).unwrap();
+        fs::write(keep.join(format!("{}.part", manifest.sha256)), &bytes[..1000]).unwrap();
+        fs::write(keep.join("0000.part"), "old").unwrap();
+        let (address, asked) = flaky_server(f.dir.clone(), size, true);
+        assert!(fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &mut |_| Ok("b".into())).is_ok());
+        assert_eq!(*asked.lock().unwrap(), [1000]);
+        assert_eq!(fs::read_dir(&keep).unwrap().count(), 0);
+        // A server that sends no parts: from the start again. A wrong part: thrown away.
+        fs::write(keep.join(format!("{}.part", manifest.sha256)), &bytes[..1000]).unwrap();
+        let (address, _) = flaky_server(f.dir.clone(), size, false);
+        assert!(fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &mut |_| Ok("b".into())).is_ok());
+        fs::write(keep.join(format!("{}.part", manifest.sha256)), vec![0u8; 1000]).unwrap();
+        let (address, _) = flaky_server(f.dir.clone(), size, true);
+        let r = fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &mut |_| Ok("b".into()));
+        assert!(r.unwrap_err().contains("checksum"));
+        assert_eq!(fs::read_dir(&keep).unwrap().count(), 0);
+        // Nothing comes at all: given up, and said so.
+        let (address, asked) = flaky_server(f.dir.clone(), 0, true);
+        let r = fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &mut |_| Ok("b".into()));
+        assert!(r.unwrap_err().contains("run it again"));
+        assert_eq!(asked.lock().unwrap().len(), TRIES as usize);
+        let _ = fs::remove_dir_all(&f.dir);
     }
 
     #[test]

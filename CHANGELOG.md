@@ -5,6 +5,7 @@ All notable changes to **MooLux OS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Updates:** a broken download goes on where it stopped, also after a restart; images can trust the next update key beside the present one (`EXTRA_UPDATE_PUBKEYS`).
 - **Less memory on installed systems:** drivers and firmware are used from the data disk (about 80 MiB less on the desktop).
 - **Browser:** `!g`, `!gh`, `!yt`, `!w`, `!id` searches; view page source; save a picture of the page; import bookmarks from Downloads.
 - **WPA3 hash-to-element (H2E):** `wifi` now joins access points that accept only H2E, and uses it wherever it is offered.

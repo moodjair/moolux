@@ -38,9 +38,12 @@ const MAX_RELEASE: u64 = 4 << 10;
 /// The whole archive after decompression, headers and unknown entries included.
 pub const MAX_BUNDLE: u64 = MAX_KERNEL + MAX_INITRD + (16 << 20);
 
-pub fn signed_by(key: &[u8], message: &[u8], signature: &[u8]) -> bool {
-    let (Ok(key), Ok(signature)) = (<[u8; 32]>::try_from(key), Signature::from_slice(signature)) else { return false };
-    VerifyingKey::from_bytes(&key).is_ok_and(|k| k.verify_strict(message, &signature).is_ok())
+/// `keys` is one 32 byte public key or several in a row: any of them may have signed. A
+/// system built with the next key beside the present one follows a change of keys.
+pub fn signed_by(keys: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    let Ok(signature) = Signature::from_slice(signature) else { return false };
+    let (keys, rest) = keys.as_chunks::<32>();
+    rest.is_empty() && keys.iter().any(|k| VerifyingKey::from_bytes(k).is_ok_and(|k| k.verify_strict(message, &signature).is_ok()))
 }
 
 /// A kernel and initramfs to put into a slot.
@@ -725,6 +728,13 @@ mod tests {
         assert!(signed_by(&key, b"abc", &signature));
         assert!(!signed_by(&key, b"abd", &signature));
         assert!(!signed_by(&key, b"abc", &[]));
+        // Several keys: the signer may be any of them; a broken key file trusts nothing.
+        let other = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]).verifying_key().to_bytes();
+        let both = [&other[..], &key[..]].concat();
+        assert!(signed_by(&both, b"abc", &signature));
+        assert!(!signed_by(&other, b"abc", &signature));
+        assert!(!signed_by(&both[..40], b"abc", &signature));
+        assert!(!signed_by(&[], b"abc", &signature));
         let good = format!("{}  vmlinuz\n{}  initrd\n", sha256(b"K"), sha256(b"I"));
         assert!(Payload::from_bundle(&bundle(&good)[..], None).is_ok());
         let bad = format!("{}  vmlinuz\n{}  initrd\n", sha256(b"K"), sha256(b"X"));
