@@ -71,13 +71,13 @@ pub const MENU: [(&str, &str, &[&str]); 28] = [
 pub struct Entry {
     pub label: String,
     group: &'static str,
-    args: Vec<String>,
+    pub(super) args: Vec<String>,
 }
 
 /// What an open menu holds.
 #[derive(Default)]
 pub struct Menu {
-    entries: Vec<Entry>,
+    pub(super) entries: Vec<Entry>,
     /// The group shown, the entry the keys are on, and the page of a long list.
     group: &'static str,
     chosen: usize,
@@ -95,7 +95,7 @@ struct Layout {
     top: i32,
 }
 
-fn icon(args: &[String]) -> &str {
+pub(super) fn icon(args: &[String]) -> &str {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {
         ["term", "top"] => "tasks",
@@ -225,6 +225,30 @@ impl State {
     fn special(&mut self, label: &str) {
         if let Some(e) = self.start_menu.entries.iter().find(|e| e.label == label).cloned() {
             self.start(&e);
+        }
+    }
+
+    /// The program of the list at a point of the classic menu.
+    fn menu_entry_at(&self, x: i32, y: i32) -> Option<Entry> {
+        let l = self.menu_layout();
+        if x < RAIL_W + CAT_W || y < l.top {
+            return None;
+        }
+        let row = ((y - l.top) / ROW_H) as usize;
+        let top = self.start_menu.page.min(l.list.len().saturating_sub(l.page_size));
+        l.list.get(top + row).filter(|_| row < l.page_size).cloned()
+    }
+
+    /// The right button on a program of the menu: pin it, or put it on the desktop.
+    pub(super) fn menu_context(&mut self, x: i32, y: i32) {
+        let found = if self.is_modern() {
+            self.grid_at(x, y).and_then(|i| self.grid_list().get(i).cloned())
+        } else {
+            self.menu_entry_at(x, y)
+        };
+        let Some(found) = found else { return };
+        if let Some(i) = self.start_menu.entries.iter().position(|e| e.label == found.label) {
+            self.open_pin_menu(super::pins::Target::Entry(i), x, y);
         }
     }
 
@@ -443,18 +467,17 @@ impl State {
             c.round(rx, ry, 38, 38, 8, if hovered { ui::SELECT } else { 0x2b2b2b });
             ui::icon(c, kind, rx + 7, ry + 7, 24);
         }
+        let mut named = None;
         for (k, (label, kind)) in RAIL_BOT.iter().enumerate() {
             let (rx, ry) = (7, panel - 10 - (RAIL_BOT.len() - k) as i32 * 44);
             let hovered = over_rect(rx, ry, 38, 38);
-            let bg = if *label == "Power off" {
-                if hovered { 0xd94545 } else { 0xb53434 }
-            } else if hovered {
-                ui::SELECT
-            } else {
-                0x2b2b2b
-            };
-            c.round(rx, ry, 38, 38, 8, bg);
+            c.round(rx, ry, 38, 38, 8, if hovered { ui::SELECT } else { 0x2b2b2b });
             ui::icon(c, kind, rx + 7, ry + 7, 24);
+            if hovered {
+                // What it does, beside it: an icon alone is a guess when it switches off.
+                let wide = crate::canvas::text_width(label) + 16;
+                named = Some((RAIL_W + 4, ry + 6, wide, *label));
+            }
         }
         // Wide search bar across columns 2 & 3.
         let field = ui::Rect { x: RAIL_W + 12, y: menu_top + 12, w: CAT_W + LIST_W - 24, h: 32 };
@@ -474,7 +497,7 @@ impl State {
         let over = |x: i32, w: i32, y: i32| px >= x && px < x + w && py >= y && py < y + ROW_H;
         let text_y = (ROW_H - GLYPH_H) / 2;
         let group_icon = |g: &str| match g {
-            ALL_GROUP => "desk",
+            ALL_GROUP => "moolux",
             "Internet" => "browser",
             "Office" => "edit",
             "Programming" => "term",
@@ -514,6 +537,10 @@ impl State {
                 top: first,
             };
             bar.draw(c);
+        }
+        if let Some((x, y, wide, label)) = named {
+            c.round(x, y, wide, 26, 6, 0x111111);
+            c.text(x + 8, y + 5, label, 0xf0f0f0);
         }
     }
 }
@@ -571,6 +598,23 @@ mod tests {
             assert!(g.pages * g.per_page() >= 40 && (g.pages - 1) * g.per_page() < 40);
         }
         assert_eq!(grid((1280, 800), 0).pages, 1);
+    }
+
+    #[test]
+    fn the_four_ways_out_look_different() {
+        let drawn = |kind: &str| {
+            let mut px = vec![0u32; 20 * 20];
+            ui::icon(&mut Canvas { px: &mut px, w: 20, h: 20 }, kind, 0, 0, 20);
+            px
+        };
+        let all: Vec<Vec<u32>> = ["lock", "logout", "restart", "poweroff", "moolux"].iter().map(|k| drawn(k)).collect();
+        for (i, a) in all.iter().enumerate() {
+            assert!(a.iter().filter(|p| **p != 0).count() > 60, "icon {} is nearly empty", i);
+            for b in &all[i + 1..] {
+                let differ = a.iter().zip(b).filter(|(x, y)| x != y).count();
+                assert!(differ > 80, "icons {} and another differ in {} pixels only", i, differ);
+            }
+        }
     }
 
     #[test]

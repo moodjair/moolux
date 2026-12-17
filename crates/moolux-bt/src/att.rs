@@ -415,3 +415,19 @@ mod tests {
         assert_eq!(answer_request(&[READ_RSP, 1]), None);
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[&[0x11, 6, 1, 0, 5, 0, 0x00, 0x18], &[0x09, 7, 2, 0, 0x12, 3, 0, 0x19, 0x2a], &[0x05, 1, 4, 0, 2, 0x29]]) {
+            let _ = (entries(&b), services(&b), characteristics(&b), descriptors(&b), answer_request(&b));
+        }
+    }
+}

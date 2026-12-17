@@ -267,3 +267,19 @@ mod tests {
         assert_eq!(answers, vec![(Ipv4Addr::new(192, 168, 1, 42), 120)]);
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[&[0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0, 3, b'n', b'u', b'c', 5, b'l', b'o', b'c', b'a', b'l', 0, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 10, 0, 0, 2]]) {
+            let _ = parse_a_answers(&b, "nuc.local");
+        }
+    }
+}

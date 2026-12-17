@@ -224,3 +224,19 @@ mod tests {
         let _ = sbc_capability(&[0; 4096]);
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[&[0x12, 0x01, 0x04, 0x02], &[0x10, 0x02, 0x04], &[0x04, 0x03, 0x02, 0x01, 0x04]]) {
+            let _ = parse(&b);
+        }
+    }
+}

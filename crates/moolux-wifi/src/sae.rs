@@ -387,3 +387,22 @@ mod tests {
         assert!(sta.process_commit(&[1, 2, 3]).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        let new = || Sae::new("rahasia-rahasia", [2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2], [7; 32], [9; 32]).unwrap();
+        let mut seed = vec![19, 0];
+        seed.extend([1u8; 96]);
+        for b in super::mangle::inputs(&[&seed]).into_iter().step_by(20) {
+            let _ = new().process_commit(&b);
+        }
+    }
+}

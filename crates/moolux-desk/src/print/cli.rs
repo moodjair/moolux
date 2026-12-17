@@ -9,6 +9,8 @@ pub const USAGE: &str = "usage:
   print [-P PRINTER] [-n COPIES] [--duplex] [--color|--mono] [--pages 1-3,5]
         [--media a4|letter|NAME] [--title TITLE] FILE...    print files (- reads standard input)
   print list [--wait SECONDS]       saved printers, and printers found on the network
+  print scanners                     network scanners (eSCL/AirScan)
+  print scan FILE.jpg|.pdf [-s NAME|ADDRESS] [--gray] [--dpi N]
   print add NAME ADDRESS            save a printer (ipp://HOST[:PORT]/ipp/print, or just HOST)
         [--replace]                 give a name already saved this address instead
   print remove NAME | default NAME
@@ -27,6 +29,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("list") => list(&args[1..]),
+        Some("scanners") => super::scan::list(),
+        Some("scan") => super::scan::run(&args[1..]),
         Some("add") => match args[1..].iter().filter(|a| *a != "--replace").collect::<Vec<_>>().as_slice() {
             [name, address] => {
                 let uri = client::normalize(address)?;

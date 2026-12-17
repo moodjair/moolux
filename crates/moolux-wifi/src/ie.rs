@@ -229,3 +229,19 @@ mod tests {
         assert!(Rsn::choose(&rsn(6, 0xc0)).unwrap().protect_management);
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[&[48, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 0]]) {
+            let _ = parse(&b);
+        }
+    }
+}

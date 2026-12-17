@@ -8,7 +8,15 @@ use std::time::Duration;
 
 use crate::service;
 
-const DEFAULT_ADDR: &str = "0.0.0.0:9100";
+/// There is no authentication, so only this machine can ask unless it is told otherwise.
+const DEFAULT_ADDR: &str = "127.0.0.1:9100";
+/// One line, `ADDRESS:PORT`, for a monitoring server elsewhere.
+const ADDR_FILE: &str = "/etc/metrics.listen";
+
+fn address(from_env: Option<String>, file: &str) -> String {
+    let first = |t: &str| t.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).map(String::from);
+    from_env.or_else(|| fs::read_to_string(file).ok().and_then(|t| first(&t))).unwrap_or_else(|| DEFAULT_ADDR.to_string())
+}
 
 fn read_uptime() -> f64 {
     fs::read_to_string("/proc/uptime")
@@ -149,7 +157,7 @@ fn handle(mut stream: TcpStream) {
 }
 
 pub fn serve() {
-    let addr = std::env::var("MOOLUX_METRICS_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_string());
+    let addr = address(std::env::var("MOOLUX_METRICS_ADDR").ok(), ADDR_FILE);
     let listener = match TcpListener::bind(&addr) {
         Ok(l) => l,
         Err(e) => {
@@ -165,6 +173,17 @@ pub fn serve() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metrics_stay_on_this_machine_unless_told_otherwise() {
+        let file = std::env::temp_dir().join(format!("metrics-listen-{}", std::process::id()));
+        let path = file.to_str().unwrap();
+        assert_eq!(address(None, path), "127.0.0.1:9100");
+        fs::write(&file, "# for the monitoring server\n0.0.0.0:9100\n").unwrap();
+        assert_eq!(address(None, path), "0.0.0.0:9100");
+        assert_eq!(address(Some("[::1]:1".into()), path), "[::1]:1");
+        let _ = fs::remove_file(file);
+    }
 
     #[test]
     fn prometheus_output_contains_core_metrics() {

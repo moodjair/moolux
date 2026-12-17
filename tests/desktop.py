@@ -210,11 +210,11 @@ def desktop():
         type_text('touch /tmp/osk-', 0.5)
         click(84 + 8 + 4 * 34 + 15, 783, 2)
         screen('osk')
-        click(829, 658, 0.5)               # l
-        click(298, 658, 0.5)               # s
-        click(1180, 658, 2)                # Enter
+        click(829, 650, 0.5)               # l
+        click(298, 650, 0.5)               # s
+        click(1180, 650, 2)                # Enter
         expect(vm, 'on-screen keyboard types into the terminal', 'ls /tmp', 'osk-ls')
-        click(1180, 740, 2)                # Hide
+        click(1180, 732, 2)                # Hide
         type_text('sudo id -u > /tmp/sudo\n', 3)
         type_text('rahasia123\n', 4)
         expect(vm, 'sudo works for an administrator', 'cat /tmp/sudo', '0')
@@ -570,7 +570,7 @@ def desktop():
         key('alt-f4', wait=2)
 
         click(40, 783)                      # menu
-        click(60, 800 - 34 - 28 * 2 - 28 // 2, 4)    # third from the end: log out
+        click(60, 800 - 42 - 28 * 2 - 28 // 2, 4)    # third from the end: log out
         out = vm.run('ps | grep -c "[d]esk term"')
         check('logging out closes the applications', out.split()[:1] == ['0'], out)
         screen('logout')
@@ -695,7 +695,7 @@ def dragging():
 
         def log_out():
             key('meta_l', wait=3)
-            click(26, 646, 9)  # the icon rail: Lock, Log out, Restart, Power off
+            click(26, 638, 9)  # the icon rail: Lock, Log out, Restart, Power off
 
         log_out()
         out = running('edit')

@@ -1,0 +1,9 @@
+[package]
+name = "moolux-vault"
+version = "0.1.0"
+edition = "2021"
+description = "Passphrase encryption of small secrets: Argon2id and ChaCha20-Poly1305"
+
+[dependencies]
+argon2 = { workspace = true }
+chacha20poly1305 = "0.10"

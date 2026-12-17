@@ -2,6 +2,7 @@
 //! swap, so that running low on memory slows the machine down instead of killing programs,
 //! and a look at the ext4 superblock, so that damage after a power cut gets noticed.
 
+pub mod crash;
 pub mod ext4;
 pub mod monitor;
 pub mod size;

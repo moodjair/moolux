@@ -33,6 +33,22 @@ pub struct Paths {
     pub media: PathBuf,
 }
 
+/// Marks a `moolux pkg` program among the add-ons.
+const PROGRAM: &str = "pkg.";
+
+/// The table of `moolux pkg list` in the form of `desk addon list`.
+fn program_lines(table: &str) -> String {
+    let mut out = String::new();
+    for line in table.lines().skip(1) {
+        let mut words = line.split_whitespace().peekable();
+        let (Some(name), Some(version)) = (words.next(), words.next()) else { continue };
+        let have = words.next_if(|w| *w == "yes" || *w == "old").is_some();
+        let about = words.collect::<Vec<_>>().join(" ");
+        out.push_str(&format!("{}{}\t{}\t{}\t{}: {}\n", PROGRAM, name, u8::from(have), version, name, about));
+    }
+    out
+}
+
 impl Paths {
     pub fn system() -> Paths {
         Paths {
@@ -228,17 +244,27 @@ impl Helper {
             }
             Action::ServiceLogs { name } => self.tool("/bin/service", &["logs", "-n", "200", name], None, 20),
             Action::AddonList => self.addon_list().map(String::into_bytes),
-            Action::AddonCheck => self.job("Check for updates", "/bin/desk", &["addon", "check"]),
+            // The desktop's check also fetches the program list; a server has only the latter.
+            Action::AddonCheck => match self.desk_list() {
+                Ok(_) => self.job("Check for updates", "/bin/desk", &["addon", "check"]),
+                Err(_) => self.job("Check for updates", "/bin/moolux", &["pkg", "check"]),
+            },
             Action::AddonInstall { id } => {
                 self.known_addon(id)?;
                 if id == "chromium" {
                     return Err("Chromium comes from a file: install it from Settings on the desktop".into());
                 }
-                self.job(&format!("Install {}", id), "/bin/desk", &["addon", "install", id])
+                match id.strip_prefix(PROGRAM) {
+                    Some(name) => self.job(&format!("Install {}", name), "/bin/moolux", &["pkg", "install", name]),
+                    None => self.job(&format!("Install {}", id), "/bin/desk", &["addon", "install", id]),
+                }
             }
             Action::AddonRemove { id, .. } => {
                 self.known_addon(id)?;
-                self.job(&format!("Remove {}", id), "/bin/desk", &["addon", "remove", id])
+                match id.strip_prefix(PROGRAM) {
+                    Some(name) => self.job(&format!("Remove {}", name), "/bin/moolux", &["pkg", "remove", name]),
+                    None => self.job(&format!("Remove {}", id), "/bin/desk", &["addon", "remove", id]),
+                }
             }
             Action::Job { id } => self.job_status(*id),
             Action::LogList => Ok(self.log_list().into_bytes()),
@@ -309,7 +335,18 @@ impl Helper {
         }
     }
 
+    /// The desktop's add-ons and the programs of `moolux pkg`; a server has only programs.
     fn addon_list(&self) -> Result<String, String> {
+        let desk = self.desk_list();
+        let programs = self.tool("/bin/moolux", &["pkg", "list"], None, 30).map(|b| program_lines(&String::from_utf8_lossy(&b))).unwrap_or_default();
+        match desk {
+            Ok(list) => Ok(list + &programs),
+            Err(_) if !programs.is_empty() => Ok(programs),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn desk_list(&self) -> Result<String, String> {
         match self.tool("/bin/desk", &["addon", "list"], None, 30) {
             Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
             Err(e) if e.contains("/bin/desk") => Err("Software needs the desktop edition (there is no desk program here)".into()),
@@ -759,7 +796,28 @@ mod tests {
         assert!(ask(&h, "root", "addon-install", &["not-listed"]).unwrap_err().contains("no such"));
         assert!(ask(&h, "root", "addon-install", &["chromium"]).unwrap_err().contains("file"));
         assert!(ask(&h, "root", "addon-remove", &["evil", "kata-sandi-1"]).is_err());
-        assert!(lock(&calls).iter().all(|(_, a, _)| a.first().map(String::as_str) == Some("addon") && a[1] == "list"));
+        // Refused requests only ever read the two lists.
+        assert!(lock(&calls).iter().all(|(_, a, _)| a.get(1).map(String::as_str) == Some("list")));
+    }
+
+    #[test]
+    fn programs_are_offered_beside_the_add_ons() {
+        let table = "NAME       VERSION   HAVE ABOUT\nrg         15.1.0    yes  Search text\nfd         10.3.0         Find files\ndust       1.0       old  Disk use\n";
+        assert_eq!(program_lines(table), "pkg.rg\t1\t15.1.0\trg: Search text\npkg.fd\t0\t10.3.0\tfd: Find files\npkg.dust\t1\t1.0\tdust: Disk use\n");
+        // A server has no desktop: the programs are still there, and install by their name.
+        let (h, calls, _, fake) = setup("programs");
+        lock(&fake.say).insert("/bin/desk addon list".into(), (127, "/bin/desk: not found".into()));
+        lock(&fake.say).insert("/bin/moolux pkg list".into(), (0, table.into()));
+        assert!(ask(&h, "root", "addon-list", &[]).unwrap().starts_with("pkg.rg\t1"));
+        assert!(ask(&h, "root", "addon-install", &["pkg.nothing"]).is_err());
+        ask(&h, "root", "addon-install", &["pkg.fd"]).unwrap();
+        for _ in 0..50 {
+            if lock(&calls).iter().any(|(p, a, _)| p == "/bin/moolux" && a == &["pkg", "install", "fd"]) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the program was not installed: {:?}", lock(&calls));
     }
 
     #[test]

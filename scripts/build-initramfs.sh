@@ -130,8 +130,14 @@ if command -v grub-mkimage >/dev/null 2>&1 && [ -f /usr/lib/grub/i386-pc/boot.im
     grub-mkimage -O x86_64-efi -p /grub -o "$LIB/BOOTX64.EFI" $GRUB_MODULES
     EMPTY="$(mktemp)"
     truncate -s 64M "$EMPTY"
-    mkfs.ext4 -q -F -b 4096 -O 64bit,metadata_csum -L MOOPERSIST "$EMPTY"
-    gzip -9 -c "$EMPTY" > "$LIB/data.ext4.gz"
+    fixed=
+    if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+        # No random identifiers and no clock in the empty file system.
+        id="$(printf '%08x-0000-4000-8000-000000000000' "$SOURCE_DATE_EPOCH")"
+        fixed="-U $id -E hash_seed=$id"
+    fi
+    E2FSPROGS_FAKE_TIME="${SOURCE_DATE_EPOCH:-}" mkfs.ext4 -q -F -b 4096 -O 64bit,metadata_csum -L MOOPERSIST $fixed "$EMPTY"
+    gzip -9 -n -c "$EMPTY" > "$LIB/data.ext4.gz"
     rm -f "$EMPTY"
 else
     echo "[build] Note: GRUB or e2fsprogs missing, 'moolux install' will not work in this image"
@@ -196,7 +202,9 @@ ln -sf certs/ca-certificates.crt "$ROOTFS_DIR/etc/ssl/cert.pem"
 # image is never installed over a newer one. The same file goes beside the initramfs for
 # scripts/make-bundle.sh, which puts it in the signed bundle (copied after packing).
 mkdir -p "$ROOTFS_DIR/usr/lib/moolux"
-printf 'version=%s\nserial=%s\n' "$(cat "$ROOT_DIR/VERSION")" "$(date -u +%Y%m%d%H%M%S)" > "$ROOTFS_DIR/usr/lib/moolux/release"
+# With SOURCE_DATE_EPOCH (for example `git log -1 --format=%ct`) the same sources give the
+# same image, byte for byte; without it the build is stamped with the time now.
+printf 'version=%s\nserial=%s\n' "$(cat "$ROOT_DIR/VERSION")" "$(date -u ${SOURCE_DATE_EPOCH:+-d "@$SOURCE_DATE_EPOCH"} +%Y%m%d%H%M%S)" > "$ROOTFS_DIR/usr/lib/moolux/release"
 
 # With a signing key on this machine (scripts/make-bundle.sh makes it), the image only
 # accepts updates signed with it.
@@ -275,10 +283,17 @@ OUTPUT="$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"
 echo "[build] Packing $OUTPUT..."
 (
     cd "$ROOTFS_DIR"
+    reproducible=
+    if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+        # One time for every file, and no inode numbers of this machine.
+        find . -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+        reproducible=--reproducible
+    fi
+    pack() { find . -print0 | LC_ALL=C sort -z | cpio --null -o --format=newc -R 0:0 $reproducible 2>/dev/null; }
     if [ "${INITRAMFS_COMP:-zstd}" = zstd ] && command -v zstd >/dev/null 2>&1; then
-        find . -print0 | cpio --null -o --format=newc -R 0:0 2>/dev/null | zstd -T0 -19 -q > "$OUTPUT"
+        pack | zstd -T0 -19 -q > "$OUTPUT"
     else
-        find . -print0 | cpio --null -o --format=newc -R 0:0 2>/dev/null | gzip -9 > "$OUTPUT"
+        pack | gzip -9 -n > "$OUTPUT"
     fi
 )
 

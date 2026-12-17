@@ -11,6 +11,7 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::client::WebPkiServerVerifier;
 use rustls::crypto::CryptoProvider;
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, RootCertStore, SignatureScheme, StreamOwned};
+use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -92,6 +93,30 @@ impl ServerCertVerifier for AcceptAny {
     }
 }
 
+/// Certificates of one's own (a company proxy, a home server), PEM files trusted beside the
+/// built-in ones. `/etc` is kept across restarts.
+const LOCAL_CA_DIR: &str = "/etc/ssl/local";
+
+/// Add the certificates of the local folder. A file that cannot be used is named and
+/// skipped: one bad file must not stop every download.
+pub fn add_local_roots(roots: &mut RootCertStore) {
+    let dir = std::env::var_os("MOOLUX_CA_DIR").map_or_else(|| LOCAL_CA_DIR.into(), std::path::PathBuf::from);
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for path in entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "pem" || x == "crt")) {
+        let added = CertificateDer::pem_file_iter(&path).map_err(|e| e.to_string()).and_then(|certs| {
+            let mut count = 0;
+            for cert in certs {
+                roots.add(cert.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                count += 1;
+            }
+            if count == 0 { Err("there is no certificate in it".to_string()) } else { Ok(()) }
+        });
+        if let Err(e) = added {
+            eprintln!("certificate {}: {}", path.display(), e);
+        }
+    }
+}
+
 fn tls_config(verify: bool, tls12_only: bool) -> Result<Arc<ClientConfig>, String> {
     let provider = Arc::new(rustls_rustcrypto::provider());
     let versions: &[&'static rustls::SupportedProtocolVersion] =
@@ -102,6 +127,7 @@ fn tls_config(verify: bool, tls12_only: bool) -> Result<Arc<ClientConfig>, Strin
     let config = if verify {
         let mut roots = RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        add_local_roots(&mut roots);
         let verifier = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
             .build()
             .map_err(|e| e.to_string())?;
@@ -411,11 +437,17 @@ fn one_request(url: &Url, o: &Options, tls12_only: bool, until: Option<Instant>)
 /// Send the request and follow redirects. HTTPS tries TLS 1.3 first, then 1.2.
 pub fn request(url: &str, o: &Options) -> Result<Response, String> {
     let mut url = parse_url(url)?;
+    let host = url.host.clone();
+    let mut o = o.clone();
     let until = o.deadline.and_then(|d| Instant::now().checked_add(d));
     for _ in 0..=o.max_redirects {
-        let response = match one_request(&url, o, false, until) {
+        // What identifies the caller to one server is not handed to another it points to.
+        if url.host != host {
+            o.headers.retain(|h| !h.0.eq_ignore_ascii_case("authorization") && !h.0.eq_ignore_ascii_case("cookie"));
+        }
+        let response = match one_request(&url, &o, false, until) {
             Ok(r) => r,
-            Err(first) if url.https && !first.contains("certificate") => one_request(&url, o, true, until).map_err(|_| first)?,
+            Err(first) if url.https && !first.contains("certificate") => one_request(&url, &o, true, until).map_err(|_| first)?,
             Err(e) => return Err(e),
         };
         if matches!(response.status, 301 | 302 | 303 | 307 | 308) {
@@ -446,6 +478,48 @@ mod tests {
         let u = parse_url("http://host?q=1").unwrap();
         assert_eq!(u.path, "/?q=1");
         assert!(parse_url("ftp://x").is_err());
+    }
+
+    #[test]
+    fn a_certificate_of_ones_own_is_trusted_once_it_is_in_the_folder() {
+        use std::process::{Command, Stdio};
+        let dir = std::env::temp_dir().join(format!("fetch-ca-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("local")).unwrap();
+        let openssl = |args: &str| Command::new("openssl").args(args.split(' ')).current_dir(&dir).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+        std::fs::write(dir.join("ext"), "subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n").unwrap();
+        let made = openssl("req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 2 -subj /CN=test-ca")
+            && openssl("req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout s.key -out s.csr -subj /CN=server")
+            && openssl("x509 -req -in s.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out s.pem -days 2 -extfile ext");
+        if !made {
+            eprintln!("skipped: no openssl");
+            return;
+        }
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut server = Command::new("openssl")
+            .args(["s_server", "-quiet", "-www", "-cert", "s.pem", "-key", "s.key", "-accept", &port.to_string()])
+            .current_dir(&dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let url = format!("https://127.0.0.1:{}/", port);
+        std::env::set_var("MOOLUX_CA_DIR", dir.join("local"));
+        let ask = || (0..100).find_map(|_| match get(&url) {
+            Err(e) if e.contains("refused") => { std::thread::sleep(Duration::from_millis(50)); None }
+            other => Some(other.map(|r| r.status)),
+        }).unwrap_or_else(|| Err("the server did not start".into()));
+        let without = ask();
+        std::fs::write(dir.join("local/broken.pem"), "not a certificate").unwrap();
+        std::fs::copy(dir.join("ca.pem"), dir.join("local/office.crt")).unwrap();
+        let with = ask();
+        std::env::remove_var("MOOLUX_CA_DIR");
+        let _ = server.kill();
+        let _ = server.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(without.as_ref().is_err_and(|e| e.contains("certificate")), "{:?}", without);
+        assert_eq!(with, Ok(200));
     }
 
     #[test]

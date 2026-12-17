@@ -33,7 +33,10 @@ fn unpack(source: impl Read, into: &PathBuf) -> io::Result<u64> {
     } else {
         Box::new(source)
     };
-    let mut archive = Archive::new(reader);
+    unpack_archive(Archive::new(reader), into, false)
+}
+
+fn unpack_archive(mut archive: Archive<Box<dyn Read + '_>>, into: &PathBuf, layer: bool) -> io::Result<u64> {
     archive.set_preserve_permissions(true);
     archive.set_preserve_ownerships(true);
     let mut count = 0;
@@ -46,12 +49,29 @@ fn unpack(source: impl Read, into: &PathBuf) -> io::Result<u64> {
         ) {
             continue;
         }
+        if layer && entry.path()?.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b".wh.")) {
+            continue;
+        }
         // `unpack_in` refuses paths that would land outside the root.
         if entry.unpack_in(into)? {
             count += 1;
         }
     }
     Ok(count)
+}
+
+/// One layer of an image over what is there, its deletions first applied.
+pub fn layer(file: &str, into: &PathBuf) -> io::Result<()> {
+    let open = || -> io::Result<Archive<Box<dyn Read>>> {
+        let mut source = BufReader::new(fs::File::open(file)?);
+        let gzip = source.fill_buf()?.starts_with(&[0x1f, 0x8b]);
+        Ok(Archive::new(if gzip { Box::new(MultiGzDecoder::new(source)) } else { Box::new(source) }))
+    };
+    // A deletion is of what the layers below put there, never of this layer's own files.
+    for entry in open()?.entries()? {
+        crate::oci::whiteout(into, &entry?.path()?);
+    }
+    unpack_archive(open()?, into, true).map(drop)
 }
 
 pub fn import(args: &[String]) -> Result<(), String> {

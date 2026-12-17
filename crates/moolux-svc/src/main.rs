@@ -13,6 +13,7 @@ fn main() {
     // Die quietly when a pipeline reader exits early (`service logs x | head`).
     // SAFETY: restoring the default disposition before any other thread exists.
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    moolux_health::crash::record_panics("svcd");
     let mut args = std::env::args();
     let name = args.next().unwrap_or_default();
     let name = Path::new(&name)

@@ -6,11 +6,16 @@ use std::net::{TcpListener, TcpStream};
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let mut port: u16 = 9100;
+    let mut listen = String::from("127.0.0.1");
     let mut once = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--once" => once = true,
+            "--listen" => {
+                i += 1;
+                listen = args.get(i).ok_or("--listen requires an address")?.clone();
+            }
             "--port" | "-p" => {
                 i += 1;
                 port = args
@@ -19,7 +24,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     .parse()
                     .map_err(|_| "invalid port")?;
             }
-            a => return Err(format!("unknown option '{}' (usage: moolux metrics [--port 9100 | --once])", a)),
+            a => return Err(format!("unknown option '{}' (usage: moolux metrics [--listen 127.0.0.1] [--port 9100] | --once)", a)),
         }
         i += 1;
     }
@@ -29,8 +34,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    let listener = TcpListener::bind(("0.0.0.0", port)).map_err(|e| e.to_string())?;
-    println!("moolux metrics listening on http://0.0.0.0:{}/metrics", port);
+    let listener = TcpListener::bind((listen.as_str(), port)).map_err(|e| e.to_string())?;
+    println!("moolux metrics listening on http://{}:{}/metrics", listen, port);
     for stream in listener.incoming().flatten() {
         std::thread::spawn(move || {
             let _ = handle_conn(stream);

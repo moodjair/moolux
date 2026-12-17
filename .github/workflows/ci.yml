@@ -20,6 +20,11 @@ jobs:
       - name: Test
         shell: bash
         run: ./tests/run.sh 2>&1 | tee run.log
+      - name: Size budget
+        run: sh scripts/size-budget.sh
+      - name: Boot time and idle memory
+        # Generous: a runner is slower than a real machine, and may have no KVM.
+        run: MAX_BOOT_S=60 MAX_USED_MIB=120 RUNS=3 python3 tests/bench.py
       - name: Show failures as annotations
         if: failure()
         run: grep -E 'FAIL|^error|Error|failure\(s\)' run.log | head -n 10 | sed 's/^/::error::/' || true

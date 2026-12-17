@@ -373,3 +373,19 @@ mod tests {
         assert!(e.contains("no answer"), "{}", e);
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[&[2, 1, 2, 3, 0, 1, 0, 2, 0, 1, 0, 3, 0, 12, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 0]]) {
+            let _ = parse(&b);
+        }
+    }
+}

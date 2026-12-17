@@ -6,6 +6,8 @@
 //! run hostile code in it.
 
 mod image;
+mod json;
+mod oci;
 mod procs;
 mod pull;
 mod run;
@@ -14,6 +16,7 @@ mod seccomp;
 const USAGE: &str = "usage:
   box import NAME FILE.tar[.gz] | -      create a container from a root filesystem
   box pull alpine [NAME]                 download the Alpine base (checked by SHA-256) and import it
+  box pull IMAGE[:TAG] [NAME]            an image from Docker Hub or another registry (nginx, ghcr.io/o/n:1)
   box list | remove NAME
   box run [options] NAME [command [args...]]
       -d, --detach     run in the background; output goes to box logs NAME

@@ -117,20 +117,17 @@ pub struct Credential {
     pub password: String,
 }
 
-pub fn seal_vault(entries: &[Credential], master_key: &str) -> Vec<u8> {
+pub fn seal_vault(entries: &[Credential], master_key: &str) -> Result<Vec<u8>, String> {
     let mut plain = String::new();
     for c in entries {
         plain.push_str(&format!("{}\t{}\t{}\n", c.origin, c.username, c.password));
     }
-    let mut out = b"MOOVLT1\0".to_vec();
-    out.extend_from_slice(&xor_stream(plain.as_bytes(), master_key.as_bytes()));
-    out
+    moolux_vault::seal("passwords", master_key, plain.as_bytes())
 }
 
 pub fn open_vault(sealed: &[u8], master_key: &str) -> Result<Vec<Credential>, String> {
-    let body = sealed.strip_prefix(b"MOOVLT1\0").ok_or("invalid vault header")?;
-    let plain = xor_stream(body, master_key.as_bytes());
-    let text = String::from_utf8(plain).map_err(|_| "wrong master key or corrupt vault")?;
+    let plain = moolux_vault::open("passwords", master_key, sealed)?;
+    let text = String::from_utf8(plain).map_err(|_| "corrupt vault")?;
     Ok(text
         .lines()
         .filter_map(|l| {
@@ -185,7 +182,7 @@ pub fn tabs_to_suspend(tabs: &[TabActivity], threshold_secs: u64) -> Vec<usize> 
 }
 
 /// Pack bookmarks + credentials into one encrypted `.moosync` payload for LAN/SFTP sync.
-pub fn export_sync_bundle(bookmarks: &[(String, String)], creds: &[Credential], pass: &str) -> Vec<u8> {
+pub fn export_sync_bundle(bookmarks: &[(String, String)], creds: &[Credential], pass: &str) -> Result<Vec<u8>, String> {
     let mut text = String::new();
     for (u, t) in bookmarks {
         text.push_str(&format!("B\t{}\t{}\n", u, t));
@@ -193,14 +190,11 @@ pub fn export_sync_bundle(bookmarks: &[(String, String)], creds: &[Credential], 
     for c in creds {
         text.push_str(&format!("C\t{}\t{}\t{}\n", c.origin, c.username, c.password));
     }
-    let mut out = b"MOOSYNC1".to_vec();
-    out.extend_from_slice(&xor_stream(text.as_bytes(), pass.as_bytes()));
-    out
+    moolux_vault::seal("sync", pass, text.as_bytes())
 }
 
 pub fn import_sync_bundle(blob: &[u8], pass: &str) -> Result<(Vec<(String, String)>, Vec<Credential>), String> {
-    let body = blob.strip_prefix(b"MOOSYNC1").ok_or("invalid sync bundle")?;
-    let plain = String::from_utf8(xor_stream(body, pass.as_bytes())).map_err(|_| "bad passphrase")?;
+    let plain = String::from_utf8(moolux_vault::open("sync", pass, blob)?).map_err(|_| "corrupt sync bundle")?;
     let mut marks = Vec::new();
     let mut creds = Vec::new();
     for line in plain.lines() {
@@ -336,25 +330,9 @@ pub fn filter_cookies_on_exit<'a>(cookies: &'a [(String, String)], whitelist: &[
 
 #[allow(dead_code)]
 pub fn save_vault_file(path: &Path, entries: &[Credential], master_key: &str) -> Result<(), String> {
-    fs::write(path, seal_vault(entries, master_key)).map_err(|e| e.to_string())
-}
-
-fn xor_stream(data: &[u8], key: &[u8]) -> Vec<u8> {
-    if key.is_empty() {
-        return data.to_vec();
-    }
-    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
-    for &b in key {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(b as u64 + 1);
-    }
-    data.iter()
-        .enumerate()
-        .map(|(i, &b)| {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let k = ((state >> 32) as u8) ^ key[i % key.len()];
-            b ^ k
-        })
-        .collect()
+    // Written beside and renamed, so that a failed write cannot lose the old vault.
+    let new = path.with_extension("new");
+    fs::write(&new, seal_vault(entries, master_key)?).and_then(|()| fs::rename(&new, path)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -387,7 +365,7 @@ mod tests {
             username: "alice".into(),
             password: "s3cr3t!".into(),
         }];
-        let sealed = seal_vault(&creds, "master-pass");
+        let sealed = seal_vault(&creds, "master-pass").unwrap();
         assert_eq!(open_vault(&sealed, "master-pass").unwrap(), creds);
 
         let mut perms = PermissionStore::default();
@@ -403,7 +381,7 @@ mod tests {
         assert_eq!(tabs_to_suspend(&tabs, 900), vec![1]);
 
         let marks = vec![("https://moolux.org".into(), "MooLux".into())];
-        let sync = export_sync_bundle(&marks, &creds, "sync-key");
+        let sync = export_sync_bundle(&marks, &creds, "sync-key").unwrap();
         let (m2, c2) = import_sync_bundle(&sync, "sync-key").unwrap();
         assert_eq!((m2, c2), (marks, creds));
 

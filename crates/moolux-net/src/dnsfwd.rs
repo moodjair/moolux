@@ -338,3 +338,19 @@ mod tests {
         assert!(cache.lookup(&q2, now + Duration::from_secs(61)).is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[&[0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, b'a', 0, 0, 1, 0, 1]]) {
+            let _ = (parse_question(&b), read_qname(&b, 0), read_qname(&b, 12));
+        }
+    }
+}

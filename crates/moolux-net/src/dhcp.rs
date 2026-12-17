@@ -472,3 +472,24 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        let mut seed = vec![0u8; 240];
+        seed[0] = 2;
+        seed[4..8].copy_from_slice(&7u32.to_be_bytes());
+        seed[236..240].copy_from_slice(&[99, 130, 83, 99]);
+        seed.extend([53, 1, 2, 54, 4, 10, 0, 0, 1, 1, 4, 255, 255, 255, 0, 3, 4, 10, 0, 0, 1, 6, 4, 1, 1, 1, 1, 51, 4, 0, 0, 14, 16, 255]);
+        for b in super::mangle::inputs(&[&seed]) {
+            let _ = parse_reply(&b, 7, [0; 6]);
+        }
+    }
+}

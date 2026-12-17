@@ -109,9 +109,6 @@ fn parse(args: &[String]) -> Result<Options, String> {
     if o.name.is_empty() {
         return Err("usage: box run [options] NAME [command...]".into());
     }
-    if o.command.is_empty() {
-        o.command = vec!["/bin/sh".into()];
-    }
     Ok(o)
 }
 
@@ -410,6 +407,24 @@ fn drop_capabilities() -> Result<(), String> {
     check("no_new_privs", r)
 }
 
+/// Fill what the command line left out from what the image says (see `oci::settings`):
+/// its command, environment and working folder.
+fn defaults(o: &mut Options, kept: &str) {
+    let of = |key: &str| kept.lines().filter_map(|l| l.split_once('=')).filter(|p| p.0 == key).map(|p| p.1.to_string()).collect::<Vec<_>>();
+    // A command given replaces the image's arguments, not its entry point.
+    let given = std::mem::take(&mut o.command);
+    let mut command = of("entrypoint");
+    command.extend(if given.is_empty() { of("cmd") } else { given });
+    o.command = if command.is_empty() { vec!["/bin/sh".into()] } else { command };
+    let mut env: Vec<(String, String)> = of("env").iter().filter_map(|e| e.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    env.retain(|e| !o.env.iter().any(|g| g.0 == e.0));
+    env.append(&mut o.env);
+    o.env = env;
+    if o.dir.is_none() {
+        o.dir = of("dir").pop();
+    }
+}
+
 /// Put this process (and so the container) into its own limited cgroup.
 fn cgroup(o: &Options) -> Result<PathBuf, String> {
     let parent = Path::new(CGROUP).join("box");
@@ -550,8 +565,10 @@ fn detach(name: &str) -> Result<(), String> {
 }
 
 pub fn run(args: &[String]) -> Result<i32, String> {
-    let o = parse(args)?;
+    let mut o = parse(args)?;
     let root = image::rootfs(&o.name)?;
+    let kept = root.parent().and_then(|home| fs::read_to_string(home.join("config")).ok()).unwrap_or_default();
+    defaults(&mut o, &kept);
     if !root.is_dir() {
         return Err(format!("no container named '{}' (box import)", o.name));
     }
@@ -633,7 +650,17 @@ mod tests {
         let o = parse(&args("--memory 64M --cpus 0.5 --env A=1 web nginx -g x")).unwrap();
         assert_eq!((o.memory, o.cpus, o.name.as_str()), (Some(64 << 20), Some(0.5), "web"));
         assert_eq!(o.command, ["nginx", "-g", "x"]);
-        assert_eq!(parse(&args("web")).unwrap().command, ["/bin/sh"]);
+        let mut o = parse(&args("web")).unwrap();
+        defaults(&mut o, "");
+        assert_eq!(o.command, ["/bin/sh"]);
+        let kept = "entrypoint=/docker-entrypoint.sh\ncmd=nginx\ncmd=-g\nenv=A=1\nenv=B=2\ndir=/srv\n";
+        let mut o = parse(&args("web")).unwrap();
+        defaults(&mut o, kept);
+        assert_eq!(o.command, ["/docker-entrypoint.sh", "nginx", "-g"]);
+        let mut o = parse(&args("--env A=9 web sh")).unwrap();
+        defaults(&mut o, kept);
+        assert_eq!((o.command, o.dir.as_deref()), (vec!["/docker-entrypoint.sh".to_string(), "sh".into()], Some("/srv")));
+        assert_eq!(o.env, [("B".to_string(), "2".to_string()), ("A".into(), "9".into())]);
         assert!(parse(&args("--volume /a:/b/../c web")).is_err());
         assert!(parse(&args("--bogus web")).is_err());
         let o = parse(&args("--read-only --tmpfs /var/cache --net none --no-seccomp web")).unwrap();

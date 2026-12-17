@@ -131,6 +131,8 @@ def basic():
         check('/media shares its mounts', 'shared:' in out, out)
         out = vm.run('ls -ld /home')
         check('/home leads to the homes in /data', '-> /data/home' in out, out)
+        out = vm.run('cat /sys/kernel/mm/transparent_hugepage/enabled; cat /sys/kernel/mm/lru_gen/enabled')
+        check('huge pages only on request, multi-generation LRU', '[madvise]' in out and '0x0000' not in out, out)
         out = vm.run('lsblk')
         check('lsblk shows the disk', 'vda' in out and 'disk' in out and '8M' in out, out)
         out = vm.run('blkid /dev/vda')
@@ -870,6 +872,9 @@ def firewall():
         if not check('boots', vm.wait_boot(), vm.log):
             return
         time.sleep(2)
+        check('metrics answer only the machine itself', http_get(web).startswith('gagal'))
+        # Opened on purpose, as a monitoring server would need; init starts svcd again.
+        vm.run('echo 0.0.0.0:9100 > /etc/metrics.listen; pkill -x svcd; sleep 3')
         check('before: port 9100 is reachable', 'moolux_uptime' in http_get(web))
         out = vm.run('firewall on')
         check('firewall on', '22/tcp' in out, out)
@@ -938,6 +943,103 @@ def booted(vm, timeout=240):
     out = vm.term.read(timeout, until=r'Common commands', idle=3.0)
     vm.log += ANSI.sub('', out)
     return 'Common commands' in ANSI.sub('', out)
+
+
+def frugal():
+    """A folder install on another Linux's partition, started by its GRUB: slots, a good
+    update and bad ones [REC-03]."""
+    iso_image = iso_path('virt')
+    if not os.path.exists(iso_image):
+        check('ISO present', False, 'run scripts/make-iso.sh')
+        return
+    # "The other Linux": an ext4 file system with a file of its own.
+    host = WORK + '/host-root'
+    os.makedirs(host + '/etc', exist_ok=True)
+    with open(host + '/etc/other-linux', 'w') as f:
+        f.write('punya orang lain\n')
+    disk = WORK + '/frugal.img'
+    with open(disk, 'wb') as f:
+        f.truncate(2 << 30)
+    subprocess.run([shutil.which('mkfs.ext4') or '/usr/sbin/mkfs.ext4', '-q', '-F', '-d', host, disk], check=True)
+    drive = ['-drive', 'file=%s,format=raw,if=virtio' % disk]
+    key = WORK + '/frugal-key'
+    subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', key], check=True)
+    with open(key + '.pub') as f:
+        public = f.read().strip()
+
+    vm = VM(extra=drive + ['-cdrom', iso_image])
+    try:
+        if not check('a live system starts beside the partition', vm.wait_boot(), vm.log):
+            return
+        out = vm.run('moolux frugal setup /dev/vda --serial', 240)
+        if not check('installs into a folder', 'nothing else was changed' in out, out):
+            return
+        found = re.search(r'fs-uuid --set=root (\S+)', out)
+        check('prints the entry for the other boot loader', found and 'configfile /moolux/boot/grub/grub.cfg' in out, out)
+        out = vm.run('moolux frugal setup /dev/vda', 60)
+        check('refuses to do it twice', 'already a folder install' in out, out)
+        vm.poweroff()
+    finally:
+        vm.kill()
+    if not found:
+        return
+
+    # The other Linux's GRUB, here on a CD: the printed entry, started by itself.
+    rescue = WORK + '/host-grub'
+    os.makedirs(rescue + '/boot/grub', exist_ok=True)
+    with open(rescue + '/boot/grub/grub.cfg', 'w') as f:
+        f.write('serial --unit=0 --speed=115200\nterminal_input serial\nterminal_output serial\nset timeout=1\n'
+                'menuentry "MooLux OS" {\n search --no-floppy --fs-uuid --set=root %s\n configfile /moolux/boot/grub/grub.cfg\n}\n' % found.group(1))
+    host_iso = WORK + '/host-grub.iso'
+    subprocess.run(['grub-mkrescue', '-o', host_iso, rescue], check=True, capture_output=True)
+    port = free_port()
+    vm = VM(boot=['-cdrom', host_iso], extra=drive, nics=user_nic(ssh_port=port), reboots=True)
+
+    def ssh(command, data=None):
+        return ssh_run(port, command, key=key, data=data)
+
+    def status_when(wanted, evidence=None, timeout=420):
+        seen, status, end = '', '', time.time() + timeout
+        while time.time() < end:
+            seen += ANSI.sub('', vm.term.read(10))
+            try:
+                status = ssh('moolux status; cat /etc/moolux-release').stdout
+            except subprocess.TimeoutExpired:
+                continue
+            if wanted in status and (evidence is None or evidence in seen):
+                break
+        vm.log += seen
+        return status, seen
+
+    try:
+        if not check('boots from the folder', booted(vm), vm.term.screen()):
+            return
+        vm.run("mkdir -p /root/.ssh; echo '%s' > /root/.ssh/authorized_keys; echo tetap > /data/f" % public)
+        out = vm.run('moolux status; cat /persist/etc/other-linux; grep " /persist " /proc/mounts')
+        check('runs slot a', 'running slot : a' in out, out)
+        r = ssh('moolux update - --reboot --unsigned', bundle('good', modified_initrd({'etc/moolux-release': b'versi-dua\n'})))
+        check('update is accepted', r.returncode == 0 and 'slot b' in r.stdout, r.stdout + r.stderr)
+        status, seen = status_when('default slot : b')
+        check('the new version runs and is confirmed', 'running slot : b' in status and 'default slot : b' in status and 'versi-dua' in status, status + seen[-3000:])
+        if 'default slot : b' not in status:
+            return
+        check('data survived', ssh('cat /data/f').stdout == 'tetap\n')
+        for label, data, evidence in (
+                ('unloadable kernel', bundle('k', kernel=os.urandom(1 << 20)), 'invalid magic'),
+                ('init cannot start', bundle('i', modified_initrd({'init': b'bukan program\n'})), 'moolux.slot=a')):
+            r = ssh('moolux update - --reboot --unsigned', data)
+            if not check(label + ': accepted', r.returncode == 0, r.stderr):
+                continue
+            status, seen = status_when('running slot : b', evidence)
+            check(label + ': tried, and the old version is back', evidence in seen and 'running slot : b' in status and 'versi-dua' in status, status + seen[-3000:])
+        r = ssh('moolux rollback && moolux status')
+        check('rollback by hand', 'default slot : a' in r.stdout, r.stdout + r.stderr)
+        ssh('poweroff')
+        vm.term.exited(60)
+    finally:
+        vm.kill()
+    listed = subprocess.run(['/usr/sbin/debugfs', '-R', 'cat /etc/other-linux', disk], capture_output=True, text=True).stdout
+    check("the other system's file is untouched", listed == 'punya orang lain\n', listed)
 
 
 def identity_on(image):
@@ -1696,7 +1798,7 @@ def drivers():
         vm.kill()
 
 
-GROUPS = {'seed': seed, 'drivers': drivers, 'sound': sound, 'microphone': microphone, 'datadisk': datadisk, 'eject': usb_eject, 'wifi': wireless, 'usb': usb, 'firewall': firewall, 'install': install, 'box': box, 'server': server, 'basic': basic, 'storage': storage, 'router': router, 'iso': iso}
+GROUPS = {'frugal': frugal, 'seed': seed, 'drivers': drivers, 'sound': sound, 'microphone': microphone, 'datadisk': datadisk, 'eject': usb_eject, 'wifi': wireless, 'usb': usb, 'firewall': firewall, 'install': install, 'box': box, 'server': server, 'basic': basic, 'storage': storage, 'router': router, 'iso': iso}
 
 if __name__ == '__main__':
     try:

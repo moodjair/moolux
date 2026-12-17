@@ -4,7 +4,29 @@ All notable changes to **MooLux OS** are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- The desktop toolkit is its own crate (`moolux-ui`); the compositor, Files and the shell are split into smaller files.
+
 ### Added
+- Settings → Appearance: the accent colour can follow the wallpaper.
+- The computer no longer waits for the network while starting: an unplugged cable or Wi-Fi that is not joined yet cost several seconds each.
+- Memory tuning at boot: multi-generation LRU and huge pages only on request.
+- The drawing code is built for speed: blending about 10x, shadows 3x and blur 1.6x faster, for about 1 MB more image.
+- Text editor: word wrap, replace (Ctrl+H), go to line (Ctrl+G; find-next moved to F3), auto-indent, line count and unsaved mark in the status bar.
+- Touch screens: programs that listen for touches (Chromium and others) get the finger itself (`wl_touch`), so drawing and signing work; a stylus is no longer read as a swipe.
+- Chrome and Chromium: the Save and Open dialogs show the user’s own home, follow the light or dark theme, and remember their size.
+- `box pull` takes images from Docker Hub and other registries, not only the Alpine base.
+- `print scanners` and `print scan FILE.jpg|.pdf` read network scanners (eSCL/AirScan).
+- Every parser of network, Bluetooth and Wi-Fi input is fed damaged packets in its tests.
+- Pin programs to the taskbar, reorder and unpin them, and put shortcuts on the desktop (right-click).
+- Taller classic taskbar with the MooLux mark on the menu button; Lock, Log out, Restart and Power off have their own shapes and colours and are named on hover; add-on programs may use the graphics card.
+- The initramfs can be built reproducibly (`SOURCE_DATE_EPOCH`); a weekly dependency audit runs on GitHub.
+- Crash records in `/var/log/crash/`, included by `moolux diag`.
+- **Changed:** `/metrics` answers only the machine itself; put an address in `/etc/metrics.listen` to monitor from elsewhere.
+- Real encryption (Argon2id, ChaCha20-Poly1305) for the browser's password vault and sync bundle, which are not offered in the interface yet.
+- Certificates of your own in `/etc/ssl/local/` are trusted by downloads and Wi-Fi.
+- `moolux pkg search` and `pkg upgrade`; the programs of `moolux pkg` can be installed and removed from MooLux Web, also on a server without a desktop.
+- **Folder install with updates:** `moolux frugal setup` puts the system in a folder of another Linux's ext4 partition with two slots, trial boot and rollback.
 - **Setup without a screen:** `moolux-init.conf` on a FAT stick, the ESP or a CD gives a new machine its name, SSH keys, network, Wi-Fi, firewall and time zone at first boot.
 - **Updates:** a broken download goes on where it stopped, also after a restart; images can trust the next update key beside the present one (`EXTRA_UPDATE_PUBKEYS`).
 - **Less memory on installed systems:** drivers and firmware are used from the data disk (about 80 MiB less on the desktop).

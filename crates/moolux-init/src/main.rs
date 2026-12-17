@@ -1,5 +1,6 @@
 mod bootlog;
 mod drivers;
+mod fsuuid;
 mod power;
 mod splash;
 mod storage;
@@ -200,12 +201,26 @@ fn load_listed_modules() {
     }
 }
 
+/// How long the start waits for the network. An address normally comes well within this; a
+/// cable with nobody answering must not keep the screen empty, so `netctl` then goes on by
+/// itself (and is collected like any other child that ends).
+const NETWORK_WAIT: Duration = Duration::from_millis(1500);
+
 fn init_network() {
-    match command("/bin/netctl").arg("init").status() {
-        Ok(status) if status.success() => {}
-        Ok(status) => eprintln!("[init] netctl exited with {}", status),
-        Err(err) => eprintln!("[init] failed to run /bin/netctl: {}", err),
+    let mut netctl = match command("/bin/netctl").arg("init").spawn() {
+        Ok(child) => child,
+        Err(err) => return eprintln!("[init] failed to run /bin/netctl: {}", err),
+    };
+    let from = Instant::now();
+    while from.elapsed() < NETWORK_WAIT {
+        match netctl.try_wait() {
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Ok(Some(status)) if status.success() => return,
+            Ok(Some(status)) => return eprintln!("[init] netctl exited with {}", status),
+            Err(err) => return eprintln!("[init] netctl: {}", err),
+        }
     }
+    println!("[init] the network is still being set up");
 }
 
 /// Background programs write to /var/log/NAME.log, not over what is on the screen.
@@ -529,6 +544,7 @@ fn share_media() {
 }
 
 fn main() {
+    moolux_health::crash::record_panics("init");
     mount_filesystems();
     share_media();
     // The kernel never kills PID 1 for memory; say so explicitly all the same (once /proc

@@ -14,6 +14,8 @@ members = [
     "crates/moolux-fetch",
     "crates/moolux-ntp",
     "crates/moolux-desk",
+    "crates/moolux-ui",
+    "crates/moolux-vault",
     "crates/moolux-users",
     "crates/moolux-health",
     "crates/moolux-su",
@@ -44,3 +46,14 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The crates that draw: speed matters more than the few hundred KiB it costs (the rest
+# stays small). The pixel loops are in moolux-ui and the compositor.
+[profile.release.package.moolux-ui]
+opt-level = 3
+
+[profile.release.package.moolux-desk]
+opt-level = 3
+
+[profile.release.package.moolux-picture]
+opt-level = 3

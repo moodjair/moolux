@@ -222,3 +222,19 @@ mod tests {
         assert!(!has_report_ids(&[0x26, 0x85, 0x00, 0xC0]));
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[&[4, 0, 0, 0, 1, 0, 0, 0]]) {
+            let _ = decode(&b);
+        }
+    }
+}

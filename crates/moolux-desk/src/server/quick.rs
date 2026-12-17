@@ -210,11 +210,16 @@ impl State {
 
     // --- A window's menu -----------------------------------------------------------------
 
-    fn menu_items(&self, id: u32) -> [&'static str; 7] {
+    fn menu_items(&self, id: u32) -> Vec<&'static str> {
         let w = self.window_of(id).map(|i| &self.windows[i]);
         let minimize = if w.is_some_and(|w| w.minimized) { "Restore" } else { "Minimize" };
         let maximize = if w.is_some_and(|w| w.restore.is_some()) { "Unmaximize" } else { "Maximize" };
-        [minimize, maximize, "To workspace 1", "To workspace 2", "To workspace 3", "To workspace 4", "Close"]
+        let mut items = vec![minimize, maximize, "To workspace 1", "To workspace 2", "To workspace 3", "To workspace 4", "Close"];
+        // Last, so that the others stay where they were: pin what the desktop started.
+        if let Some(args) = self.window_of(id).filter(|_| !self.is_modern()).and_then(|i| self.program_of(i)) {
+            items.push(if self.is_pinned(&args) { "Unpin from taskbar" } else { "Pin to taskbar" });
+        }
+        items
     }
 
     pub(super) fn task_menu_rect(&self, x: i32) -> Rect {
@@ -240,6 +245,11 @@ impl State {
             }
             k @ 2..=5 => self.move_window(i, k - 2),
             6 => self.windows[i].toplevel.close(),
+            7 => {
+                if let Some(args) = self.program_of(i) {
+                    self.toggle_pin(args);
+                }
+            }
             _ => {}
         }
     }

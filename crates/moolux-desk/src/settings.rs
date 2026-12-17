@@ -739,11 +739,14 @@ impl Settings {
                     button(&mut out, x0 + (i % 2) as i32 * 94, 200 + (i / 2) as i32 * 28, 88, label, Do::Theme(name), pick(on));
                 }
                 out.push((at(x0, 260, 180), Widget::Text("Accent".into())));
+                let auto = accent == "auto" || accent.starts_with("auto:");
+                button(&mut out, x0 + 88, 255, 94, if auto { "Wallpaper*" } else { "Wallpaper" }, Do::Accent("auto"), pick(auto));
                 for (i, (name, main, _)) in crate::theme::ACCENTS.into_iter().enumerate() {
                     let on = accent == name || accent.is_empty() && i == 0;
                     let mut label = name[..1].to_uppercase();
                     label.push_str(if on { "*" } else { "" });
-                    button(&mut out, x0 + i as i32 * 37, 280, 33, &label, Do::Accent(name), main);
+                    // One step off: the palette's own accent would be shown as the chosen one.
+                    button(&mut out, x0 + i as i32 * 37, 280, 33, &label, Do::Accent(name), main ^ 1);
                 }
                 out.push((at(x0, 312, 180), Widget::Text("Day is".into())));
                 for (i, (label, ..)) in crate::theme::DAYS.into_iter().enumerate() {

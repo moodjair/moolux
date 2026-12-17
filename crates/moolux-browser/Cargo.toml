@@ -12,6 +12,7 @@ path = "src/main.rs"
 servo = "=0.8.0"
 moolux-desk = { path = "../moolux-desk" }
 moolux-picture = { path = "../moolux-picture" }
+moolux-vault = { path = "../moolux-vault" }
 dpi = "0.1"
 url = "2"
 keyboard-types = "0.8"

@@ -503,6 +503,52 @@ fn disc(c: &mut Canvas, cx: i32, cy: i32, r: i32, colour: impl Fn(i32, i32) -> u
     }
 }
 
+/// The part of a ring that `keep` says, around (cx, cy).
+fn ring(c: &mut Canvas, cx: i32, cy: i32, outer: i32, inner: i32, colour: u32, keep: impl Fn(i32, i32) -> bool) {
+    for dy in -outer..=outer {
+        for dx in -outer..=outer {
+            let d = dx * dx + dy * dy;
+            if d <= outer * outer && d >= inner * inner && keep(dx, dy) {
+                c.fill(cx + dx, cy + dy, 1, 1, colour);
+            }
+        }
+    }
+}
+
+/// The MooLux mark (branding/moolux-mark.svg, 326 units wide): a dark tile with a green
+/// rim, an M of one stroke and two dots. Its colours are the same in every theme.
+fn mark(c: &mut Canvas, x: i32, y: i32, s: i32) {
+    let p = |v: i32| (v * s + 163) / 326;
+    crate::theme::as_is(|| {
+        c.round(x, y, s, s, p(66), 0x45bd66);
+        let rim = p(14).max(1);
+        c.round(x + rim, y + rim, s - 2 * rim, s - 2 * rim, p(58), 0x12201a);
+        // The curves of the stroke: start, two controls, end.
+        const M: [[(i32, i32); 4]; 6] = [
+            [(73, 215), (73, 172), (73, 150), (73, 129)],
+            [(73, 129), (73, 97), (91, 83), (113, 83)],
+            [(113, 83), (143, 83), (157, 112), (164, 161)],
+            [(164, 161), (171, 112), (185, 83), (215, 83)],
+            [(215, 83), (237, 83), (252, 97), (252, 129)],
+            [(252, 129), (252, 150), (252, 172), (252, 215)],
+        ];
+        const STEPS: i32 = 24;
+        for curve in M {
+            for k in 0..=STEPS {
+                let (t, u) = (k as i64, (STEPS - k) as i64);
+                let weights = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+                let at = |axis: fn((i32, i32)) -> i32| (curve.iter().zip(weights).map(|(&q, w)| axis(q) as i64 * w).sum::<i64>() / (STEPS as i64).pow(3)) as i32;
+                let (px, py) = (at(|q| q.0), at(|q| q.1));
+                let shade = crate::canvas::mix(0x5fd67f, 0x268a44, ((px + py - 180).clamp(0, 300) * 255 / 300) as u32);
+                c.circle(x + p(px), y + p(py), p(14).max(1), shade);
+            }
+        }
+        for dot in [127, 199] {
+            c.circle(x + p(dot), y + p(240), p(13).max(1), 0x5fd67f);
+        }
+    });
+}
+
 /// A small picture for an application or place, `s` pixels square, by name:
 /// folder, home, computer, browser, term, trash, settings, edit, view, calc, store,
 /// tasks, network, logs, lock, logout, monitor, mc.
@@ -591,18 +637,27 @@ fn draw_icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
         c.fill(x + p(2), y + p(12), p(36), p(2), 0xa6be8d);
     };
     match kind {
-        "restart" | "poweroff" => {
-            c.circle(x + p(20), y + p(21), p(14), 0xbfc3c8);
-            c.circle(x + p(20), y + p(21), p(9), 0x2f2f2f);
-            // A break in the ring at the top: with a stroke for the power switch, with an
-            // arrow head for going round again.
-            c.fill(x + p(14), y + p(4), p(12), p(12), 0x2f2f2f);
-            if kind == "poweroff" {
-                c.fill(x + p(18), y + p(4), p(4), p(17), 0xd25454);
-            } else {
-                for k in 0..p(8) {
-                    c.fill(x + p(23), y + p(6) + k / 2, p(9) - k, 1, 0xbfc3c8);
-                }
+        "moolux" => mark(c, x, y, s),
+        "logout" => {
+            // A door standing open, and an arrow going out of it.
+            c.fill(x + p(4), y + p(4), p(5), p(32), 0x35c2b0);
+            c.fill(x + p(4), y + p(4), p(17), p(5), 0x35c2b0);
+            c.fill(x + p(4), y + p(31), p(17), p(5), 0x35c2b0);
+            c.fill(x + p(13), y + p(17), p(15), p(7), 0x35c2b0);
+            for k in 0..p(12) {
+                c.fill(x + p(26) + k, y + p(9) + k, 1, p(23) - 2 * k, 0x35c2b0);
+            }
+        }
+        // The four ways out differ in shape and in colour, also at 20 pixels.
+        "poweroff" => {
+            ring(c, x + p(20), y + p(22), p(15), p(9), 0xe05252, |dx, dy| !(dy < 0 && dx.abs() < p(7)));
+            c.round(x + p(17), y + p(2), p(7), p(21), p(3), 0xe05252);
+        }
+        "restart" => {
+            // Three quarters of a ring, with a large head where it ends.
+            ring(c, x + p(20), y + p(21), p(15), p(9), 0xe5a93b, |dx, dy| !(dx > 0 && dy < 0));
+            for k in 0..p(16) {
+                c.fill(x + p(19) + k, y + p(1) + k / 2, 1, p(16) - k, 0xe5a93b);
             }
         }
         "folder" | "files" | "mc" => folder(c),
@@ -751,9 +806,11 @@ fn draw_icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
             c.fill(x + p(11), y + p(26), p(18), p(3).max(1), 0xdadada);
         }
         "lock" => {
-            c.round(x + p(13), y + p(6), p(14), p(18), p(7), 0xb5b5b5);
-            c.round(x + p(16), y + p(9), p(8), p(15), p(4), 0x2f2f2f);
-            c.round(x + p(9), y + p(18), p(22), p(17), p(3), 0xd8c27e);
+            ring(c, x + p(20), y + p(15), p(11), p(6), 0xf2c94c, |_, dy| dy <= 0);
+            c.fill(x + p(9), y + p(15), p(5), p(5), 0xf2c94c);
+            c.fill(x + p(27), y + p(15), p(5), p(5), 0xf2c94c);
+            c.round(x + p(6), y + p(19), p(29), p(19), p(4), 0xf2c94c);
+            c.round(x + p(18), y + p(24), p(5), p(9), p(2), 0x3a2f10);
         }
         "chrome" | "chromium" => {
             // A wheel of three sectors round a lens; Chromium's is all blue.

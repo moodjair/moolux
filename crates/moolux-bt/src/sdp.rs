@@ -603,3 +603,19 @@ mod tests {
         assert!(response(&[1, 0, 1, 0, 2, 0, 3]).unwrap_err().contains("0x3"));
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[&[0x35, 0x03, 0x19, 0x11, 0x0b], &[6, 0, 1, 0, 15, 0, 3, 0x35, 3, 0x19, 0x11, 0x0b, 0x01, 0x00, 0x35, 0x03, 0x09, 0x00, 0x04, 0x00], &[7, 0, 1, 0, 8, 0, 5, 0x35, 3, 9, 0, 4, 0]]) {
+            let _ = (element(&b), response(&b), answer(&b, 1, 48));
+        }
+    }
+}

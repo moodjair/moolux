@@ -106,6 +106,7 @@ wifi prefer "Name"        join a saved network now (it is tried first from then 
 - **Supported:** open, WPA2-Personal (also with protected management frames),
   WPA3-Personal (SAE, hunt-and-peck; a network offering both is used as WPA2) and
   WPA2-Enterprise with EAP-TTLS + MSCHAPv2.
+- **Your own certificate authority** (company proxy, home server, campus Wi-Fi): put its PEM file in `/etc/ssl/local/` (name ending `.pem` or `.crt`). `curl`, `wget`, `moolux pkg`, the updater and Wi-Fi without `--ca` then trust it beside the built-in ones; add-on programs such as Chromium keep their own list.
 - **Not supported:** WEP, WPA3-Enterprise, PEAP, certificate logins (EAP-TLS), captive portals, and
   WPA3 access points that accept only hash-to-element (set them to WPA2/WPA3 mixed mode).
 - **Enterprise server check:** the login server's certificate is always verified, by CA
@@ -185,7 +186,7 @@ box run web apk add --no-cache nginx
 service add web -- box run --memory 256M --cpus 2 --pids 100 web nginx -g 'daemon off;'
 ```
 
-`--env K=V`, `--volume /data/site:/srv` and `--dir` are also accepted. `box run -d NAME ...` runs in the background (output in `box logs NAME`); `box ps` lists what is running and `box stop NAME` stops it. `--read-only` makes the root filesystem unwritable (`/tmp` and `/run` stay writable memory directories; `--tmpfs PATH` adds more), and `--net none` gives the container nothing but its own loopback; `--net private` gives it a network of its own (`eth0`, an address 10.77.x.2/30, the host as its gateway) and the host masquerades what it sends out (this turns IP forwarding on). The container's `/etc/resolv.conf` is the host's, so a host whose only resolver is `127.0.0.1` leaves names unresolved there. `box` separates files and processes, limits resources, drops most capabilities and refuses a list of dangerous system calls with a seccomp filter (loading modules, mount, reboot, the clock, bpf, new namespaces and more; `--no-seccomp` for a program that needs one of them). It is still **not a security boundary against hostile code**: containers run as root with the host's user numbers (no user namespace), share the kernel, and by default the host network. `box pull` fetches only the Alpine base, not images from a registry, and `box` does not run Docker Compose.
+`--env K=V`, `--volume /data/site:/srv` and `--dir` are also accepted. `box run -d NAME ...` runs in the background (output in `box logs NAME`); `box ps` lists what is running and `box stop NAME` stops it. `--read-only` makes the root filesystem unwritable (`/tmp` and `/run` stay writable memory directories; `--tmpfs PATH` adds more), and `--net none` gives the container nothing but its own loopback; `--net private` gives it a network of its own (`eth0`, an address 10.77.x.2/30, the host as its gateway) and the host masquerades what it sends out (this turns IP forwarding on). The container's `/etc/resolv.conf` is the host's, so a host whose only resolver is `127.0.0.1` leaves names unresolved there. `box` separates files and processes, limits resources, drops most capabilities and refuses a list of dangerous system calls with a seccomp filter (loading modules, mount, reboot, the clock, bpf, new namespaces and more; `--no-seccomp` for a program that needs one of them). It is still **not a security boundary against hostile code**: containers run as root with the host's user numbers (no user namespace), share the kernel, and by default the host network. `box pull nginx:alpine` (or `ghcr.io/owner/name:tag`) fetches a public image from a registry over TLS, checks every layer against its SHA-256, and `box run` then starts what the image says, with its environment and working folder; images that need a login or are compressed with zstd are not read, and the user the image names is ignored (it runs as root). `box` does not run Docker Compose.
 
 ---
 
@@ -207,6 +208,10 @@ timezone=Asia/Jakarta
 ```
 
 Lines that are not understood are shown on the console and skipped. The settings survive a restart only with persistent storage (installed system, or a data disk). The file holds the Wi-Fi password in plain text: remove the stick afterwards. `moolux seed FILE` applies a file by hand.
+
+## Reproducible builds
+
+`SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" ./scripts/build-initramfs.sh` gives the same image, byte for byte, from the same sources and tools on the same path; the build number is then the time of the commit. The ISO is not reproducible yet.
 
 ## Install to a disk, update, roll back
 
@@ -240,6 +245,18 @@ Limits: a system that freezes completely before `/init` runs still needs a power
 
 ---
 
+### In a folder beside another Linux (nothing partitioned)
+
+Start MooLux from the ISO or a live stick on the machine, then:
+
+```
+moolux frugal setup /dev/nvme0n1p2        # the ext4 partition of the other Linux
+```
+
+It writes only the folder `/moolux` there (`--dir` picks another) and prints a GRUB entry. In the other Linux, add that entry to `/etc/grub.d/40_custom` and run `sudo update-grub`. The system then has two slots like an installed disk: `moolux update`, the trial boot, `moolux confirm` and `moolux rollback` work the same, and files and settings are kept in the same folder. Only ext4 is supported (not NTFS, btrfs, LVM or encrypted volumes). Secure Boot must be off unless the other boot loader accepts the unsigned kernel. A new version is confirmed only when SSH answers and the router answers, as on an installed disk.
+
+A folder install made by hand with `moolux.persist=` alone has no slots; run `moolux frugal setup` with the same folder to get them, then change the boot entry to the printed one.
+
 ## Live USB with persistent data
 
 Write the ISO to a USB stick as a disk image (`dd`, balenaEtcher, or Rufus in **DD Image mode**), boot from it, then:
@@ -263,7 +280,7 @@ firewall deny 80
 firewall status            # and: firewall off
 ```
 
-It filters incoming traffic only. Note that `svcd` serves `/metrics` on port 9100 without authentication: keep that port closed unless your monitoring needs it.
+It filters incoming traffic only. `svcd` serves `/metrics` on port 9100 without authentication, and only to the machine itself. For a monitoring server elsewhere, put the address in `/etc/metrics.listen` (for example `0.0.0.0:9100`), restart, and allow the port in the firewall.
 
 ---
 
@@ -281,7 +298,7 @@ router stop                             # and: router start
 - New connections from the WAN side are refused, **including SSH**. Add `--ssh-from-wan` only if you need it. Running `router setup` through a WAN-side SSH session cuts that session.
 - Settings are in `/etc/router.conf`; with a persistent disk the router starts by itself at boot.
 - IPv4 only. Not yet: IPv6, VLAN, PPPoE.
-- Port forwarding (`router forward add tcp 8080 192.168.10.50:80`), static DHCP leases (`router lease add <mac> <ip>`), in-memory DNS caching, and a Prometheus metrics endpoint (`:9100/metrics` and `/health` via `svcd`, or `svc metrics`) are built in.
+- Port forwarding (`router forward add tcp 8080 192.168.10.50:80`), static DHCP leases (`router lease add <mac> <ip>`), in-memory DNS caching, and a Prometheus metrics endpoint (`127.0.0.1:9100/metrics` and `/health` via `svcd`, see `/etc/metrics.listen`, or `svc metrics`) are built in. A program that stops on a bug leaves a record in `/var/log/crash/` (`desk`, `svcd`, `init`), which `moolux diag` includes.
 
 ---
 
@@ -429,7 +446,7 @@ Checked on initial setup:
 
 ## Extra programs: `moolux pkg`
 One static binary per program, downloaded from its official release and **checked against a SHA-256** built into MooLux (a file that has changed is refused).
-`moolux pkg list` · `install NAME...` · `remove NAME` · `info NAME` · `check` · `update [NAME...]`. `check` and `update` fetch the newest list (`pkg.list` + `pkg.list.sig`, the `pkg-index` release on GitHub) and use it only if it is signed with the update key built into the image; an older list is refused. To publish a new version: change the version and SHA-256, merge to `main`, then run `scripts/publish-pkg-index.sh` (signs and uploads; `--dry-run` only builds). A list applies only to images built before the list was made. The list is made by `scripts/make-pkg-index.sh`, and also carries the newest tn5250j and Antigravity versions for **Check for updates** in Software. Programs are installed into `/data/bin` (which is on the PATH).
+`moolux pkg list` · `search WORD...` · `install NAME...` · `remove NAME` · `info NAME` · `check` · `update [NAME...]` (or `upgrade`). `check` and `update` fetch the newest list (`pkg.list` + `pkg.list.sig`, the `pkg-index` release on GitHub) and use it only if it is signed with the update key built into the image; an older list is refused. To publish a new version: change the version and SHA-256, merge to `main`, then run `scripts/publish-pkg-index.sh` (signs and uploads; `--dry-run` only builds). A list applies only to images built before the list was made. The list is made by `scripts/make-pkg-index.sh`, and also carries the newest tn5250j and Antigravity versions for **Check for updates** in Software. Programs are installed into `/data/bin` (which is on the PATH). They are also listed in **Software** on the desktop and on the Software page of MooLux Web.
 Included: rg, fd, dust, procs, tokei, hyperfine, zoxide, just, gping, bat, eza (`.tar.gz` or `.zip` archives), plus cloudflared and tn5250 (plain binaries). tn5250 (a 5250 terminal for IBM i/AS400, LGPL-2.1) is built with `scripts/build-tn5250.sh`: `tn5250 HOST`, or `tn5250 ssl:HOST`. Cloudflare Tunnel: keep the token in `/etc/cloudflared.token` (mode 600), then `service add cloudflared -- /data/bin/cloudflared tunnel --no-autoupdate run --token-file /etc/cloudflared.token`. Your own additions go in `/etc/pkg.list`: `NAME VERSION SHA256 FILE-IN-ARCHIVE URL description`.
 Also built in: `tar`, `gzip`, `gunzip`, `zcat`, `diff -u`, `patch`, `cksum`, `curl` (HTTPS).
 
@@ -476,8 +493,9 @@ MooLux has its own Wayland compositor (`crates/moolux-desk`, Rust, no libwayland
 - **File explorer** (`desk files`): places panel (Home, Documents, Downloads, Pictures, Data, Computer, Trash), icon/list view, multiple selection (Ctrl/Shift+click, Ctrl+A), right-click menu, copy/cut/paste, rename (F2), Trash (Delete) and Restore, permanent delete (Shift+Delete), Properties, extract tar/tar.gz/tar.xz/tar.bz2/tar.zst/zip (recognised from the content), compress to .tar.gz or .zip ("Compress as .zip"), open by file type.
 - **Image viewer** (`desk view`): PNG/JPEG, previous/next, zoom, pan.
 - **Media player** (`desk play [FILE]`): MP3, OGG/Vorbis, FLAC, WAV (symphonia, pure Rust); play/pause (Space), seek (left/right arrows, click the bar), volume (up/down arrows), next/previous (N/P), a folder as playlist, plays on automatically. No video yet.
+- **Taskbar shortcuts** (classic layout): right-click a program in the menu to **Pin to taskbar** or **Add to desktop**; right-click a shortcut to move or unpin it; a window’s button also offers to pin its program. They are kept in `~/.desk.conf` (`pinned=`).
 - **Document viewer** (`desk pdf [FILE]`): PDF (hayro, pure Rust); pages (left/right arrows, PageUp/PageDown, scrolling past the page edge), zoom and "Fit width", text search (Ctrl+F, Enter, F3).
-- Text editor (`desk edit`: Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as), terminal, calculator. The editor and image viewer share the **Open/Save dialog** (`moolux_desk::dialog`): places (Home, Documents, Downloads, USB stick, Computer), new folder, file type filter, confirmation before overwriting.
+- Text editor (`desk edit`: Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+F find and F3 next, Ctrl+H replace, Ctrl+G go to line, Alt+Z or the Wrap button wraps long lines, Enter keeps the indentation), terminal, calculator. The editor and image viewer share the **Open/Save dialog** (`moolux_desk::dialog`): places (Home, Documents, Downloads, USB stick, Computer), new folder, file type filter, confirmation before overwriting.
 - **Text fields and cursor**: the cursor blinks (an unfocused terminal shows an empty box); one-line fields support arrows/Home/End, click to place the cursor, Ctrl+A and Ctrl+Backspace. In the editor: Ctrl+Left/Right jumps by word, Ctrl+Y or Ctrl+Shift+Z redoes, double-click selects a word, triple-click a line.
 - **Disks** (`desk disks`): disks and partitions (size, filesystem, where mounted, free space), Mount/Unmount USB sticks, format a partition or a whole disk (one new GPT partition) as **ext4** or **FAT32**. Formatting is done by `moolux disk format` as root (an administrator enters their password) and must be confirmed by typing the disk's name; MooLux's own disks (ISO media, mounted boot partition, persistent data) are always refused. exFAT cannot be created yet.
 - **Software** (`desk store`): install/remove `moolux pkg` packages.
@@ -553,6 +571,7 @@ sudo desk addon install chromium moolux-chromium.tar.gz   # or: sudo tar -xzf mo
 - Draws with the CPU through `wl_shm` (`--disable-gpu`; no Mesa drivers are included).
 - Profiles in `/data/chromium-profile/NAME` and `/data/chrome-profile/NAME` (included in `moolux backup`), downloads in `~/Downloads` (root session: `/data/downloads`). Inside, only the user's own folders are visible, so put files to upload there.
 - RAM: have at least 2 GB free. Without a permanent disk, `/data` is in RAM.
+- **Network scanners**: `print scanners` lists scanners that speak eSCL (AirScan/Mopria); `print scan page.pdf` (or `.jpg`, with `--gray`, `--dpi 150`, `-s NAME|ADDRESS`) reads an A4 page from the glass. Over `https` the scanner's own certificate is not checked. No feeder, no window in Settings yet; not tried with a physical scanner.
 - **Printing**: the browser (and OnlyOffice) uses libcups and finds MooLux's own CUPS server on the socket `/run/cups/cups.sock` inside its filesystem (`CUPS_SERVER`; run by `desk` while the program lives, as the same user, code in `crates/moolux-desk/src/print/cups.rs`). Every printer saved with `print add` (or Printers in Settings) appears as a queue of the same name; PDF documents from the print dialog go through MooLux's own print path (the PDF as is, or redrawn for printers that do not read PDF). An extra **Save-as-PDF** queue saves the document to Downloads (useful without a printer). Only the IPP operations libcups uses exist; no login, no PPD, no queue management. Printers found on the network but not saved are not offered. Tested with a fake printer (`tests/ipp_printer.py`), `lp` and real libcups; not yet with a physical printer.
 
 ### Other programs in Software

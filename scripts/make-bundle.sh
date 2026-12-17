@@ -30,5 +30,6 @@ cp "$INITRD" "$STAGE/initrd"
 cp "$INITRD.release" "$STAGE/release"
 (cd "$STAGE" && sha256sum vmlinuz initrd release > SHA256SUMS)
 openssl pkeyutl -sign -rawin -inkey "$KEY" -in "$STAGE/SHA256SUMS" -out "$STAGE/SHA256SUMS.sig"
-tar -C "$STAGE" -cf "$OUT" vmlinuz initrd release SHA256SUMS SHA256SUMS.sig
+# A fixed time and owner when the build is to be reproducible.
+tar -C "$STAGE" ${SOURCE_DATE_EPOCH:+--mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner} -cf "$OUT" vmlinuz initrd release SHA256SUMS SHA256SUMS.sig
 echo "[bundle] Done: $OUT ($(du -h "$OUT" | cut -f1))"

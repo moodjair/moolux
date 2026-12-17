@@ -55,12 +55,18 @@ pub struct Editor {
     /// The words being typed to search for, and the last searched for.
     finding: Option<String>,
     sought: String,
+    /// What Ctrl+H asks for: the words, their replacement, and whether the second is typed.
+    replacing: Option<(String, String, bool)>,
+    /// The line number being typed for Ctrl+G.
+    going: Option<String>,
+    /// Long lines continue on the next row instead of running off the side.
+    wrap: bool,
     /// The scrollbar as last drawn, and where its thumb is held.
     bar: ui::Scrollbar,
     grab: Option<i32>,
 }
 
-const BUTTONS: [&str; 5] = ["Open", "Save", "Save as", "New", "Print"];
+const BUTTONS: [&str; 6] = ["Open", "Save", "Save as", "New", "Print", "Wrap"];
 
 fn buttons() -> Vec<Rect> {
     ui::row(8, 4, &BUTTONS)
@@ -68,7 +74,7 @@ fn buttons() -> Vec<Rect> {
 
 impl Editor {
     pub fn new(path: Option<&str>) -> Editor {
-        let mut e = Editor { path: path.unwrap_or("").into(), lines: vec![Vec::new()], at: (0, 0), top: 0, glide: Default::default(), left: 0, changed: false, dialog: None, message: "Ctrl+O opens, Ctrl+S saves, Ctrl+P prints".into(), close_warned: false, locked: false, cols: COLS, rows: ROWS, mark: None, dragging: false, undo: Vec::new(), redo: Vec::new(), doubled: None, typing: false, finding: None, sought: String::new(), bar: Default::default(), grab: None };
+        let mut e = Editor { path: path.unwrap_or("").into(), lines: vec![Vec::new()], at: (0, 0), top: 0, glide: Default::default(), left: 0, changed: false, dialog: None, message: "Ctrl+O opens, Ctrl+S saves, Ctrl+P prints".into(), close_warned: false, locked: false, cols: COLS, rows: ROWS, mark: None, dragging: false, undo: Vec::new(), redo: Vec::new(), doubled: None, typing: false, finding: None, sought: String::new(), replacing: None, going: None, wrap: false, bar: Default::default(), grab: None };
         if let Some(p) = path {
             match fs::metadata(p) {
                 Ok(m) if !m.is_file() || m.len() > LIMIT => (e.locked, e.message) = (true, "not a text file, or over 2 MiB".into()),
@@ -164,19 +170,101 @@ impl Editor {
         }
     }
 
+    /// Where the rows of line `l` begin: one, or with wrapping as many as it takes. A row
+    /// breaks after a space when there is one.
+    fn breaks(&self, l: usize) -> Vec<usize> {
+        if !self.wrap {
+            return vec![self.left.min(self.lines[l].len())];
+        }
+        let line = &self.lines[l];
+        let mut starts = vec![0];
+        let (mut from, mut room, mut space) = (0, self.cols as i32 * glyph_w(), None);
+        let mut k = 0;
+        while k < line.len() {
+            room -= mono_width(line[k].encode_utf8(&mut [0; 4]));
+            if room < 0 && k > from {
+                from = space.filter(|&s| s > from).unwrap_or(k);
+                starts.push(from);
+                (room, space, k) = (self.cols as i32 * glyph_w(), None, from);
+                continue;
+            }
+            if line[k] == ' ' {
+                space = Some(k + 1);
+            }
+            k += 1;
+        }
+        starts
+    }
+
+    /// The rows from line `first` on, `count` at least: (line, from, to).
+    fn visual(&self, first: usize, count: usize) -> Vec<(usize, usize, usize)> {
+        let mut rows = Vec::new();
+        for l in first..self.lines.len() {
+            if rows.len() >= count {
+                break;
+            }
+            let starts = self.breaks(l);
+            for (k, &from) in starts.iter().enumerate() {
+                rows.push((l, from, starts.get(k + 1).copied().unwrap_or(self.lines[l].len())));
+            }
+        }
+        rows
+    }
+
+    /// Which of `rows` shows character `col` of line `l`.
+    fn row_of(rows: &[(usize, usize, usize)], l: usize, col: usize) -> Option<usize> {
+        rows.iter().rposition(|&(line, from, _)| line == l && (from <= col || from == 0))
+    }
+
+    /// Up or down one row on screen, which in a wrapped line stays in the line.
+    fn step_row(&mut self, down: bool) {
+        let (l, col) = self.at;
+        let starts = self.breaks(l);
+        let k = starts.iter().rposition(|&f| f <= col).unwrap_or(0);
+        let across = col - starts[k];
+        let target = match (down, k) {
+            (true, k) if k + 1 < starts.len() => Some((l, k + 1)),
+            (true, _) => (l + 1 < self.lines.len()).then(|| (l + 1, 0)),
+            (false, 0) => l.checked_sub(1).map(|up| (up, self.breaks(up).len() - 1)),
+            (false, k) => Some((l, k - 1)),
+        };
+        if let Some((line, row)) = target {
+            let starts = self.breaks(line);
+            let end = starts.get(row + 1).map_or(self.lines[line].len(), |&n| n - 1);
+            self.at = (line, (starts[row] + across).min(end));
+        }
+    }
+
     /// Put the cursor where the mouse is.
     fn point(&mut self, x: i32, y: i32) {
-        let line = self.top + ((y - BAR_H - 4).max(0) / GLYPH_H) as usize;
+        let row = ((y - BAR_H - 4).max(0) / GLYPH_H) as usize;
+        let rows = self.visual(self.top, row + 1);
+        let Some(&(line, from, to)) = rows.get(row).or(rows.last()) else { return };
         // Characters are not all one cell wide (CJK takes two, accents none).
-        let chars = self.lines.get(line.min(self.lines.len() - 1)).map(|l| &l[self.left.min(l.len())..]).unwrap_or(&[]);
-        let col = (0..=chars.len()).take_while(|&n| n == 0 || text_x() + span(&chars[..n]) - glyph_w() / 2 <= x).last().unwrap_or(0);
-        self.move_to(line, self.left + col);
+        let chars = &self.lines[line][from..];
+        let limit = if self.wrap && to < self.lines[line].len() { to - from - 1 } else { chars.len() };
+        let col = (0..=limit).take_while(|&n| n == 0 || text_x() + span(&chars[..n]) - glyph_w() / 2 <= x).last().unwrap_or(0);
+        self.move_to(line, from + col);
     }
 
     fn follow(&mut self) {
         let (line, col) = self.at;
+        if !self.wrap {
+            self.top = self.top.clamp(line.saturating_sub(self.rows - 1), line);
+            self.left = self.left.clamp(col.saturating_sub(self.cols - 1), col);
+            return;
+        }
+        self.left = 0;
         self.top = self.top.clamp(line.saturating_sub(self.rows - 1), line);
-        self.left = self.left.clamp(col.saturating_sub(self.cols - 1), col);
+        while self.top < line && Self::row_of(&self.visual(self.top, usize::MAX.min(self.rows * 2)), line, col).is_none_or(|r| r >= self.rows) {
+            self.top += 1;
+        }
+    }
+
+    fn toggle_wrap(&mut self) {
+        self.wrap = !self.wrap;
+        (self.left, self.top) = (0, self.at.0.saturating_sub(self.rows / 3));
+        self.follow();
     }
 
     fn selection(&self) -> Option<((usize, usize), (usize, usize))> {
@@ -280,6 +368,53 @@ impl Editor {
         self.message = format!("not found: {}", self.sought);
     }
 
+    /// Replace the selected match, if the words are selected, and go to the next one.
+    fn replace_one(&mut self, what: &str, with: &str) {
+        self.sought = what.to_string();
+        if self.selected_text() == what && !what.is_empty() {
+            self.remember();
+            self.delete_selection();
+            with.chars().for_each(|c| self.insert(c));
+            self.mark = None;
+        }
+        self.find();
+        self.follow();
+    }
+
+    /// Replace every match in one step that Ctrl+Z takes back.
+    fn replace_all(&mut self, what: &str, with: &str) {
+        let (want, with): (Vec<char>, Vec<char>) = (what.chars().collect(), with.chars().collect());
+        if want.is_empty() {
+            return;
+        }
+        let mut found = 0;
+        let changed: Vec<Vec<char>> = self
+            .lines
+            .iter()
+            .map(|line| {
+                let (mut out, mut k) = (Vec::with_capacity(line.len()), 0);
+                while k < line.len() {
+                    if line[k..].starts_with(&want) {
+                        out.extend_from_slice(&with);
+                        (k, found) = (k + want.len(), found + 1);
+                    } else {
+                        out.push(line[k]);
+                        k += 1;
+                    }
+                }
+                out
+            })
+            .collect();
+        if found > 0 {
+            self.remember();
+            self.lines = changed;
+            (self.mark, self.changed) = (None, true);
+            self.move_to(self.at.0, self.at.1);
+            self.follow();
+        }
+        self.message = format!("{} replaced", found);
+    }
+
     fn insert(&mut self, c: char) {
         let (l, col) = self.at;
         if c == '\n' {
@@ -314,6 +449,50 @@ impl Editor {
     }
 
     fn edit(&mut self, bytes: &[u8]) {
+        if let Some(number) = &mut self.going {
+            match bytes {
+                [b'\r'] => {
+                    let line = number.parse::<usize>().unwrap_or(0);
+                    self.going = None;
+                    if line > 0 {
+                        self.mark = None;
+                        self.move_to(line - 1, 0);
+                        // A third of the way down, so that what is around it shows.
+                        self.top = self.at.0.saturating_sub(self.rows / 3);
+                        self.follow();
+                    }
+                }
+                [0x1b] => self.going = None,
+                [0x7f] => {
+                    number.pop();
+                }
+                [b] if b.is_ascii_digit() && number.len() < 9 => number.push(*b as char),
+                _ => {}
+            }
+            return;
+        }
+        if let Some((what, with, second)) = &mut self.replacing {
+            match bytes {
+                [b'\t'] => *second = !*second,
+                [b'\r'] => {
+                    let (what, with) = (what.clone(), with.clone());
+                    self.replace_one(&what, &with);
+                }
+                // Ctrl+A: all of them.
+                [1] => {
+                    let (what, with) = (what.clone(), with.clone());
+                    self.replacing = None;
+                    self.replace_all(&what, &with);
+                }
+                [0x1b] => self.replacing = None,
+                [0x7f] => {
+                    if *second { with.pop() } else { what.pop() };
+                }
+                [b] if (32..127).contains(b) => (if *second { with } else { what }).push(*b as char),
+                _ => {}
+            }
+            return;
+        }
         if let Some(words) = &mut self.finding {
             match bytes {
                 [b'\r'] => {
@@ -355,9 +534,12 @@ impl Editor {
             // Ctrl+Y.
             [25] => return self.redo(),
             [6] => return self.finding = Some(self.sought.clone()),
+            // Ctrl+H.
+            [8] => return self.replacing = Some((self.sought.clone(), String::new(), false)),
             [15] => return self.open(),
             [16] => return self.print(),
-            [7] => return self.find(),
+            // Ctrl+G.
+            [7] => return self.going = Some(String::new()),
             _ => {}
         }
         // Anything that changes the text replaces the selection and can be undone.
@@ -375,7 +557,12 @@ impl Editor {
         let (l, col) = self.at;
         match bytes {
             [19] => self.save(),
-            [b'\r'] => self.insert('\n'),
+            [b'\r'] => {
+                // The new line starts where this one does.
+                let indent: Vec<char> = self.lines[l][..col].iter().take_while(|c| **c == ' ' || **c == '\t').copied().collect();
+                self.insert('\n');
+                indent.into_iter().for_each(|c| self.insert(c));
+            }
             [b'\t'] => (0..4).for_each(|_| self.insert(' ')),
             [0x7f] => self.delete_back(),
             b"\x1b[3~" => {
@@ -385,6 +572,8 @@ impl Editor {
                     self.delete_back();
                 }
             }
+            b"\x1b[A" if self.wrap => self.step_row(false),
+            b"\x1b[B" if self.wrap => self.step_row(true),
             b"\x1b[A" => self.move_to(l.saturating_sub(1), col),
             b"\x1b[B" => self.move_to(l + 1, col),
             b"\x1b[C" if col == self.lines[l].len() && l + 1 < self.lines.len() => self.at = (l + 1, 0),
@@ -406,26 +595,36 @@ impl Editor {
         // A few lines beyond both ends while gliding.
         let spare = if offset == 0 { 0 } else { 9 };
         let first = self.top.saturating_sub(spare);
-        let last = (self.top + self.rows + spare).min(self.lines.len());
-        let line_y = |l: usize| 4 + (l as i32 - self.top as i32) * GLYPH_H + offset;
+        let above = if first == self.top { 0 } else { self.visual(first, usize::MAX).iter().take_while(|r| r.0 < self.top).count() };
+        let rows = self.visual(first, above + self.rows + spare);
+        let line_y = |row: usize| 4 + (row as i32 - above as i32) * GLYPH_H + offset;
         if let Some((from, to)) = self.selection() {
-            for l in (first..last).filter(|&l| l >= from.0 && l <= to.0) {
+            for (row, &(l, start, end)) in rows.iter().enumerate().filter(|(_, r)| r.0 >= from.0 && r.0 <= to.0) {
+                // The part of the selection on this row; past its end means the line break.
+                let last = end == self.lines[l].len();
                 let a = if l == from.0 { from.1 } else { 0 };
                 let b = if l == to.0 { to.1 } else { self.lines[l].len() + 1 };
-                let line = &self.lines[l][self.left.min(self.lines[l].len())..];
-                let at = |n: usize| span(&line[..n.saturating_sub(self.left).min(line.len())]) + if n > self.left + line.len() { glyph_w() } else { 0 };
+                let (a, b) = (a.max(start), if last { b } else { b.min(end) });
+                if a >= b {
+                    continue;
+                }
+                let line = &self.lines[l][start..];
+                let at = |n: usize| span(&line[..(n - start).min(line.len())]) + if n > start + line.len() { glyph_w() } else { 0 };
                 let (a, b) = (at(a), at(b));
-                c.fill(text_x() + a, line_y(l), (b - a).min(self.cols as i32 * glyph_w() - a), GLYPH_H, ui::SELECT);
+                c.fill(text_x() + a, line_y(row), (b - a).min(self.cols as i32 * glyph_w() - a), GLYPH_H, ui::SELECT);
             }
         }
         let language = highlight::language(&self.path);
-        for l in first..last {
-            let number = (l + 1).to_string();
-            c.mono(text_x() - (number.len() as i32 + 1) * glyph_w(), line_y(l), &number, ui::DIM);
+        for (row, &(l, start, end)) in rows.iter().enumerate() {
+            // The number stands at the first row of its line.
+            if !self.wrap || start == 0 {
+                let number = (l + 1).to_string();
+                c.mono(text_x() - (number.len() as i32 + 1) * glyph_w(), line_y(row), &number, ui::DIM);
+            }
             let mut room = self.cols as i32 * glyph_w();
-            let shown: String = self.lines[l]
+            let until = if self.wrap { end } else { self.lines[l].len() };
+            let shown: String = self.lines[l][start..until]
                 .iter()
-                .skip(self.left)
                 .map(|&ch| if ch.is_control() { ' ' } else { ch })
                 .take_while(|&ch| {
                     room -= mono_width(ch.encode_utf8(&mut [0; 4]));
@@ -433,7 +632,7 @@ impl Editor {
                 })
                 .collect();
             let Some(language) = language else {
-                c.mono(text_x(), line_y(l), &shown, ui::TEXT);
+                c.mono(text_x(), line_y(row), &shown, ui::TEXT);
                 continue;
             };
             // Runs of one colour, each after the width of what came before.
@@ -441,18 +640,20 @@ impl Editor {
             let chars: Vec<char> = shown.chars().collect();
             let (mut from, mut x) = (0, text_x());
             while from < chars.len() {
-                let colour = colours[self.left + from];
-                let to = from + (from..chars.len()).take_while(|&k| colours[self.left + k] == colour).count();
+                let colour = colours[start + from];
+                let to = from + (from..chars.len()).take_while(|&k| colours[start + k] == colour).count();
                 let run: String = chars[from..to].iter().collect();
-                c.mono(x, line_y(l), &run, colour);
+                c.mono(x, line_y(row), &run, colour);
                 (x, from) = (x + mono_width(&run), to);
             }
         }
-        if self.dialog.is_none() && self.at.0 >= self.top && self.at.0 < self.top + self.rows && (!ui::focused() || ui::caret_lit()) {
+        let caret = Self::row_of(&rows, self.at.0, self.at.1);
+        if let Some(row) = caret.filter(|&r| self.dialog.is_none() && r >= above && r < above + self.rows && (!ui::focused() || ui::caret_lit())) {
             let line = &self.lines[self.at.0];
-            let x = span(&line[self.left.min(line.len())..self.at.1.max(self.left).min(line.len())]);
+            let start = rows[row].1;
+            let x = span(&line[start.min(line.len())..self.at.1.max(start).min(line.len())]);
             let colour = if ui::focused() { ui::ACCENT } else { 0x6a6a6a };
-            c.fill(text_x() + x, line_y(self.at.0), 2, GLYPH_H, colour);
+            c.fill(text_x() + x, line_y(row), 2, GLYPH_H, colour);
         }
     }
 }
@@ -499,8 +700,10 @@ impl App for Editor {
 
     /// The caret, kept within the lines shown (the Open/Save dialog lies above it).
     fn typing(&self) -> Option<Rect> {
-        let row = self.at.0.saturating_sub(self.top).min(self.rows.saturating_sub(1)) as i32;
-        let col = self.at.1.saturating_sub(self.left).min(self.cols) as i32;
+        let rows = self.visual(self.top, self.rows);
+        let row = Self::row_of(&rows, self.at.0, self.at.1).unwrap_or(0).min(self.rows.saturating_sub(1));
+        let col = self.at.1.saturating_sub(rows.get(row).map_or(self.left, |r| r.1)).min(self.cols) as i32;
+        let row = row as i32;
         Some(Rect { x: text_x() + col * glyph_w(), y: BAR_H + 4 + row * GLYPH_H, w: 2, h: GLYPH_H })
     }
 
@@ -529,9 +732,23 @@ impl App for Editor {
         self.bar = ui::Scrollbar { track, total: self.lines.len(), shown: self.rows, top: self.top };
         self.bar.draw(c);
         c.fill(0, bottom, c.w, 24, ui::BAR);
-        let status = match &self.finding {
-            Some(words) => format!("Find: {}_   (Enter, Esc; Ctrl+G next)", words),
-            None => format!("Line {}, column {}   {}", self.at.0 + 1, self.at.1 + 1, self.message),
+        let status = if let Some(words) = &self.finding {
+            format!("Find: {}_   (Enter, Esc; F3 next)", words)
+        } else if let Some((what, with, second)) = &self.replacing {
+            let (a, b) = if *second { ("", "_") } else { ("_", "") };
+            format!("Replace: {}{}  with: {}{}   (Tab, Enter one, Ctrl+A all, Esc)", what, a, with, b)
+        } else if let Some(number) = &self.going {
+            format!("Go to line: {}_   (Enter, Esc)", number)
+        } else {
+            format!(
+                "Ln {}, Col {}   {} lines   Wrap: {}{}   {}",
+                self.at.0 + 1,
+                self.at.1 + 1,
+                self.lines.len(),
+                if self.wrap { "on" } else { "off" },
+                if self.changed { "   * not saved" } else { "" },
+                self.message
+            )
         };
         c.text(8, bottom + 4, &ui::clip(&status, self.cols), ui::TEXT);
         if let Some((d, _)) = &mut self.dialog {
@@ -551,6 +768,14 @@ impl App for Editor {
         self.message.clear();
         // Working on: a later close asks again.
         self.close_warned = false;
+        // Alt+Z wraps long lines; F3 finds the next match.
+        if p.mods & 8 != 0 && p.code == 44 {
+            return self.toggle_wrap();
+        }
+        if p.code == 61 {
+            self.find();
+            return self.follow();
+        }
         // Ctrl+Shift+S: save under another name.
         if p.code == 31 && p.mods & 5 == 5 {
             return self.save_as();
@@ -588,6 +813,7 @@ impl App for Editor {
                 1 => self.save(),
                 2 => self.save_as(),
                 4 => self.print(),
+                5 => self.toggle_wrap(),
                 _ if self.changed => self.message = "save first".into(),
                 _ => *self = Editor::new(None),
             }
@@ -845,6 +1071,74 @@ fn span(chars: &[char]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn typed(text: &str) -> Editor {
+        let mut e = Editor::new(None);
+        text.chars().for_each(|c| e.insert(c));
+        e.at = (0, 0);
+        e
+    }
+
+    #[test]
+    fn replace_go_to_line_and_indent() {
+        let mut e = typed("satu dua\ndua tiga\nempat");
+        // Ctrl+H, the words, Tab, the replacement; Ctrl+A for all of them.
+        e.edit(&[8]);
+        for b in [b"d", b"u", b"a", b"\t", b"2"] {
+            e.edit(b);
+        }
+        e.edit(&[1]);
+        assert_eq!(e.text(), "satu 2\n2 tiga\nempat");
+        assert_eq!(e.message, "2 replaced");
+        e.edit(&[26]);
+        assert_eq!(e.text(), "satu dua\ndua tiga\nempat");
+        // Enter replaces one at a time: the first Enter finds, the next replaces.
+        e.at = (0, 0);
+        e.replace_one("dua", "2");
+        e.replace_one("dua", "2");
+        assert_eq!(e.text(), "satu 2\ndua tiga\nempat");
+        assert_eq!(e.selected_text(), "dua");
+        // Ctrl+G.
+        for b in [&[7u8][..], b"3", b"\r"] {
+            e.edit(b);
+        }
+        assert_eq!(e.at, (2, 0));
+        for b in [&[7u8][..], b"9", b"9", b"\r"] {
+            e.edit(b);
+        }
+        assert_eq!(e.at.0, 2);
+        let mut e = typed("    kode");
+        e.at = (0, 8);
+        e.edit(b"\r");
+        assert_eq!((e.text().as_str(), e.at), ("    kode\n    ", (1, 4)));
+    }
+
+    #[test]
+    fn wrapped_lines_take_more_rows() {
+        let mut e = typed("aaaa bbbb cccc dddd\nx");
+        (e.cols, e.rows) = (10, 5);
+        assert_eq!(e.visual(0, 5).len(), 2);
+        e.toggle_wrap();
+        // Broken after spaces: "aaaa bbbb " and "cccc dddd", then the next line.
+        assert_eq!(e.visual(0, 5), [(0, 0, 10), (0, 10, 19), (1, 0, 1)]);
+        e.at = (0, 2);
+        e.edit(b"\x1b[B");
+        assert_eq!(e.at, (0, 12));
+        e.edit(b"\x1b[B");
+        assert_eq!(e.at, (1, 1));
+        e.edit(b"\x1b[A");
+        assert_eq!(e.at, (0, 11));
+        // A word longer than the row is cut.
+        let mut e = typed("abcdefghijklmnopqrstuvwxy");
+        e.cols = 10;
+        e.toggle_wrap();
+        assert_eq!(e.visual(0, 9), [(0, 0, 10), (0, 10, 20), (0, 20, 25)]);
+        // The cursor stays in view in a window of two rows.
+        e.rows = 2;
+        e.at = (0, 25);
+        e.follow();
+        assert_eq!(e.top, 0);
+    }
 
     #[test]
     fn selection_undo_and_find() {

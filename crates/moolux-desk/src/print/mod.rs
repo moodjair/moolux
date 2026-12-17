@@ -10,7 +10,7 @@
 //! - `job`: turning a file into something the printer takes
 //! - `pdfwrite`: text to PDF; `raster`: PWG and Apple raster
 //! - `cups`: a CUPS-compatible server for the programs in their own Debian
-//! - `conf`: `/etc/printers.conf`; `cli`: the `print` command
+//! - `conf`: `/etc/printers.conf`; `cli`: the `print` command; `scan`: eSCL scanners
 
 pub mod cli;
 pub mod client;
@@ -21,6 +21,7 @@ pub mod job;
 pub mod mdns;
 pub mod pdfwrite;
 pub mod raster;
+pub mod scan;
 
 use std::time::Duration;
 

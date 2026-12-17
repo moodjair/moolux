@@ -4,7 +4,7 @@
 //! put their colours through [`map`], which gives the chosen theme's colour for each of the
 //! palette's. Pictures, icons' own colours and the terminal are left as they are.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 pub const THEMES: [(&str, &str); 4] = [("dark", "Dark"), ("light", "Light"), ("auto", "Auto"), ("contrast", "Contrast")];
 pub const ACCENTS: [(&str, u32, u32); 5] = [("mint", 0x6f8f57, 0x5f7550), ("blue", 0x4f86c6, 0x3d678f), ("purple", 0x8a68b8, 0x6a5090), ("teal", 0x3f9c96, 0x2f7570), ("amber", 0xc08a30, 0x8f6726)];
@@ -18,6 +18,14 @@ const CONTRAST: u8 = 2;
 static THEME: AtomicU8 = AtomicU8::new(DARK);
 static ACCENT: AtomicU8 = AtomicU8::new(0);
 static AS_IS: AtomicBool = AtomicBool::new(false);
+/// The accent taken from the wallpaper, for `accent=auto:RRGGBB`.
+static CUSTOM: AtomicU32 = AtomicU32::new(0);
+/// The value of ACCENT that means [`CUSTOM`].
+const FROM_WALLPAPER: u8 = ACCENTS.len() as u8;
+/// How light the accent and the chosen row made from a wallpaper are (relative luminance):
+/// light and dark text both stay readable on them.
+const MAIN_LIGHT: f64 = 0.19;
+const SELECT_LIGHT: f64 = 0.12;
 
 /// The start and end of the day, in minutes, of the `daylight=` setting.
 pub fn day(value: &str) -> (u32, u32) {
@@ -35,9 +43,77 @@ pub fn apply(theme: &str, accent: &str, daylight: &str, minute: Option<u32>) -> 
         "auto" if minute.is_some_and(|m| m >= from && m < to) => LIGHT,
         _ => DARK,
     };
-    let accent = ACCENTS.iter().position(|a| a.0 == accent).unwrap_or(0) as u8;
-    let before = (THEME.swap(theme, Ordering::Relaxed), ACCENT.swap(accent, Ordering::Relaxed));
-    before != (theme, accent)
+    let custom = accent.strip_prefix("auto:").filter(|h| h.len() == 6).and_then(|h| u32::from_str_radix(h, 16).ok());
+    let accent = match custom {
+        Some(_) => FROM_WALLPAPER,
+        None => ACCENTS.iter().position(|a| a.0 == accent).unwrap_or(0) as u8,
+    };
+    let custom = custom.unwrap_or(0);
+    let before = (THEME.swap(theme, Ordering::Relaxed), ACCENT.swap(accent, Ordering::Relaxed), CUSTOM.swap(custom, Ordering::Relaxed));
+    before != (theme, accent, custom)
+}
+
+/// How light a colour looks, 0 to 1.
+fn luminance(c: u32) -> f64 {
+    let f = |v: u32| {
+        let v = (v & 255) as f64 / 255.0;
+        if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * f(c >> 16) + 0.7152 * f(c >> 8) + 0.0722 * f(c)
+}
+
+/// The same hue, made as light as `target` (towards black or towards white).
+fn as_light_as(colour: u32, target: f64) -> u32 {
+    let mix = |to: u32, t: u32| {
+        let part = |shift: u32| {
+            let (a, b) = (colour >> shift & 255, to >> shift & 255);
+            (a * (256 - t) + b * t) / 256
+        };
+        part(16) << 16 | part(8) << 8 | part(0)
+    };
+    let to = if luminance(colour) > target { 0 } else { 0xffffff };
+    // The first step that reaches the target: at most 256 of them.
+    (0..=256).map(|t| mix(to, t)).find(|&c| (luminance(c) > target) != (to == 0)).unwrap_or(to)
+}
+
+/// The accent that goes with a picture: the hue most of its coloured pixels have. None for
+/// a picture without colour (the first accent serves).
+pub fn from_picture(px: &[u32]) -> Option<u32> {
+    // Twelve slices of the colour circle: how much colour, and the sum of the colours.
+    let mut hues = [(0u64, [0u64; 3]); 12];
+    let mut seen = 0u64;
+    for &p in px.iter().step_by((px.len() / 20_000).max(1)) {
+        seen += 1;
+        let (r, g, b) = ((p >> 16 & 255) as i32, (p >> 8 & 255) as i32, (p & 255) as i32);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let chroma = max - min;
+        if chroma < 12 || chroma * 5 < max {
+            continue;
+        }
+        let sixths = match max {
+            m if m == r => (g - b) as f32 / chroma as f32,
+            m if m == g => (b - r) as f32 / chroma as f32 + 2.0,
+            _ => (r - g) as f32 / chroma as f32 + 4.0,
+        };
+        let slot = &mut hues[(sixths.rem_euclid(6.0) * 2.0) as usize % 12];
+        let weight = chroma as u64;
+        slot.0 += weight;
+        for (sum, v) in slot.1.iter_mut().zip([r, g, b]) {
+            *sum += v as u64 * weight;
+        }
+    }
+    let (weight, sum) = *hues.iter().max_by_key(|h| h.0)?;
+    // A few coloured specks in a grey picture do not count.
+    if weight == 0 || weight < seen {
+        return None;
+    }
+    let [r, g, b] = sum.map(|v| (v / weight) as u32);
+    // Stronger than the average of the picture, which is often muted: spread from its grey.
+    let grey = (r + g + b) / 3;
+    let most = r.max(g).max(b) - r.min(g).min(b);
+    let strength = if most < 90 { 90 * 100 / most.max(1) } else { 100 };
+    let spread = |v: u32| (grey as i32 + (v as i32 - grey as i32) * strength.min(300) as i32 / 100).clamp(0, 255) as u32;
+    Some(as_light_as(spread(r) << 16 | spread(g) << 8 | spread(b), MAIN_LIGHT))
 }
 
 /// The settings of the person this program runs as, taken again. True when the look
@@ -76,6 +152,16 @@ pub fn map(colour: u32) -> u32 {
     themed(colour, THEME.load(Ordering::Relaxed), ACCENT.load(Ordering::Relaxed))
 }
 
+/// The accent and the colour of the chosen row.
+fn accent_colours(accent: u8) -> (u32, u32) {
+    if accent == FROM_WALLPAPER {
+        let main = CUSTOM.load(Ordering::Relaxed);
+        return (main, as_light_as(main, SELECT_LIGHT));
+    }
+    let (_, main, select) = ACCENTS[usize::from(accent).min(ACCENTS.len() - 1)];
+    (main, select)
+}
+
 /// `colour` with `percent` of the way to white.
 fn toward_white(colour: u32, percent: u32) -> u32 {
     let part = |shift: u32| {
@@ -92,12 +178,11 @@ fn is_grey(c: u32) -> bool {
 }
 
 fn themed(colour: u32, theme: u8, accent: u8) -> u32 {
-    let (_, main, select) = ACCENTS[usize::from(accent).min(ACCENTS.len() - 1)];
     match colour {
-        0x6f8f57 => return main,
+        0x6f8f57 => return accent_colours(accent).0,
         // The dark text of the light theme needs a lighter chosen row than the dark one's.
-        0x5f7550 if theme == LIGHT => return toward_white(select, 55),
-        0x5f7550 => return select,
+        0x5f7550 if theme == LIGHT => return toward_white(accent_colours(accent).1, 55),
+        0x5f7550 => return accent_colours(accent).1,
         _ => {}
     }
     match theme {
@@ -159,6 +244,25 @@ mod tests {
         };
         let (a, b) = (lum(a), lum(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn an_accent_from_a_picture_keeps_text_readable() {
+        // Mostly blue with a little red: blue; and no colour at all: none.
+        let mut px = vec![0x20406cu32; 900];
+        px.extend([0x802020; 100]);
+        let main = from_picture(&px).unwrap();
+        assert!(main & 255 > main >> 16 & 255, "{main:06x}");
+        assert_eq!(from_picture(&[0x303030; 500]), None);
+        assert_eq!(from_picture(&[]), None);
+        for hue in [0x20406c, 0xffff00, 0x001000 * 8, 0x600000, 0xf0c0f0] {
+            let main = from_picture(&[hue; 100]).unwrap();
+            let select = as_light_as(main, SELECT_LIGHT);
+            for back in [main, select] {
+                assert!(contrast(0xdadada, back) >= 3.0, "{hue:06x}: {back:06x} {}", contrast(0xdadada, back));
+            }
+            assert!(contrast(0x222222, main) >= 3.0 && contrast(0x222222, toward_white(select, 55)) >= 4.5, "{hue:06x}");
+        }
     }
 
     #[test]

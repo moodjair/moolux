@@ -853,6 +853,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
     crate::session::give_cameras(uid, gid);
+    // Without the graphics card, programs such as ArtCraft draw on the processor, slowly.
+    if std::env::var_os("MOOLUX_SW_GL").is_none() && Path::new("/dev/dri/renderD128").exists() {
+        if let Err(e) = crate::chromium::give_gpu(session_uid, uid, gid) {
+            eprintln!("desk: {}: no graphics card: {}", app.name, e);
+        }
+    }
     let groups = fs::read_to_string("/etc/group").unwrap_or_default();
     let mut groups: String = groups.lines().filter(|l| !l.starts_with("audio:")).map(|l| format!("{}\n", l)).collect();
     groups.push_str(&format!("audio:x:{}:\n", audio));

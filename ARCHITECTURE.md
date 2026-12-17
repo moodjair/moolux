@@ -52,6 +52,8 @@ Kernel boots (bzImage + initramfs)
 | `moolux-box` | `box` | Lightweight Linux namespace/pivot_root containers. |
 | `moolux-su` | `su`, `sudo` | Privilege escalation with seccomp BPF `TIOCSTI`/`TIOCLINUX` hardening (`x86_64` & `aarch64`-ready). |
 | `moolux-ntp` | `ntp` | SNTP time synchronization. |
+| `moolux-ui` | Library | The desktop toolkit: canvas and fonts, widgets, theme, translations, the Wayland window (`app`). `moolux-desk` re-exports it. |
+| `moolux-vault` | Library | Passphrase encryption of small secrets (Argon2id, ChaCha20-Poly1305). |
 | `moolux-fetch` | Library | Pure-Rust HTTPS/TLS (`rustls`) downloader. |
 | `moolux-health` | Library | zram swap & system health checks. |
 | `moolux-users` | Library | `/etc/passwd`, `/etc/group`, Argon2 password hashing. |
@@ -111,4 +113,4 @@ Kernel boots (bzImage + initramfs)
 - The kernel is Alpine's (`virt` or `lts`), with its modules and firmware copied into the initramfs by `scripts/fetch-kernel.sh` / `build-initramfs.sh`.
 - Installed systems have two slots (`moolux.slot=a|b` on the kernel command line, one kernel + initramfs per slot). `moolux update apply` writes the other slot from a **signed bundle** (Ed25519 over the bundle's SHA-256; the public key is baked into the image), flips the default, and reboots once.
 - On the first boot of a new slot, `moolux confirm` (run by init after the health checks of `moolux-health`) marks it good. If the new slot does not confirm before the hardware watchdog bites, GRUB boots the previous slot again.
-- `moolux update check --cache` (run daily by the desktop) leaves its finding in `/run/moolux.update`; the desktop shows a notice. Frugal (folder) installs next to another OS do not have slots yet, so they cannot update this way (see `TODO.md`).
+- `moolux update check --cache` (run daily by the desktop) leaves its finding in `/run/moolux.update`; the desktop shows a notice. A folder install beside another Linux (`moolux frugal setup`, ext4 only) has the same two slots in `FOLDER/boot`; the other system's GRUB reads our menu with `configfile`, and a trial is booted only if the boot loader could first forget it.

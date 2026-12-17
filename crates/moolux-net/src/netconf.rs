@@ -10,6 +10,7 @@
 //! ```
 
 use std::fs;
+use std::path::Path;
 use std::net::{IpAddr, Ipv4Addr};
 
 use rtnetlink::Handle;
@@ -415,6 +416,12 @@ fn set_hostname(name: &str) -> Result<(), String> {
 }
 
 /// Boot-time setup (also `netctl apply`). A failing interface does not stop the rest.
+fn unjoined_wifi(sys: &Path, name: &str) -> bool {
+    let dir = sys.join(name);
+    // An interface that is down refuses to say whether it has a carrier: not joined.
+    dir.join("wireless").exists() && fs::read_to_string(dir.join("carrier")).map_or(true, |c| c.trim() != "1")
+}
+
 fn is_qemu() -> bool {
     fs::read_to_string("/sys/class/dmi/id/sys_vendor").is_ok_and(|v| v.starts_with("QEMU"))
 }
@@ -454,6 +461,12 @@ pub async fn apply_all(h: &Handle) -> Result<(), String> {
         }
     }
     for (name, mode) in &cfg.ifaces {
+        // Wi-Fi that is not joined to a network has nobody to answer: the Wi-Fi daemon
+        // asks for an address once it is. Waiting here would only hold up the start.
+        if matches!(mode, Mode::Dhcp) && unjoined_wifi(Path::new("/sys/class/net"), name) {
+            println!("[net] {}: not joined to a network yet", name);
+            continue;
+        }
         if let Err(e) = apply_iface(h, name, mode).await {
             eprintln!("[net] {}: {}", name, e);
         }
@@ -524,6 +537,21 @@ pub async fn save(h: &Handle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_wifi_that_is_not_joined_is_left_to_the_daemon() {
+        let dir = std::env::temp_dir().join(format!("moolux-unjoined-{}", std::process::id()));
+        for (name, wireless, carrier) in [("eth0", false, "0"), ("wlan0", true, "0"), ("wlan1", true, "1")] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+            fs::write(dir.join(name).join("carrier"), format!("{carrier}\n")).unwrap();
+            if wireless {
+                fs::create_dir_all(dir.join(name).join("wireless")).unwrap();
+            }
+        }
+        let asked: Vec<bool> = ["eth0", "wlan0", "wlan1", "gone"].iter().map(|n| unjoined_wifi(&dir, n)).collect();
+        assert_eq!(asked, [false, true, false, false]);
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn roundtrip() {
