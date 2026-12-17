@@ -805,8 +805,9 @@ Do not block early public releases on long-horizon items. Ship iteratively:
   - Gabungkan (`coalesce`) permintaan `xdg_toplevel::configure` dan commit buffer klien maksimal 1× per VBlank (60 Hz / 16.6 ms) sehingga resize jendela (Chrome/PDFCraft) tetap mulus tanpa mengirim puluhan configure per detik yang membakar CPU.
 - [ ] **[REC-26] Hardware Video Decode (VA-API) Lengkap di Runtime Chrome/Add-on (`chromium.rs`, `apps.rs`)**
   - Sertakan driver `intel-media-va-driver` / `mesa-va-drivers` di runtime Debian/Chromium dan pastikan flag VA-API aktif saat `/dev/dri/renderD128` tersedia agar decoding video YouTube 1080p/4K, Google Meet, dan VLC ditangani blok hardware GPU Intel/AMD.
-- [ ] **[REC-27] Parallel Early-Boot: Luncurkan Desktop Lebih Awal (`moolux-init`)**
+- [x] **[REC-27] Parallel Early-Boot: Luncurkan Desktop Lebih Awal (`moolux-init`)**
   - Begitu DRM, input, dan `/persist` siap, luncurkan `desk --boot` secara paralel sementara daemon latar (`wifi daemon`, `bt daemon`, `mdns`, `sshd`) berinisialisasi di background untuk memangkas waktu *boot-to-desktop*.
+  - 2026-12-17: layanan sudah jalan paralel; yang menahan desktop ternyata `netctl init` (DHCP 4,5 dtk di eth0 tanpa kabel + 4,5 dtk di wlan0 belum tersambung, terukur di NUC: desk mulai detik ke-16). Sekarang Wi-Fi belum tersambung dilewati dan init menunggu maksimal 1,5 dtk.
 - [x] **[REC-28] Tuning Kernel Memori Modern: Multi-Gen LRU (MGLRU) & THP `madvise` (`scripts/sysctl.conf`, `moolux-init`)**
   - Aktifkan Multi-Gen LRU (`/sys/kernel/mm/lru_gen/enabled = y`) dan Transparent Huge Pages mode `madvise` saat boot agar multitasking berat (Chrome banyak tab + VS Code + PDFCraft) tetap responsif tanpa *micro-stutter*.
 - [ ] **[REC-29] Pre-Warm Overlay Add-on Saat Login (`moolux-desk/src/apps.rs`)**

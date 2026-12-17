@@ -9,6 +9,7 @@ All notable changes to **MooLux OS** are documented in this file.
 
 ### Added
 - Settings → Appearance: the accent colour can follow the wallpaper.
+- The computer no longer waits for the network while starting: an unplugged cable or Wi-Fi that is not joined yet cost several seconds each.
 - Memory tuning at boot: multi-generation LRU and huge pages only on request.
 - The drawing code is built for speed: blending about 10x, shadows 3x and blur 1.6x faster, for about 1 MB more image.
 - Text editor: word wrap, replace (Ctrl+H), go to line (Ctrl+G; find-next moved to F3), auto-indent, line count and unsaved mark in the status bar.
