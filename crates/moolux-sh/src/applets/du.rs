@@ -37,7 +37,7 @@ struct Options {
 }
 
 /// GNU's human sizes: one decimal below ten, always rounded up.
-fn human(bytes: u64, base: u64) -> String {
+pub(super) fn human(bytes: u64, base: u64) -> String {
     let letters = if base == 1024 { ["K", "M", "G", "T", "P"] } else { ["k", "M", "G", "T", "P"] };
     if bytes < base {
         return bytes.to_string();

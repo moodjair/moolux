@@ -70,7 +70,7 @@ pub fn run(name: &str, args: &[String]) -> Option<Res> {
         "killall" => killall(args),
         "free" => free(args),
         "uptime" => uptime(),
-        "df" => df(args),
+        "df" => crate::applets::df::df(args),
         "dmesg" => dmesg(args),
         "mount" => mount(args),
         "umount" => umount(args),
@@ -747,50 +747,6 @@ fn uptime() -> Res {
         m,
         load.join(", ")
     );
-    Ok(0)
-}
-
-fn df(args: &[String]) -> Res {
-    let o = Opts::parse(args, "hkaT", "")?;
-    let mounts = fs::read_to_string("/proc/mounts").map_err(|e| e.to_string())?;
-    let size = |b: u64| {
-        if o.has('h') {
-            format_bytes(b)
-        } else {
-            (b / 1024).to_string()
-        }
-    };
-    println!(
-        "{:<14} {:<10} {:>10} {:>10} {:>10} {:>4} Mounted on",
-        "Filesystem",
-        "Type",
-        if o.has('h') { "Size" } else { "1K-blocks" },
-        "Used",
-        "Avail",
-        "Use%"
-    );
-    for line in mounts.lines() {
-        let c: Vec<&str> = line.split_whitespace().collect();
-        if c.len() < 3 {
-            continue;
-        }
-        let Ok(st) = statvfs(c[1]) else { continue };
-        let total = st.f_blocks.saturating_mul(st.f_frsize);
-        if total == 0 && !o.has('a') {
-            continue;
-        }
-        let used = total.saturating_sub(st.f_bfree.saturating_mul(st.f_frsize));
-        println!(
-            "{:<14} {:<10} {:>10} {:>10} {:>10} {:>3}% {}",
-            c[0],
-            c[2],
-            size(total),
-            size(used),
-            size(st.f_bavail.saturating_mul(st.f_frsize)),
-            (used * 100).checked_div(total).unwrap_or(0),
-            c[1]
-        );
-    }
     Ok(0)
 }
 
