@@ -101,25 +101,23 @@ impl State {
             }
         }
         self.draw_popups(c);
-        let (top, modern) = (self.bar_top(), self.is_modern());
-        self.backdrop.glass(c, ui::Rect { x: 0, y: top, w, h: PANEL_H }, 0, 0x2f2f2f, 218);
-        c.fill(0, if modern { PANEL_H - 1 } else { top }, w, 1, 0x454545);
+        let (bar, modern) = (self.bar_top(), self.is_modern());
+        let top = bar + PANEL_PAD;
+        self.backdrop.glass(c, ui::Rect { x: 0, y: bar, w, h: PANEL_H }, 0, 0x2f2f2f, 218);
+        c.fill(0, if modern { PANEL_H - 1 } else { bar }, w, 1, 0x454545);
         let on_menu = self.menu || (self.on_bar(self.pointer.1) && self.pointer.0 < self.start_w());
         if on_menu {
-            c.round(4, top + 4, self.start_w() - 8, PANEL_H - 8, 4, 0x474747);
+            c.round(4, bar + 4, self.start_w() - 8, PANEL_H - 8, 4, 0x474747);
         }
         if modern {
             c.text((self.start_w() - crate::canvas::text_width("Activities")) / 2, top + 9, "Activities", 0xdadada);
         } else {
-            // The Mint leaf: a green disc with a white bar.
-            c.circle(20, top + PANEL_H / 2, 9, ui::ACCENT);
-            c.fill(16, top + 12, 3, 11, 0xffffff);
-            c.fill(16, top + 20, 9, 3, 0xffffff);
-            c.text(34, top + 9, "Menu", 0xdadada);
+            ui::icon(c, "moolux", 8, bar + (PANEL_H - 28) / 2, 28);
+            c.text(40, top + 9, "Menu", 0xdadada);
             for (k, (_, kind)) in QUICK.iter().enumerate() {
                 let x = BUTTON_W + 8 + k as i32 * QUICK_W;
                 if self.pointer.1 >= top && self.pointer.0 >= x && self.pointer.0 < x + QUICK_W - 4 {
-                    c.round(x, top + 4, QUICK_W - 4, PANEL_H - 8, 4, 0x474747);
+                    c.round(x, bar + 4, QUICK_W - 4, PANEL_H - 8, 4, 0x474747);
                 }
                 ui::icon(c, kind, x + 5, top + 7, 20);
             }
@@ -129,10 +127,10 @@ impl State {
                 let x = self.tasks_left() + k as i32 * task;
                 let active = self.focus.as_ref() == Some(&win.surface);
                 if active {
-                    c.round(x, top + 4, task - 6, PANEL_H - 8, 4, 0x474747);
-                    c.fill(x + 4, top + PANEL_H - 6, task - 14, 2, ui::ACCENT);
+                    c.round(x, bar + 4, task - 6, PANEL_H - 8, 4, 0x474747);
+                    c.fill(x + 4, bar + PANEL_H - 6, task - 14, 2, ui::ACCENT);
                 } else if !win.minimized {
-                    c.round(x, top + 4, task - 6, PANEL_H - 8, 4, 0x3a3a3a);
+                    c.round(x, bar + 4, task - 6, PANEL_H - 8, 4, 0x3a3a3a);
                 }
                 if task >= 60 {
                     ui::icon(c, shell::window_icon(&win.title), x + 6, top + 8, 18);
@@ -144,31 +142,31 @@ impl State {
         }
         self.draw_recording(c);
         if self.awake {
-            c.circle(self.bell_x() - 8, top + PANEL_H / 2, 4, ui::NOTE);
+            c.circle(self.bell_x() - 8, bar + PANEL_H / 2, 4, ui::NOTE);
         }
         let hover = |from: i32, to: i32| self.on_bar(self.pointer.1) && self.pointer.0 >= from && self.pointer.0 < to;
         if !modern {
             let lit = hover(w - CORNER, w);
-            c.fill(w - CORNER, top + 1, 1, PANEL_H - 1, 0x5a5a5a);
+            c.fill(w - CORNER, bar + 1, 1, PANEL_H - 1, 0x5a5a5a);
             if lit {
-                c.fill(w - CORNER + 1, top + 1, CORNER - 1, PANEL_H - 1, 0x6a6a6a);
+                c.fill(w - CORNER + 1, bar + 1, CORNER - 1, PANEL_H - 1, 0x6a6a6a);
             }
         }
         let (clock, link) = (self.clock_x(), self.link_w());
         if hover(clock, clock + 50) {
-            c.round(clock - 2, top + 4, 50, PANEL_H - 8, 4, 0x474747);
+            c.round(clock - 2, bar + 4, 50, PANEL_H - 8, 4, 0x474747);
         }
         // The icon of an open popup stays lit, as it does under the pointer.
         let open = |p: Popup| self.popup.is_some_and(|q| std::mem::discriminant(&q) == std::mem::discriminant(&p));
         if hover(w - link - SOUND_W - 6, w - link - 6) || open(Popup::Volume(0, false)) {
-            c.round(w - link - SOUND_W + 4, top + 4, SOUND_W - 12, PANEL_H - 8, 4, 0x474747);
+            c.round(w - link - SOUND_W + 4, bar + 4, SOUND_W - 12, PANEL_H - 8, 4, 0x474747);
         }
         if hover(w - link - 6, w - link + LINK_W - 50 - BELL_W) || open(Popup::Network) {
-            c.round(w - link - 4, top + 4, LINK_W - 48 - BELL_W, PANEL_H - 8, 4, 0x474747);
+            c.round(w - link - 4, bar + 4, LINK_W - 48 - BELL_W, PANEL_H - 8, 4, 0x474747);
         }
         let bell = self.bell_x();
         if hover(bell, clock) || open(Popup::Notes) {
-            c.round(bell, top + 4, BELL_W - 2, PANEL_H - 8, 4, 0x474747);
+            c.round(bell, bar + 4, BELL_W - 2, PANEL_H - 8, 4, 0x474747);
         }
         draw_bell(c, bell + 7, top + 8, self.history.quiet, self.history.unread() > 0);
         c.text(clock + 40 - crate::canvas::text_width(&self.clock), top + 9, &self.clock, 0xdadada);

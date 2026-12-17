@@ -443,18 +443,17 @@ impl State {
             c.round(rx, ry, 38, 38, 8, if hovered { ui::SELECT } else { 0x2b2b2b });
             ui::icon(c, kind, rx + 7, ry + 7, 24);
         }
+        let mut named = None;
         for (k, (label, kind)) in RAIL_BOT.iter().enumerate() {
             let (rx, ry) = (7, panel - 10 - (RAIL_BOT.len() - k) as i32 * 44);
             let hovered = over_rect(rx, ry, 38, 38);
-            let bg = if *label == "Power off" {
-                if hovered { 0xd94545 } else { 0xb53434 }
-            } else if hovered {
-                ui::SELECT
-            } else {
-                0x2b2b2b
-            };
-            c.round(rx, ry, 38, 38, 8, bg);
+            c.round(rx, ry, 38, 38, 8, if hovered { ui::SELECT } else { 0x2b2b2b });
             ui::icon(c, kind, rx + 7, ry + 7, 24);
+            if hovered {
+                // What it does, beside it: an icon alone is a guess when it switches off.
+                let wide = crate::canvas::text_width(label) + 16;
+                named = Some((RAIL_W + 4, ry + 6, wide, *label));
+            }
         }
         // Wide search bar across columns 2 & 3.
         let field = ui::Rect { x: RAIL_W + 12, y: menu_top + 12, w: CAT_W + LIST_W - 24, h: 32 };
@@ -515,6 +514,10 @@ impl State {
             };
             bar.draw(c);
         }
+        if let Some((x, y, wide, label)) = named {
+            c.round(x, y, wide, 26, 6, 0x111111);
+            c.text(x + 8, y + 5, label, 0xf0f0f0);
+        }
     }
 }
 
@@ -571,6 +574,23 @@ mod tests {
             assert!(g.pages * g.per_page() >= 40 && (g.pages - 1) * g.per_page() < 40);
         }
         assert_eq!(grid((1280, 800), 0).pages, 1);
+    }
+
+    #[test]
+    fn the_four_ways_out_look_different() {
+        let drawn = |kind: &str| {
+            let mut px = vec![0u32; 20 * 20];
+            ui::icon(&mut Canvas { px: &mut px, w: 20, h: 20 }, kind, 0, 0, 20);
+            px
+        };
+        let all: Vec<Vec<u32>> = ["lock", "logout", "restart", "poweroff", "moolux"].iter().map(|k| drawn(k)).collect();
+        for (i, a) in all.iter().enumerate() {
+            assert!(a.iter().filter(|p| **p != 0).count() > 60, "icon {} is nearly empty", i);
+            for b in &all[i + 1..] {
+                let differ = a.iter().zip(b).filter(|(x, y)| x != y).count();
+                assert!(differ > 80, "icons {} and another differ in {} pixels only", i, differ);
+            }
+        }
     }
 
     #[test]

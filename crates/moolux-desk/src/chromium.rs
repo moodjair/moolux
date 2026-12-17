@@ -106,6 +106,14 @@ pub(crate) fn as_user<T>(uid: u32, gid: u32, f: impl FnOnce() -> T) -> T {
     result
 }
 
+/// Let a sandboxed program draw on the graphics card: its user (for a root session, whose
+/// programs are nobody's, the shared group) may open the render node.
+pub fn give_gpu(session_uid: u32, uid: u32, gid: u32) -> std::io::Result<()> {
+    let node = "/dev/dri/renderD128";
+    let (owner, group) = if session_uid == 0 { (None, AUDIO_GROUP) } else { (Some(uid), gid) };
+    std::os::unix::fs::chown(node, owner, Some(group)).and_then(|()| std::fs::set_permissions(node, std::os::unix::fs::PermissionsExt::from_mode(0o660)))
+}
+
 /// The user's own folder (Downloads): made if it is missing, and theirs even when something
 /// else made it first (a root shell, an installer). The browser asks where to save instead of
 /// saving when it cannot write to its folder, and what it was told to open is lost.
@@ -244,13 +252,7 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
     crate::session::give_cameras(uid, gid);
     let render_node = "/dev/dri/renderD128";
     let has_gpu = std::env::var_os("MOOLUX_SW_GL").is_none() && Path::new(render_node).exists() && {
-        let perm = if session_uid == 0 {
-            std::os::unix::fs::chown(render_node, None, Some(AUDIO_GROUP))
-                .and_then(|_| std::fs::set_permissions(render_node, std::os::unix::fs::PermissionsExt::from_mode(0o660)))
-        } else {
-            std::os::unix::fs::chown(render_node, Some(uid), Some(gid))
-                .and_then(|_| std::fs::set_permissions(render_node, std::os::unix::fs::PermissionsExt::from_mode(0o660)))
-        };
+        let perm = give_gpu(session_uid, uid, gid);
         if let Err(e) = perm {
             eprintln!("desk: {}: {}: {}", command, render_node, e);
             false

@@ -65,7 +65,9 @@ use menu::MENU_W;
 
 const KEYMAP: &str = include_str!("../assets/us.xkb");
 const TITLE_H: i32 = 26;
-const PANEL_H: i32 = 34;
+const PANEL_H: i32 = 42;
+/// The panel's words and pictures are placed as in a 34 px bar; this centres them.
+const PANEL_PAD: i32 = (PANEL_H - 34) / 2;
 const ITEM_H: i32 = 28;
 const BUTTON_W: i32 = 84;
 const TASK_W: i32 = 170;
