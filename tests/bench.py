@@ -4,6 +4,9 @@
     python3 tests/bench.py                  # the CLI image in build/
     python3 tests/bench.py lts-gui          # the desktop image in build/lts, plus a screenshot
 
+MAX_BOOT_S and MAX_USED_MIB, when set, make it fail beyond them (CI guards against
+regressions that way).
+
 SHOT=FILE.png keeps the desktop screenshot (needs Pillow). RUNS=N takes the median of N boots.
 """
 import os
@@ -69,8 +72,14 @@ def main():
     print('edition          %s' % ('desktop (lts)' if desktop else 'CLI'))
     print('kernel           %.1f MiB' % (os.path.getsize(kernel) / 1048576))
     print('initramfs        %.1f MiB' % (os.path.getsize(initrd) / 1048576))
-    print('boot to shell    %.1f s (median of %d, QEMU/KVM, %s RAM)' % (statistics.median(r[0] for r in runs), len(runs), memory))
-    print('memory in use    %d MiB (%d s after boot)' % (statistics.median(r[1] for r in runs), SETTLE))
+    booted, used = statistics.median(r[0] for r in runs), statistics.median(r[1] for r in runs)
+    print('boot to shell    %.1f s (median of %d, QEMU/KVM, %s RAM)' % (booted, len(runs), memory))
+    print('memory in use    %d MiB (%d s after boot)' % (used, SETTLE))
+    over = [what for what, value, limit in (('boot time', booted, 'MAX_BOOT_S'), ('memory in use', used, 'MAX_USED_MIB'))
+            if limit in os.environ and value > float(os.environ[limit])]
+    if over:
+        print('over budget: %s' % ', '.join(over))
+    return 1 if over else 0
 
 
 if __name__ == '__main__':
