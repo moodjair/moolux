@@ -8,6 +8,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - The desktop toolkit is its own crate (`moolux-ui`); the compositor, Files and the shell are split into smaller files.
 
 ### Added
+- Heat protection: when the processor stays very hot, its speed is lowered by itself and restored once it is cool (`thermal-guard=off` in `/etc/health.conf` turns it off).
 - Settings → Appearance: the accent colour can follow the wallpaper.
 - The computer no longer waits for the network while starting: an unplugged cable or Wi-Fi that is not joined yet cost several seconds each.
 - Memory tuning at boot: multi-generation LRU and huge pages only on request.

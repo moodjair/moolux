@@ -817,3 +817,5 @@ Do not block early public releases on long-horizon items. Ship iteratively:
   - 2026-12-17: selesai. Appearance → Accent → Wallpaper (`accent=auto`). Kontras teks terang/gelap ≥ 3 (4,5 untuk keduanya sekaligus tidak mungkin di satu warna); wallpaper abu-abu memakai Mint.
 - [ ] **[REC-31] Animasi Micro-Easing 60 FPS & Thermal/Power Profile Otomatis (`moolux-desk`, `moolux-os`)**
   - Tambahkan kurva *ease-out cubic* halus (120–180 ms) untuk Start Menu, Quick Settings, Virtual Workspace, dan buka/minimize jendela (dengan toggle `animations=on|off`), serta profil daya pintar `intel_pstate`/`amd-pstate` EPP di `moolux-os` yang menjaga suhu tetap adem dan mencegah lonjakan panas >90 °C.
+
+  - 2026-12-17: sebagian. Selesai: penjaga suhu otomatis di svcd (`thermal.rs`: ≥85 °C 10 dtk → 70 % frekuensi + EPP power; ≥92 °C → 50 % + turbo mati; pulih <78 °C 30 dtk). Belum: animasi ease-out dan toggle `animations=`.

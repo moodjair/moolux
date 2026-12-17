@@ -6,6 +6,7 @@ mod ntp;
 mod schedule;
 mod service;
 mod supervisor;
+mod thermal;
 
 use std::path::Path;
 
