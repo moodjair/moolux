@@ -1868,6 +1868,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "moolux-vault"
+version = "0.1.0"
+dependencies = [
+ "argon2 0.5.3",
+ "chacha20poly1305",
+]
+
+[[package]]
 name = "moolux-web"
 version = "0.1.0"
 dependencies = [

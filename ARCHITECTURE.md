@@ -53,6 +53,7 @@ Kernel boots (bzImage + initramfs)
 | `moolux-su` | `su`, `sudo` | Privilege escalation with seccomp BPF `TIOCSTI`/`TIOCLINUX` hardening (`x86_64` & `aarch64`-ready). |
 | `moolux-ntp` | `ntp` | SNTP time synchronization. |
 | `moolux-ui` | Library | The desktop toolkit: canvas and fonts, widgets, theme, translations, the Wayland window (`app`). `moolux-desk` re-exports it. |
+| `moolux-vault` | Library | Passphrase encryption of small secrets (Argon2id, ChaCha20-Poly1305). |
 | `moolux-fetch` | Library | Pure-Rust HTTPS/TLS (`rustls`) downloader. |
 | `moolux-health` | Library | zram swap & system health checks. |
 | `moolux-users` | Library | `/etc/passwd`, `/etc/group`, Argon2 password hashing. |

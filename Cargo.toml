@@ -15,6 +15,7 @@ members = [
     "crates/moolux-ntp",
     "crates/moolux-desk",
     "crates/moolux-ui",
+    "crates/moolux-vault",
     "crates/moolux-users",
     "crates/moolux-health",
     "crates/moolux-su",
