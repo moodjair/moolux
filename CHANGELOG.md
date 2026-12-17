@@ -10,6 +10,8 @@ All notable changes to **MooLux OS** are documented in this file.
 - **Browser:** tab search from the address bar, and a QR code of the page to open it on a phone; `netctl qr TEXT`.
 
 ### Fixed
+- **Security: `tar -x` could write outside the destination** through a symlink in the archive. It now refuses.
+- `tar` hard links are found under the destination, so installing the browser bundle works again.
 - **QR for phone (WireGuard):** long profiles produced codes no phone could read; the code is now black on white in every terminal.
 
 ## [7.1.0] - 2026-12-16

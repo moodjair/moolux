@@ -547,16 +547,28 @@ fn tar(args: &[String]) -> Res {
             rc = 2;
             continue;
         }
+        // A symlink on the way (from this archive or already there) must not lead the
+        // member, or the directories made for it, out of the destination.
+        if !stays_inside(&dest, &rel) {
+            eprintln!("tar: {}: Cannot extract: the path leads outside {}", rel.display(), dest.display());
+            rc = 2;
+            continue;
+        }
         if let Some(parent) = target.parent() {
             let _ = fs::create_dir_all(parent);
         }
         if fs::symlink_metadata(&target).map(|m| !m.is_dir()).unwrap_or(false) {
             let _ = fs::remove_file(&target);
         }
-        let link_fix = e.header().entry_type() == ::tar::EntryType::Link && t.strip > 0;
-        let _ = link_fix;
-        match e.unpack(&target) {
-            Ok(_) => {}
+        // A hard link names another member, so it is found under the destination (and
+        // stripped the same way), not under the current directory.
+        let unpacked = if e.header().entry_type() == ::tar::EntryType::Link {
+            hard_link_member(&e, &dest, t.strip, &target)
+        } else {
+            e.unpack(&target).map(drop)
+        };
+        match unpacked {
+            Ok(()) => {}
             Err(err) => {
                 eprintln!("tar: {}: Cannot extract: {}", rel.display(), emsg(&err));
                 rc = 2;
@@ -565,6 +577,41 @@ fn tar(args: &[String]) -> Res {
     }
     drain(archive)?;
     Ok(rc)
+}
+
+/// Whether the directories above `rel` under `dest` are all really under `dest`.
+fn stays_inside(dest: &Path, rel: &Path) -> bool {
+    let Ok(root) = fs::canonicalize(dest) else { return false };
+    let mut at = root.clone();
+    let parents = rel.parent().into_iter().flat_map(Path::components);
+    for part in parents {
+        at.push(part);
+        match fs::symlink_metadata(&at) {
+            Ok(m) if m.file_type().is_symlink() => match fs::canonicalize(&at) {
+                Ok(real) if real.starts_with(&root) => at = real,
+                _ => return false,
+            },
+            Ok(_) => {}
+            // Not there yet: it and what is below will be plain directories.
+            Err(_) => return true,
+        }
+    }
+    true
+}
+
+/// Make the hard link a member asks for, to another file under `dest`.
+fn hard_link_member<R: io::Read>(e: &::tar::Entry<R>, dest: &Path, strip: usize, target: &Path) -> io::Result<()> {
+    let refused = || io::Error::other("the link leads outside the destination");
+    let name = e.link_name()?.ok_or_else(refused)?;
+    let comps: Vec<_> = name.components().filter(|c| !matches!(c, std::path::Component::CurDir | std::path::Component::RootDir)).collect();
+    if comps.len() <= strip || comps.iter().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+        return Err(refused());
+    }
+    let rel: PathBuf = comps[strip..].iter().collect();
+    if !stays_inside(dest, &rel) {
+        return Err(refused());
+    }
+    fs::hard_link(dest.join(rel), target)
 }
 
 /// Offset of the first of the two trailing zero blocks of an uncompressed archive.
@@ -1501,6 +1548,52 @@ mod tests {
         let out = base.join("out");
         assert_eq!(run_tar(&["-xf", file.to_str().unwrap(), "-C", out.to_str().unwrap()]).unwrap(), 2);
         assert!(!base.join("evil").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tar_extracts_hard_links_inside_the_destination() {
+        let base = scratch("tar-hard");
+        let file = base.join("h.tar");
+        let mut b = ::tar::Builder::new(fs::File::create(&file).unwrap());
+        let mut h = ::tar::Header::new_gnu();
+        h.set_size(1);
+        h.set_mode(0o644);
+        h.set_entry_type(::tar::EntryType::Regular);
+        b.append_data(&mut h, "d/one", &b"x"[..]).unwrap();
+        h.set_size(0);
+        h.set_entry_type(::tar::EntryType::Link);
+        b.append_link(&mut h, "d/two", "d/one").unwrap();
+        b.into_inner().unwrap();
+        for (strip, two) in [("0", "d/two"), ("1", "two")] {
+            let out = base.join(format!("out{}", strip));
+            let strip = format!("--strip-components={}", strip);
+            assert_eq!(run_tar(&["-xf", file.to_str().unwrap(), "-C", out.to_str().unwrap(), &strip]).unwrap(), 0);
+            assert_eq!(fs::read(out.join(two)).unwrap(), b"x");
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tar_does_not_write_through_a_link_that_leads_outside() {
+        let base = scratch("tar-escape");
+        let outside = base.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let file = base.join("e.tar");
+        let mut b = ::tar::Builder::new(fs::File::create(&file).unwrap());
+        let mut h = ::tar::Header::new_gnu();
+        h.set_mode(0o644);
+        h.set_size(0);
+        h.set_entry_type(::tar::EntryType::Symlink);
+        b.append_link(&mut h, "way", &outside).unwrap();
+        h.set_size(1);
+        h.set_entry_type(::tar::EntryType::Regular);
+        b.append_data(&mut h, "way/planted", &b"x"[..]).unwrap();
+        b.append_data(&mut h, "way/deeper/planted", &b"x"[..]).unwrap();
+        b.into_inner().unwrap();
+        let out = base.join("out");
+        assert_eq!(run_tar(&["-xf", file.to_str().unwrap(), "-C", out.to_str().unwrap()]).unwrap(), 2);
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
         let _ = fs::remove_dir_all(&base);
     }
 
