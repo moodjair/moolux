@@ -680,7 +680,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 
 ---
 
-## 10 Rekomendasi Strategis untuk MooLux OS (2026-12-17)
+## Rekomendasi Strategis untuk MooLux OS (2026-12-17)
 
 > Disusun dari pembacaan codebase `moorust` (v7.1.0), `ARCHITECTURE.md`, `CHANGELOG.md`, `TODO.md`, dan metrik build saat ini. Fokus pada hal-hal dengan dampak terbesar untuk target *"kecil, ringan, cepat, keren"* dan kesiapan daily-driver / rilis publik.
 
@@ -707,3 +707,23 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [~] **[REC-10] Headless Provisioning (`moolux-init.conf`), CI Release Dry-Run & Benchmark Regresi Otomatis (`.github/workflows/`, `tests/bench.py`)**
   - Untuk adopsi publik (server/Proxmox/VPS & desktop): (a) dukung file seed `moolux-init.conf` di partisi boot/NoCloud untuk konfigurasi hostname, SSH key, IP/Wi-Fi, dan firewall tanpa monitor pada boot pertama; (b) jalankan dry-run nyata `.github/workflows/release.yml` (`v0.9.0-beta.0`) termasuk uji boot otomatis image `.qcow2`/`.vmdk`; dan (c) jalankan `tests/bench.py` + `scripts/size-budget.sh` di CI agar waktu boot, RAM idle, dan ukuran ISO tidak pernah regresi diam-diam.
   - 2026-12-17: (a) done: `moolux seed`, QEMU group `seed` 8/8 (FAT stick). Wi-Fi from the file, the ESP and a CD are not tried. Open: (b) and (c).
+- [ ] **[REC-11] Hardening TLS & Dukungan Custom CA Store (`moolux-fetch`, `moolux-wifi`, `Cargo.toml`)**
+  - `SECURITY.md` mencatat `rustls-rustcrypto = "0.0.2-alpha"` belum diaudit dan root CA hanya mengandalkan `webpki-roots` statis saat kompilasi. Tambahkan dukungan memuat sertifikat CA kustom dari `/etc/ssl/certs` (penting untuk Wi-Fi kampus/kantor EAP-TTLS dan proxy korporat) serta siapkan jalur migrasi/opsi build ke crypto provider TLS teraudit atau pin sertifikat untuk endpoint internal.
+- [ ] **[REC-12] Daemon Mixing Audio Pure-Rust (`soundd`) untuk Multi-Stream & Per-App Volume (`moolux-sound`, `moolux-bt`, `moolux-desk`)**
+  - Tiket `[Q-44]` terblokir karena aplikasi dan add-on menulis langsung ke ALSA / `snd-aloop` sehingga volume per aplikasi tidak bisa dikontrol. Bangun daemon mixer PCM ringan (`soundd`) untuk mencampur beberapa stream sekaligus dengan volume per-stream dan perpindahan mulus antar speaker, HDMI, dan Bluetooth A2DP tanpa `dmix` crackle.
+- [ ] **[REC-13] Enkripsi Nyata untuk Password Vault/Sync Browser & System Keyring (`moolux-browser`, `moolux-os`)**
+  - `moolux-browser/src/privacy.rs` masih memakai stream XOR lemah sehingga Password Vault dan Sync belum aman diaktifkan (`[Q-53]`). Ganti dengan Argon2id + ChaCha20-Poly1305 (selaras dengan `moolux-os/src/crypt.rs`), lalu sediakan keyring sesi sederhana yang terbuka saat login desktop untuk menyimpan kredensial browser, Wi-Fi, SFTP, dan SMB.
+- [ ] **[REC-14] Observabilitas Ringan: Log Terstruktur, Crash Bundle (`moolux doctor`) & Endpoint `/metrics` (`moolux-svc`, `moolux-init`, `moolux-web`)**
+  - Karena build rilis memakai `panic = "abort"` dan `strip = true`, crash daemon atau `desk` di hardware nyata sulit dilacak. Tambahkan ring-buffer log terstruktur per-service (`service logs -f <nama>`), penangkap crash minimal ke `/var/log/crash/`, perintah `moolux doctor --bundle` (ekspor diagnostik ter-sanitasi tanpa password/key), serta endpoint Prometheus `/metrics` di `127.0.0.1`.
+- [ ] **[REC-15] Backup Inkremental Terenkripsi & Terjadwal untuk `/data` (`moolux-os/src/backup.rs`, `moolux-desk`, `moolux-web`)**
+  - Slot A/B melindungi OS dan kernel, tetapi `/data` masih berupa satu partisi `ext4` tunggal. Lengkapi `backup.rs` dengan deduplikasi chunk terenkripsi, jadwal otomatis (`svcd` timer) ke USB/SFTP/S3/WebDAV, kebijakan retensi harian/mingguan, dan tombol Restore langsung dari Settings & Web UI.
+- [ ] **[REC-16] Upgrade `moolux-box`: Limit `cgroups v2` & Pull/Run Image OCI (`moolux-box`)**
+  - Tambahkan dukungan `cgroups v2` (`memory.max`, `cpu.max`, `pids.max`) dan perintah `box pull` (ekstrak layer OCI dari registry) agar MooLux CLI dapat berfungsi sebagai host container edge/homelab yang ringan tanpa Docker/containerd.
+- [ ] **[REC-17] Paritas IPv6 Dual-Stack & Firewall `inet` Penuh (`moolux-net`)**
+  - Pastikan SLAAC/RA, DNS `AAAA`, WireGuard dual-stack, dan seluruh aturan `nftables` memakai tabel keluarga `inet` (IPv4 + IPv6) agar firewall melindungi kedua protokol secara setara di ISP modern, tethering seluler, dan jaringan kantor.
+- [ ] **[REC-18] Reproducible Builds, Otomatisasi SBOM & Audit CVE Rutin (`scripts/`, `.github/workflows/`)**
+  - Kunci `SOURCE_DATE_EPOCH` saat packing `initramfs` & ISO agar build bit-for-bit reproducible, sertakan SBOM CycloneDX/SPDX dari `scripts/make-sbom.py` di setiap GitHub Release, dan tambahkan workflow CI terjadwal untuk `cargo-deny` / `cargo-audit` serta pengecekan update keamanan kernel Alpine.
+- [ ] **[REC-19] Auto-Discovery Printer (IPP Everywhere) & Scanner Jaringan (`eSCL`) via mDNS (`moolux-net`, `moolux-os`, `moolux-desk`)**
+  - Manfaatkan `netctl mdns` untuk menemukan otomatis printer `_ipp._tcp.local` dan scanner jaringan `_uscan._tcp.local` (protokol eSCL langsung simpan ke PDF/PNG) di Settings → Printers tanpa driver tambahan.
+- [ ] **[REC-20] Hotplug Multi-Monitor DRM Dinamis & Hardware Night Light (`Gamma LUT`) (`moolux-desk`)**
+  - Tangani uevent hotplug DRM saat monitor HDMI/USB-C dipasang atau dicabut di tengah sesi tanpa restart compositor (dengan profil layout tersimpan per-monitor), dan tambahkan fitur Night Light berbasis hardware CRTC gamma LUT (nol beban CPU) dengan jadwal otomatis sore–pagi.
