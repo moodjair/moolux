@@ -1,5 +1,6 @@
 mod bootlog;
 mod drivers;
+mod fsuuid;
 mod power;
 mod splash;
 mod storage;

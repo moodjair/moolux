@@ -240,6 +240,18 @@ Limits: a system that freezes completely before `/init` runs still needs a power
 
 ---
 
+### In a folder beside another Linux (nothing partitioned)
+
+Start MooLux from the ISO or a live stick on the machine, then:
+
+```
+moolux frugal setup /dev/nvme0n1p2        # the ext4 partition of the other Linux
+```
+
+It writes only the folder `/moolux` there (`--dir` picks another) and prints a GRUB entry. In the other Linux, add that entry to `/etc/grub.d/40_custom` and run `sudo update-grub`. The system then has two slots like an installed disk: `moolux update`, the trial boot, `moolux confirm` and `moolux rollback` work the same, and files and settings are kept in the same folder. Only ext4 is supported (not NTFS, btrfs, LVM or encrypted volumes). Secure Boot must be off unless the other boot loader accepts the unsigned kernel. A new version is confirmed only when SSH answers and the router answers, as on an installed disk.
+
+A folder install made by hand with `moolux.persist=` alone has no slots; run `moolux frugal setup` with the same folder to get them, then change the boot entry to the printed one.
+
 ## Live USB with persistent data
 
 Write the ISO to a USB stick as a disk image (`dd`, balenaEtcher, or Rufus in **DD Image mode**), boot from it, then:

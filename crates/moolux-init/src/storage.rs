@@ -1,6 +1,7 @@
 //! Persistent storage: an ext4 filesystem labelled MOOPERSIST keeps changes to /etc and /root,
 //! and holds /data and /var/log.
 
+use crate::fsuuid::ext_uuid;
 use std::fs;
 use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
@@ -94,7 +95,7 @@ fn find_device() -> Option<String> {
     find_device_by_label(LABEL)
 }
 
-/// Parse `moolux.persist=<dev|LABEL=name>[:/subdir]` from `/proc/cmdline` for frugal
+/// Parse `moolux.persist=<dev|LABEL=name|UUID=id>[:/subdir]` from `/proc/cmdline` for frugal
 /// no-repartition dual-boot (e.g. `moolux.persist=nvme0n1p2:/moolux7`).
 fn parse_persist(cmdline: &str) -> Option<(String, Option<String>)> {
     let raw = cmdline.split_whitespace().find_map(|w| w.strip_prefix("moolux.persist="))?;
@@ -114,7 +115,7 @@ fn parse_persist(cmdline: &str) -> Option<(String, Option<String>)> {
     if dev.is_empty() {
         return None;
     }
-    let spec = if dev.starts_with("LABEL=") || dev.starts_with("/dev/") {
+    let spec = if dev.starts_with("LABEL=") || dev.starts_with("UUID=") || dev.starts_with("/dev/") {
         dev.to_string()
     } else {
         format!("/dev/{}", dev)
@@ -122,8 +123,18 @@ fn parse_persist(cmdline: &str) -> Option<(String, Option<String>)> {
     Some((spec, sub))
 }
 
+fn find_device_by_uuid(want: &str) -> Option<String> {
+    let names = fs::read_dir("/sys/class/block").ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+    names.map(|n| format!("/dev/{}", n)).find(|path| {
+        let mut head = [0u8; 2048];
+        fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok_and(|()| ext_uuid(&head).is_some_and(|u| u.eq_ignore_ascii_case(want)))
+    })
+}
+
 fn resolve_persist_device(spec: &str) -> Option<String> {
-    if let Some(label) = spec.strip_prefix("LABEL=") {
+    if let Some(uuid) = spec.strip_prefix("UUID=") {
+        find_device_by_uuid(uuid)
+    } else if let Some(label) = spec.strip_prefix("LABEL=") {
         find_device_by_label(label.as_bytes())
     } else if std::path::Path::new(spec).exists() {
         Some(spec.to_string())

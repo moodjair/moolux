@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::net::{SocketAddr, TcpStream};
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -247,7 +247,29 @@ pub fn write_env(root: &Path, default: &str, trial: Option<&str>) -> Result<(), 
         .map_err(|e| format!("{}: {}", path.display(), e))
 }
 
-fn menu(serial: bool, has_other: bool, windows: bool) -> String {
+/// A folder install: where its files are, for the boot loader and the kernel.
+#[derive(Debug, PartialEq)]
+pub struct Frugal {
+    pub uuid: String,
+    pub dir: String,
+}
+
+/// The folder install this command line belongs to.
+fn frugal_of(cmdline: &str) -> Option<Frugal> {
+    let words = || cmdline.split_whitespace();
+    words().find(|w| *w == "moolux.frugal")?;
+    let (uuid, dir) = words().find_map(|w| w.strip_prefix("moolux.persist=UUID="))?.split_once(":/")?;
+    Some(Frugal { uuid: uuid.to_string(), dir: crate::frugal::folder(dir).ok()? })
+}
+
+fn frugal() -> Option<Frugal> {
+    frugal_of(&fs::read_to_string("/proc/cmdline").ok()?)
+}
+
+/// Init mounts the folder of a folder install here.
+const FRUGAL_BOOT: &str = "/persist/boot";
+
+fn menu(serial: bool, has_other: bool, windows: bool, frugal: Option<&Frugal>) -> String {
     // The last console= gets the shell. `init=/init` makes a broken /init a panic (and so a
     // reboot into the old version) instead of letting the kernel fall back to /bin/sh.
     let console = if serial {
@@ -255,9 +277,14 @@ fn menu(serial: bool, has_other: bool, windows: bool) -> String {
     } else {
         "console=ttyS0,115200 console=tty0"
     };
+    // A folder install is read from the other system's GRUB: everything is named in full.
+    let (base, place) = match frugal {
+        Some(f) => (format!("/{}/boot", f.dir), format!(" moolux.frugal moolux.persist=UUID={}:/{}", f.uuid, f.dir)),
+        None => (String::new(), String::new()),
+    };
     let entry = |indent: &str, title: &str, slot: &str, extra: &str| {
         format!(
-            "{indent}menuentry \"{title}\" {{\n{indent}    linux /{slot}/vmlinuz {console} init=/init panic=10 pci=noaer moolux.wait=5 moolux.slot={slot}{extra}\n{indent}    initrd /{slot}/initrd\n{indent}}}\n"
+            "{indent}menuentry \"{title}\" {{\n{indent}    linux {base}/{slot}/vmlinuz {console} init=/init panic=10 pci=noaer moolux.wait=5 moolux.slot={slot}{place}{extra}\n{indent}    initrd {base}/{slot}/initrd\n{indent}}}\n"
         )
     };
     let mut out = String::from(
@@ -289,6 +316,17 @@ if [ \"$slot\" = \"b\" ]; then set prev_slot=a; else set prev_slot=b; fi
     if has_other {
         out.push_str("# If the chosen entry cannot even be loaded, boot the previous slot.\nset fallback=1\n");
     }
+    if let Some(f) = frugal {
+        let env = format!("{}/grub/grubenv", base);
+        out = out.replace("$prefix/grubenv", &env);
+        // A boot loader that cannot write here could never forget a trial, and a version
+        // that does not come up would be tried for ever: then it is not tried at all.
+        out = out.replace(
+            &format!("    set slot=$try_slot\n    set try_slot=\n    # Forget the trial before booting it: a failure then falls back by itself.\n    save_env -f {env} try_slot\n"),
+            &format!("    set trial=$try_slot\n    set try_slot=\n    # Forget the trial before booting it: a failure then falls back by itself.\n    if save_env -f {env} try_slot; then set slot=$trial; fi\n"),
+        );
+        out = out.replace("set default_slot=a\n", &format!("search --no-floppy --fs-uuid --set=root {}\nset default_slot=a\n", f.uuid));
+    }
     let quiet = if serial { "" } else { " quiet loglevel=3" };
     out.push_str(&entry("", "MooLux OS", "$slot", quiet));
     if has_other {
@@ -296,7 +334,10 @@ if [ \"$slot\" = \"b\" ]; then set prev_slot=a; else set prev_slot=b; fi
     }
     out.push_str("submenu \"Advanced options\" {\n");
     out.push_str(&entry("    ", "MooLux OS (safe graphics, no video driver)", "$slot", " nomodeset"));
-    out.push_str(&entry("    ", "MooLux OS (ignore the persistent disk)", "$slot", " moolux.nopersist"));
+    // A folder install lives on the persistent disk: without it nothing could be updated.
+    if frugal.is_none() {
+        out.push_str(&entry("    ", "MooLux OS (ignore the persistent disk)", "$slot", " moolux.nopersist"));
+    }
     out.push_str(&entry("    ", "MooLux OS (text console, no desktop)", "$slot", " moolux.text"));
     out.push_str(&entry("    ", "MooLux Rescue (recovery shell)", "$slot", " moolux.rescue"));
     out.push_str(&entry("    ", "MooLux OS: slot a", "a", ""));
@@ -314,9 +355,17 @@ fn has_other_slot(root: &Path, active: &str) -> bool {
 
 pub fn write_menu_with_windows(root: &Path, serial: bool, windows: bool) -> Result<(), String> {
     let has_other = root.join("a/vmlinuz").is_file() && root.join("b/vmlinuz").is_file();
+    replace_menu(root, &menu(serial, has_other, windows, None))
+}
+
+pub fn write_frugal_menu(root: &Path, serial: bool, frugal: &Frugal) -> Result<(), String> {
+    replace_menu(root, &menu(serial, false, false, Some(frugal)))
+}
+
+fn replace_menu(root: &Path, text: &str) -> Result<(), String> {
     let path = root.join("grub/grub.cfg");
     let tmp = root.join("grub/grub.cfg.new");
-    fs::write(&tmp, menu(serial, has_other, windows))
+    fs::write(&tmp, text)
         .and_then(|()| fs::File::open(&tmp)?.sync_all())
         .and_then(|()| fs::rename(&tmp, &path))
         .map_err(|e| format!("grub.cfg: {}", e))
@@ -332,16 +381,11 @@ fn serial_from_cfg_or_cmdline(root: &Path) -> bool {
 fn sync_menu(root: &Path, active: &str) -> Result<(), String> {
     let windows = root.join("EFI/Microsoft/Boot/bootmgfw.efi").is_file()
         || fs::read_to_string(root.join("grub/grub.cfg")).is_ok_and(|c| c.contains("Windows Boot Manager"));
-    let desired = menu(serial_from_cfg_or_cmdline(root), has_other_slot(root, active), windows);
-    let path = root.join("grub/grub.cfg");
-    if fs::read_to_string(&path).ok().as_deref() == Some(desired.as_str()) {
+    let desired = menu(serial_from_cfg_or_cmdline(root), has_other_slot(root, active), windows, frugal().as_ref());
+    if fs::read_to_string(root.join("grub/grub.cfg")).ok().as_deref() == Some(desired.as_str()) {
         return Ok(());
     }
-    let tmp = root.join("grub/grub.cfg.new");
-    fs::write(&tmp, &desired)
-        .and_then(|()| fs::File::open(&tmp)?.sync_all())
-        .and_then(|()| fs::rename(&tmp, &path))
-        .map_err(|e| format!("grub.cfg: {}", e))
+    replace_menu(root, &desired)
 }
 
 fn booted_slot() -> Option<&'static str> {
@@ -362,7 +406,9 @@ fn other(slot: &str) -> &'static str {
 }
 
 struct State {
-    esp: Mounted,
+    /// Where the slots are: the ESP, or the folder of a folder install.
+    root: PathBuf,
+    _esp: Option<Mounted>,
     booted: &'static str,
     default: String,
     trial: Option<String>,
@@ -370,13 +416,19 @@ struct State {
 
 fn state() -> Result<State, String> {
     let booted = booted_slot().ok_or("this system did not boot from an installed disk")?;
-    let esp = mount_esp(&find_esp()?)?;
-    let env = fs::read_to_string(Path::new(&esp.0).join(ENV)).map_err(|e| format!("grubenv: {}", e))?;
+    let (root, esp) = if frugal().is_some() {
+        (PathBuf::from(FRUGAL_BOOT), None)
+    } else {
+        let esp = mount_esp(&find_esp()?)?;
+        (PathBuf::from(&esp.0), Some(esp))
+    };
+    let env = fs::read_to_string(root.join(ENV)).map_err(|e| format!("grubenv: {}", e))?;
     Ok(State {
         booted,
         default: env_value(&env, "default_slot").unwrap_or("a").to_string(),
         trial: env_value(&env, "try_slot").map(str::to_string),
-        esp,
+        root,
+        _esp: esp,
     })
 }
 
@@ -399,7 +451,7 @@ pub fn stage(payload: &Payload) -> Result<&'static str, String> {
         return Err("the running version is not confirmed yet; try again in a few minutes".into());
     }
     let target = other(s.booted);
-    let root = Path::new(&s.esp.0);
+    let root = s.root.as_path();
     write_env(root, s.booted, None)?;
     payload.write_slot(root, target)?;
     write_env(root, s.booted, Some(target))?;
@@ -472,7 +524,7 @@ pub fn update(args: &[String]) -> Result<(), String> {
 pub fn rollback() -> Result<(), String> {
     let s = state()?;
     let target = other(&s.default);
-    let root = Path::new(&s.esp.0);
+    let root = s.root.as_path();
     if !root.join(target).join("vmlinuz").exists() {
         return Err(format!("slot {} is empty", target));
     }
@@ -541,7 +593,7 @@ pub fn confirm() -> Result<(), String> {
         };
         if good >= 10 {
             let s = state()?;
-            let root = Path::new(&s.esp.0);
+            let root = s.root.as_path();
             write_env(root, booted, None)?;
             let _ = sync_menu(root, booted);
             say(&format!("[update] slot {} works and is now the default", booted));
@@ -636,9 +688,27 @@ fn find_ventoy_iso(target: &str) -> Option<(String, Payload)> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_menu_of_a_folder_install() {
+        let line = "init=/init moolux.slot=b moolux.frugal moolux.persist=UUID=ab-cd:/os/moolux";
+        let f = super::frugal_of(line).unwrap();
+        assert_eq!(f, super::Frugal { uuid: "ab-cd".into(), dir: "os/moolux".into() });
+        assert_eq!(super::frugal_of("moolux.slot=a moolux.persist=UUID=ab:/x"), None, "made by hand: no slots");
+        let m = super::menu(false, true, false, Some(&f));
+        assert!(m.contains("search --no-floppy --fs-uuid --set=root ab-cd\n"));
+        assert!(m.contains("linux /os/moolux/boot/$slot/vmlinuz"));
+        assert!(m.contains("initrd /os/moolux/boot/$prev_slot/initrd"));
+        assert!(m.contains("moolux.frugal moolux.persist=UUID=ab-cd:/os/moolux"));
+        assert!(m.contains("load_env -f /os/moolux/boot/grub/grubenv"));
+        // A trial is booted only when it could be forgotten first.
+        assert!(m.contains("if save_env -f /os/moolux/boot/grub/grubenv try_slot; then set slot=$trial; fi"));
+        assert!(!m.contains("$prefix") && !m.contains("moolux.nopersist"));
+        assert_eq!(super::frugal_of(m.lines().find(|l| l.contains("linux /")).unwrap()), Some(f));
+    }
+
+    #[test]
     fn menu_has_a_picture_on_bios_and_a_safe_graphics_entry() {
         for serial in [false, true] {
-            let m = super::menu(serial, true, false);
+            let m = super::menu(serial, true, false, None);
             assert!(m.contains("if [ \"$grub_platform\" = pc ]; then\n    set gfxpayload=1024x768x32,auto\n"));
             assert!(m.contains("menuentry \"MooLux OS\" {\n"));
             assert!(m.contains("menuentry \"MooLux OS (previous version)\" {\n"));
@@ -656,12 +726,12 @@ mod tests {
 
     #[test]
     fn menu_without_other_slot_omits_previous_and_fallback() {
-        let m = super::menu(false, false, false);
+        let m = super::menu(false, false, false, None);
         assert!(m.contains("menuentry \"MooLux OS\" {\n"));
         assert!(!m.contains("previous version"));
         assert!(!m.contains("set fallback=1"));
         assert!(m.contains("submenu \"Advanced options\" {\n"));
-        let w = super::menu(false, false, true);
+        let w = super::menu(false, false, true, None);
         assert!(w.contains("Windows Boot Manager"));
         assert!(w.contains("/EFI/Microsoft/Boot/bootmgfw.efi"));
     }
