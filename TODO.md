@@ -380,11 +380,13 @@
   - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
   - `crates/moolux-desk/src/apps.rs` (`run()`): unlike `chromium.rs`, `apps.rs` does not grant `/dev/dri/renderD128` ownership/permissions to the session user (causing Mesa EGL/OpenGL in ArtCraft/PDFCraft to fail GPU access and fall back to slow CPU `llvmpipe` rendering).
   - Grant `/dev/dri/renderD128` access (`chown` / `0o660`, matching `chromium.rs`) for add-on sandboxes when `MOOLUX_SW_GL` is not set, ensure required Mesa DRI/EGL/Vulkan libraries are available for ArtCraft/PDFCraft, and verify `appimage_unpacked` cache is reused cleanly without repeated `/tmp` extraction.
+  - *NUC log evidence (2026-12-17, `desk.log` & `health.log`):* `pdfcraft: drawing on llvmpipe (LLVM 19.1.7, 256 bits) (Cpu, Gl)` / `WARN egui_wgpu: Software rasterizer detected - loss of performance expected`, even though Intel `i915` is initialized cleanly (`kbl_dmc_ver1_04.bin` loaded). CPU temperature spiked to 90–100 °C in `health.log` under software rasterization.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (and measure PDFCraft smoothness/CPU on NUC).
 
 - [ ] **[Q-69] Native Wayland `wl_touch` Protocol & Stylus Drawing Fix (`moolux-desk`)**
   - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
   - `crates/moolux-desk/src/server/proto.rs`, `server.rs`, `server/touch.rs`, `input.rs`: signing a PDF on a touchscreen fails because the compositor lacks `wl_touch` and funnels all finger motion through `wl_pointer` + `touch::classify()`, which hijacks vertical strokes (`|dy| >= |dx|`) into `Gesture::Scroll` while dragging the mouse cursor erratically.
+  - *NUC log evidence (2026-12-17, `kernel.log`):* kernel detects touchscreen cleanly via `hid-multitouch 0003:1FD2:8102.0003` (`Melfas LGDisplay Incell Touch`), confirming the issue is purely in `moolux-desk` compositor input routing.
   - Advertise `wl_seat::Capability::Touch` and implement `wl_touch` (`down`, `up`, `motion`, `frame`, `cancel`) so Wayland clients (Chrome, PDFCraft, etc.) receive direct multi-touch/drawing coordinates without warping the mouse pointer or hijacking vertical strokes into scroll. For clients without `wl_touch` or when using a stylus (`BTN_TOOL_PEN`), forward direct pointer drag without `Gesture::Scroll` interception.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
