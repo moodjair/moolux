@@ -780,7 +780,8 @@ Do not block early public releases on long-horizon items. Ship iteratively:
   - 2026-12-17: checked: host and router filters are `inet` tables (IPv4 and IPv6) already; only NAT is IPv4, as it should be. Not re-tested with IPv6 traffic here.
 - [ ] **[REC-18] Reproducible Builds, Otomatisasi SBOM & Audit CVE Rutin (`scripts/`, `.github/workflows/`)**
   - Kunci `SOURCE_DATE_EPOCH` saat packing `initramfs` & ISO agar build bit-for-bit reproducible, sertakan SBOM CycloneDX/SPDX dari `scripts/make-sbom.py` di setiap GitHub Release, dan tambahkan workflow CI terjadwal untuk `cargo-deny` / `cargo-audit` serta pengecekan update keamanan kernel Alpine.
-- [ ] **[REC-19] Auto-Discovery Printer (IPP Everywhere) & Scanner Jaringan (`eSCL`) via mDNS (`moolux-net`, `moolux-os`, `moolux-desk`)**
+- [~] **[REC-19] Auto-Discovery Printer (IPP Everywhere) & Scanner Jaringan (`eSCL`) via mDNS (`moolux-net`, `moolux-os`, `moolux-desk`)**
+  - **2026-12-17 (Claude):** pencarian printer IPP sudah ada sebelumnya; ditambah `print scanners` / `print scan` (eSCL, JPG/PDF), diuji dengan scanner palsu. Belum: perangkat fisik, ADF, tampilan di Settings.
   - Manfaatkan `netctl mdns` untuk menemukan otomatis printer `_ipp._tcp.local` dan scanner jaringan `_uscan._tcp.local` (protokol eSCL langsung simpan ke PDF/PNG) di Settings → Printers tanpa driver tambahan.
 - [ ] **[REC-20] Hotplug Multi-Monitor DRM Dinamis & Hardware Night Light (`Gamma LUT`) (`moolux-desk`)**
   - Tangani uevent hotplug DRM saat monitor HDMI/USB-C dipasang atau dicabut di tengah sesi tanpa restart compositor (dengan profil layout tersimpan per-monitor), dan tambahkan fitur Night Light berbasis hardware CRTC gamma LUT (nol beban CPU) dengan jadwal otomatis sore–pagi.

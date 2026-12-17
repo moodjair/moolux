@@ -283,7 +283,7 @@ impl Found {
 /// What the answers so far say about each printer. Kept apart for each address answers
 /// came from, so that one machine cannot change what another one announced.
 #[derive(Default)]
-pub struct Collected(Vec<(Option<Ipv4Addr>, Source)>);
+pub struct Collected(Vec<(Option<Ipv4Addr>, Source)>, Option<[&'static str; 2]>);
 
 /// The records one address sent, by name.
 #[derive(Default)]
@@ -313,7 +313,8 @@ impl Collected {
             None => return,
         };
         let source = &mut self.0[at].1;
-        let services = [key(&labels(SERVICES[0])), key(&labels(SERVICES[1]))];
+        let wanted = self.1.unwrap_or(SERVICES);
+        let services = [key(&labels(wanted[0])), key(&labels(wanted[1]))];
         for r in records {
             let name = key(&r.name);
             match &r.data {
@@ -445,6 +446,11 @@ fn use_interface(socket: &UdpSocket, ip: Ipv4Addr) {
 /// Ask `to` (the multicast group on every interface, or one address, for tests), and
 /// gather what answers within `wait`.
 pub fn browse_at(to: Option<SocketAddr>, wait: Duration) -> Result<Vec<Found>, String> {
+    browse_services(to, wait, SERVICES)
+}
+
+/// The same for another pair of services, the plain one first (scanners, say).
+pub fn browse_services(to: Option<SocketAddr>, wait: Duration, wanted: [&'static str; 2]) -> Result<Vec<Found>, String> {
     let socket = query_socket().map_err(|e| format!("mDNS: {}", e))?;
     let send = |packet: &[u8]| -> usize {
         match to {
@@ -459,12 +465,12 @@ pub fn browse_at(to: Option<SocketAddr>, wait: Duration) -> Result<Vec<Found>, S
             }
         }
     };
-    let services: Vec<Vec<String>> = SERVICES.iter().map(|s| labels(s)).collect();
+    let services: Vec<Vec<String>> = wanted.iter().map(|s| labels(s)).collect();
     let first = query(&services.iter().map(|s| (s.as_slice(), TYPE_PTR)).collect::<Vec<_>>());
     if send(&first) == 0 {
         return Err("no network to search for printers on (no interface with an IPv4 address is up)".into());
     }
-    let mut collected = Collected::default();
+    let mut collected = Collected(Vec::new(), Some(wanted));
     let start = Instant::now();
     let mut asked_again = false;
     let mut buffer = [0u8; 9000];
