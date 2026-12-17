@@ -209,6 +209,10 @@ timezone=Asia/Jakarta
 
 Lines that are not understood are shown on the console and skipped. The settings survive a restart only with persistent storage (installed system, or a data disk). The file holds the Wi-Fi password in plain text: remove the stick afterwards. `moolux seed FILE` applies a file by hand.
 
+## Reproducible builds
+
+`SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" ./scripts/build-initramfs.sh` gives the same image, byte for byte, from the same sources and tools on the same path; the build number is then the time of the commit. The ISO is not reproducible yet.
+
 ## Install to a disk, update, roll back
 
 Boot the ISO, then:

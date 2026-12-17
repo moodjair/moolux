@@ -16,6 +16,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - Every parser of network, Bluetooth and Wi-Fi input is fed damaged packets in its tests.
 - Pin programs to the taskbar, reorder and unpin them, and put shortcuts on the desktop (right-click).
 - Taller classic taskbar with the MooLux mark on the menu button; Lock, Log out, Restart and Power off have their own shapes and colours and are named on hover; add-on programs may use the graphics card.
+- The initramfs can be built reproducibly (`SOURCE_DATE_EPOCH`); a weekly dependency audit runs on GitHub.
 - Crash records in `/var/log/crash/`, included by `moolux diag`.
 - **Changed:** `/metrics` answers only the machine itself; put an address in `/etc/metrics.listen` to monitor from elsewhere.
 - Real encryption (Argon2id, ChaCha20-Poly1305) for the browser's password vault and sync bundle, which are not offered in the interface yet.

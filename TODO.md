@@ -783,7 +783,8 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [x] **[REC-17] Paritas IPv6 Dual-Stack & Firewall `inet` Penuh (`moolux-net`)**
   - Pastikan SLAAC/RA, DNS `AAAA`, WireGuard dual-stack, dan seluruh aturan `nftables` memakai tabel keluarga `inet` (IPv4 + IPv6) agar firewall melindungi kedua protokol secara setara di ISP modern, tethering seluler, dan jaringan kantor.
   - 2026-12-17: checked: host and router filters are `inet` tables (IPv4 and IPv6) already; only NAT is IPv4, as it should be. Not re-tested with IPv6 traffic here.
-- [ ] **[REC-18] Reproducible Builds, Otomatisasi SBOM & Audit CVE Rutin (`scripts/`, `.github/workflows/`)**
+- [~] **[REC-18] Reproducible Builds, Otomatisasi SBOM & Audit CVE Rutin (`scripts/`, `.github/workflows/`)**
+  - **2026-12-17 (Claude):** `SOURCE_DATE_EPOCH` membuat initramfs identik (dicek: dua kali pack, hash sama, biner tidak dikompilasi ulang); bundle memakai mtime/pemilik tetap; workflow `audit.yml` mingguan (cargo-deny). Belum diuji: build bersih di mesin lain, ISO bit-for-bit, pengecekan update kernel Alpine.
   - Kunci `SOURCE_DATE_EPOCH` saat packing `initramfs` & ISO agar build bit-for-bit reproducible, sertakan SBOM CycloneDX/SPDX dari `scripts/make-sbom.py` di setiap GitHub Release, dan tambahkan workflow CI terjadwal untuk `cargo-deny` / `cargo-audit` serta pengecekan update keamanan kernel Alpine.
 - [~] **[REC-19] Auto-Discovery Printer (IPP Everywhere) & Scanner Jaringan (`eSCL`) via mDNS (`moolux-net`, `moolux-os`, `moolux-desk`)**
   - **2026-12-17 (Claude):** pencarian printer IPP sudah ada sebelumnya; ditambah `print scanners` / `print scan` (eSCL, JPG/PDF), diuji dengan scanner palsu. Belum: perangkat fisik, ADF, tampilan di Settings.
