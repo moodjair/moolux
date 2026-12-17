@@ -415,7 +415,16 @@ impl State {
         let home = self.session.as_ref().map(|s| s.user.home.clone());
         let value = |key| setting(home.as_deref(), key).unwrap_or_default();
         let minute = light::minute_of(&self.clock);
-        if crate::theme::apply(&value("theme="), &value("accent="), &value("daylight="), minute) {
+        let mut accent = value("accent=");
+        // "auto" follows the wallpaper; what it is now is kept for the other programs.
+        if accent == "auto" || accent.starts_with("auto:") {
+            let now = self.backdrop.accent();
+            if home.is_some() && now != accent && now != "auto" {
+                self.helper(&["save-accent", &now]);
+                accent = now;
+            }
+        }
+        if crate::theme::apply(&value("theme="), &accent, &value("daylight="), minute) {
             self.dirty = true;
         }
         let warm = light::night_filter_at(&value("nightlight="), &value("nightlight-strength="), minute, crate::theme::day(&value("daylight=")));

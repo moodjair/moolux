@@ -1015,6 +1015,9 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         state.finish_drops();
         state.leave_tick();
         // The network popup's scan ends on its own time; the loop wakes at least each second.
+        if state.backdrop.take_fresh() {
+            state.read_night_light();
+        }
         if state.backdrop.poll() {
             state.dirty = true;
         }

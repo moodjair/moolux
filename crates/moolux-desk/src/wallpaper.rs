@@ -42,6 +42,9 @@ pub struct Backdrop {
     px: Vec<u32>,
     /// The same, blurred: what is seen through a panel.
     frost: Vec<u32>,
+    /// The accent that goes with the picture, and whether it is news.
+    tint: Option<u32>,
+    fresh: bool,
     /// The helper at work on a picture; the built-in one is shown meanwhile.
     loading: Option<Receiver<Option<Vec<u32>>>>,
 }
@@ -58,6 +61,7 @@ impl Backdrop {
                     Some(px) => {
                         self.px = px;
                         self.frost = frosted(&self.px, self.key.as_ref().map_or(0, |k| k.1));
+                        self.look_at();
                         true
                     }
                     None => false,
@@ -86,10 +90,29 @@ impl Backdrop {
             };
             self.frost = frosted(&self.px, key.1);
             self.key = Some(key);
+            // While a picture is on its way the accent of the last one stays.
+            if self.loading.is_none() {
+                self.look_at();
+            }
         }
         if self.px.len() == c.px.len() {
             c.px.copy_from_slice(&self.px);
         }
+    }
+
+    fn look_at(&mut self) {
+        self.tint = crate::theme::from_picture(&self.px);
+        self.fresh = true;
+    }
+
+    /// The setting `accent=` that goes with the wallpaper shown.
+    pub fn accent(&self) -> String {
+        self.tint.map_or_else(|| "auto".into(), |c| format!("auto:{c:06x}"))
+    }
+
+    /// True once after another wallpaper has been looked at.
+    pub fn take_fresh(&mut self) -> bool {
+        std::mem::take(&mut self.fresh)
     }
 
     /// A pane of frosted glass over the wallpaper: the blurred picture under `colour` at

@@ -74,6 +74,7 @@ fn run() -> Result<(), String> {
         Some("wallpaper") => wallpaper::helper(&args[1..]),
         Some("drop-files") => files::drop_helper(&args[1..]),
         Some("save-pins") => settings::save_setting("pinned", args.get(1).map_or("", String::as_str)),
+        Some("save-accent") => settings::save_setting("accent", args.get(1).map_or("", String::as_str)),
         Some("add-shortcut") => server::add_shortcut(&args[1..]),
         Some("network") => app::run(&mut network::Network::new()),
         Some("store") => app::run(&mut store::Store::new()),

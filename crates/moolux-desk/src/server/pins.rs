@@ -74,7 +74,7 @@ impl State {
         self.dirty = true;
     }
 
-    fn helper(&mut self, args: &[&str]) {
+    pub(super) fn helper(&mut self, args: &[&str]) {
         let Some(session) = &self.session else { return };
         match session.command(args).spawn() {
             Ok(child) => self.children.push(child),
