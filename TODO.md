@@ -361,6 +361,11 @@
   - Ekstrak komponen bersama (`canvas`, `ui`, `theme`, `app`, widget) ke crate `moolux-ui` dan pecah file raksasa menjadi submodul terfokus untuk mempercepat kompilasi inkremental, mengurangi konflik antar-branch, dan mempermudah pembuatan aplikasi GUI native baru.
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` dan `./tests/run.sh`.
 
+- [ ] **[REC-21] Auto-Increment Patch Version (`7.1.x`) pada Setiap Build / Release (`scripts/publish-release.sh`, `VERSION`)**
+  - *(Assigned by Antigravity 2026-12-17)* Pastikan setiap release baru otomatis menaikkan angka patch (`x` pada `7.1.x`) di file `VERSION` dan menyinkronkannya ke banner boot, GRUB menu, serta nama artifact (`bundle` / `ISO`).
+  - Integrasikan juga pengecekan agar `build-initramfs.sh` dan `make-bundle.sh` membaca `VERSION` yang sama dan tidak memakai timestamp/build ID lama.
+  - *Verify:* `./scripts/publish-release.sh build/moolux-$(cat VERSION).bundle --dry-run`.
+
 - [ ] **[Q-62] NUC Field Test Round 1 (dual-boot folder install, `moolux.persist=<dev>:/subdir`): Windows Resize, Clock Font, Light Theme, Chrome Downloads, ArtCraft/PDFCraft (`moolux-desk`)**
   - *Reported from a NUC test (2026-12-15). Core OS is musl, but every add-on (Chromium, ArtCraft, VLC, Firefox, ...) already runs on a Debian glibc overlay (`apps.rs`), so glibc is NOT the cause of slowness; see the analysis in the Q-62h item.*
   - **(a) [DONE] Login/lock clock font garbled** ("16:22" looks broken: glyph scaling of the big clock in the greeter). Find the scaled-text path in `server.rs`/`canvas.rs`, render at integer scale or with a proper large face. *Verify:* a pixel test on the greeter clock, plus a screenshot on a real screen. *(Done: the clock is drawn as seven-bar digits, independent of the font; unit-tested.)*

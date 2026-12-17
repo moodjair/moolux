@@ -18,6 +18,17 @@ OUT=build/release
 rm -rf "$OUT"
 ./scripts/make-release.sh "$BUNDLE" "$OUT"
 [ -z "$DRY" ] || { echo "[publish] dry run: nothing uploaded (files are in $OUT)"; exit 0; }
+if [ -f VERSION ]; then
+    OLD_VER="$(cat VERSION | tr -d '[:space:]')"
+    NEW_VER="$(echo "$OLD_VER" | awk -F. 'NF==3{print $1"."$2"."($3+1)}')"
+    if [ -n "$NEW_VER" ]; then
+        printf '%s\n' "$NEW_VER" > VERSION
+        git add VERSION
+        git commit -m "release: bump VERSION to $NEW_VER"
+        git push origin main
+        echo "[publish] bumped VERSION $OLD_VER -> $NEW_VER"
+    fi
+fi
 git fetch -q origin main
 { git diff --quiet HEAD -- crates scripts && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; } ||
     { echo "[publish] commit, merge to main and pull first: only what is in origin/main is published" >&2; exit 1; }
