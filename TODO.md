@@ -377,7 +377,7 @@ Ordered; stage 1 blocks the first public `v0.9.0-beta.1`. Stage 3 and the deferr
 ### Stage 3 — Daily driver on a laptop
 - [ ] **[R-10] Laptop basics:** reliable suspend/resume, battery, brightness, WPA3 H2E, Bluetooth audio, HiDPI.
 - [x] **[R-11] Safe installer:** *(2026-12-17: the disk preview and typed confirmation existed; a disk with NTFS/BitLocker/Windows now says on both pages that Windows will be DELETED. Unit-tested; not yet seen on a screen.)* disk preview before erasing, clear warning when Windows is on the disk (P5.4).
-  - [x] 2026-12-17: seen on a screen (QEMU, an NTFS partition): the warning did **not** appear, because only mounted partitions had a file system name. Fixed; the warning shows. Open: `moolux install` on the command line gives no Windows warning.
+  - [x] 2026-12-17: seen on a screen (QEMU, an NTFS partition): the warning did **not** appear, because only mounted partitions had a file system name. Fixed; the warning shows. `moolux install` on the command line warns too (unit-tested).
 - [ ] **[R-12] `stable` / `testing` update channels** on an own domain, preset in the ISOs (P5.2).
 
 ### Deferred until after beta feedback
