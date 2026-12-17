@@ -497,7 +497,7 @@ impl State {
         let over = |x: i32, w: i32, y: i32| px >= x && px < x + w && py >= y && py < y + ROW_H;
         let text_y = (ROW_H - GLYPH_H) / 2;
         let group_icon = |g: &str| match g {
-            ALL_GROUP => "desk",
+            ALL_GROUP => "moolux",
             "Internet" => "browser",
             "Office" => "edit",
             "Programming" => "term",
