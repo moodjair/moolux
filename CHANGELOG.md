@@ -8,6 +8,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - The desktop toolkit is its own crate (`moolux-ui`); the compositor, Files and the shell are split into smaller files.
 
 ### Added
+- Certificates of your own in `/etc/ssl/local/` are trusted by downloads and Wi-Fi.
 - `moolux pkg search` and `pkg upgrade`; the programs of `moolux pkg` can be installed and removed from MooLux Web, also on a server without a desktop.
 - **Folder install with updates:** `moolux frugal setup` puts the system in a folder of another Linux's ext4 partition with two slots, trial boot and rollback.
 - **Setup without a screen:** `moolux-init.conf` on a FAT stick, the ESP or a CD gives a new machine its name, SSH keys, network, Wi-Fi, firewall and time zone at first boot.

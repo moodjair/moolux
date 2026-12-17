@@ -1886,6 +1886,7 @@ dependencies = [
  "hmac 0.12.1",
  "libc",
  "md4",
+ "moolux-fetch",
  "p256 0.13.2",
  "pbkdf2 0.12.2",
  "rustls",

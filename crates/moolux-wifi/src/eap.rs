@@ -109,7 +109,10 @@ impl ServerCertVerifier for Verifier {
                             roots.add(c.map_err(|e| refuse(&e.to_string()))?)?;
                         }
                     }
-                    None => roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
+                    None => {
+                        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+                        moolux_fetch::add_local_roots(&mut roots);
+                    }
                 }
                 let matching = names
                     .iter()

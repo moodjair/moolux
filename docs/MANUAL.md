@@ -106,6 +106,7 @@ wifi prefer "Name"        join a saved network now (it is tried first from then 
 - **Supported:** open, WPA2-Personal (also with protected management frames),
   WPA3-Personal (SAE, hunt-and-peck; a network offering both is used as WPA2) and
   WPA2-Enterprise with EAP-TTLS + MSCHAPv2.
+- **Your own certificate authority** (company proxy, home server, campus Wi-Fi): put its PEM file in `/etc/ssl/local/` (name ending `.pem` or `.crt`). `curl`, `wget`, `moolux pkg`, the updater and Wi-Fi without `--ca` then trust it beside the built-in ones; add-on programs such as Chromium keep their own list.
 - **Not supported:** WEP, WPA3-Enterprise, PEAP, certificate logins (EAP-TLS), captive portals, and
   WPA3 access points that accept only hash-to-element (set them to WPA2/WPA3 mixed mode).
 - **Enterprise server check:** the login server's certificate is always verified, by CA
