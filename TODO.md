@@ -792,3 +792,23 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [ ] **[REC-20] Hotplug Multi-Monitor DRM Dinamis & Hardware Night Light (`Gamma LUT`) (`moolux-desk`)**
   - **Catatan 2026-12-17 (Claude):** monitor tambahan sudah otomatis ditampilkan (mirror) saat dicolok/dicabut; Night Light ada (filter software). Belum: hotplug monitor utama, profil per monitor, gamma LUT.
   - Tangani uevent hotplug DRM saat monitor HDMI/USB-C dipasang atau dicabut di tengah sesi tanpa restart compositor (dengan profil layout tersimpan per-monitor), dan tambahkan fitur Night Light berbasis hardware CRTC gamma LUT (nol beban CPU) dengan jadwal otomatis sore–pagi.
+- [ ] **[REC-22] Profile Kompilasi Khusus `opt-level = 3` untuk Crate Grafis (`Cargo.toml`)**
+  - Saat ini seluruh workspace memakai `opt-level = "z"` yang mengorbankan kecepatan loop pixel di compositor (`moolux-desk`) dan decoder gambar (`moolux-picture`). Tambahkan override `[profile.release.package.moolux-desk] opt-level = 3` dan `[profile.release.package.moolux-picture] opt-level = 3` agar compositing, blur, dan render teks jauh lebih cepat dengan tambahan ukuran initramfs minimal.
+- [ ] **[REC-23] Akselerasi SIMD (`SSE2` / `AVX2`) untuk `blit`, `alpha_blend`, `blur` & `shadow` (`moolux-desk/src/canvas.rs`)**
+  - Proses alpha blending, frosted blur, dan bayangan jendela di `canvas.rs` masih skalar per pixel. Gunakan SIMD `SSE2` (baseline `x86_64`) dengan runtime dispatch `AVX2` (`is_x86_feature_detected!("avx2")`) untuk memproses 4–8 pixel sekaligus agar beban CPU `/bin/desk --boot` dan suhu laptop/NUC turun signifikan.
+- [ ] **[REC-24] Cache Backdrop Glass/Blur & 9-Slice Shadow Texture (`moolux-desk/src/canvas.rs`, `server.rs`)**
+  - Pre-render bayangan sudut/tepi jendela sebagai tekstur 9-slice sekali saat startup dan cache hasil blur backdrop panel/dock (hanya dihitung ulang saat wallpaper berubah atau ada jendela bergerak di belakang panel) agar redraw kecil tidak menghitung ulang `blur()`/`shadow()` dari nol.
+- [ ] **[REC-25] VSync Frame Coalescing & Interactive Resize Throttling (`moolux-desk/src/server.rs`, `output.rs`)**
+  - Gabungkan (`coalesce`) permintaan `xdg_toplevel::configure` dan commit buffer klien maksimal 1× per VBlank (60 Hz / 16.6 ms) sehingga resize jendela (Chrome/PDFCraft) tetap mulus tanpa mengirim puluhan configure per detik yang membakar CPU.
+- [ ] **[REC-26] Hardware Video Decode (VA-API) Lengkap di Runtime Chrome/Add-on (`chromium.rs`, `apps.rs`)**
+  - Sertakan driver `intel-media-va-driver` / `mesa-va-drivers` di runtime Debian/Chromium dan pastikan flag VA-API aktif saat `/dev/dri/renderD128` tersedia agar decoding video YouTube 1080p/4K, Google Meet, dan VLC ditangani blok hardware GPU Intel/AMD.
+- [ ] **[REC-27] Parallel Early-Boot: Luncurkan Desktop Lebih Awal (`moolux-init`)**
+  - Begitu DRM, input, dan `/persist` siap, luncurkan `desk --boot` secara paralel sementara daemon latar (`wifi daemon`, `bt daemon`, `mdns`, `sshd`) berinisialisasi di background untuk memangkas waktu *boot-to-desktop*.
+- [ ] **[REC-28] Tuning Kernel Memori Modern: Multi-Gen LRU (MGLRU) & THP `madvise` (`scripts/sysctl.conf`, `moolux-init`)**
+  - Aktifkan Multi-Gen LRU (`/sys/kernel/mm/lru_gen/enabled = y`) dan Transparent Huge Pages mode `madvise` saat boot agar multitasking berat (Chrome banyak tab + VS Code + PDFCraft) tetap responsif tanpa *micro-stutter*.
+- [ ] **[REC-29] Pre-Warm Overlay Add-on Saat Login (`moolux-desk/src/apps.rs`)**
+  - Siapkan mount overlay read-only/merged untuk add-on Debian secara ringan di background sesaat setelah login sehingga klik pertama pada Chrome, VS Code, atau PDFCraft terbuka instan tanpa jeda mount awal.
+- [ ] **[REC-30] Dynamic Accent Color dari Wallpaper (Ala Material You / COSMIC) (`moolux-desk/src/wallpaper.rs`, `theme.rs`)**
+  - Tambahkan opsi **Accent: Auto (dari Wallpaper)** yang mengekstrak warna dominan harmonis dari wallpaper aktif (dengan jaminan kontras WCAG ≥ 4.5) untuk highlight taskbar, tombol, dan fokus jendela.
+- [ ] **[REC-31] Animasi Micro-Easing 60 FPS & Thermal/Power Profile Otomatis (`moolux-desk`, `moolux-os`)**
+  - Tambahkan kurva *ease-out cubic* halus (120–180 ms) untuk Start Menu, Quick Settings, Virtual Workspace, dan buka/minimize jendela (dengan toggle `animations=on|off`), serta profil daya pintar `intel_pstate`/`amd-pstate` EPP di `moolux-os` yang menjaga suhu tetap adem dan mencegah lonjakan panas >90 °C.
