@@ -11,13 +11,17 @@ use std::time::{Duration, Instant};
 /// Degrees at which the guard acts, and below which it lets go.
 const HOT: u32 = 85;
 const CRITICAL: u32 = 92;
-// Under load and held back the processor settles around 70 degrees: letting go above that
-// would only bring the heat back (measured on a NUC: 94 degrees, then 70, again and again).
+/// Below this the processor is idle enough to be let go of completely.
 const COOL: u32 = 68;
+/// Held back hard and below this, one step is given back (under full load a held-back
+/// processor settles near 70 degrees; measured on a NUC: letting go at once brought 94
+/// degrees back every 90 seconds).
+const EASE: u32 = 72;
 /// For how long (seconds) the temperature must stay beyond a limit before the guard acts.
 const RISE_FOR: u64 = 10;
 const FALL_FOR: u64 = 30;
 /// How much of the highest frequency is left at each level, in percent.
+const CAP_WARM: u64 = 85;
 const CAP_HOT: u64 = 70;
 const CAP_CRITICAL: u64 = 50;
 const CONF: &str = "/etc/health.conf";
@@ -25,6 +29,8 @@ const CONF: &str = "/etc/health.conf";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Normal,
+    /// Given one step back: the highest speed that keeps it below the hot limit.
+    Warm,
     Hot,
     Critical,
 }
@@ -45,13 +51,14 @@ impl Guard {
     /// One reading, at `now` seconds; the new level when it changed.
     pub fn step(&mut self, temp: u32, now: u64) -> Option<Level> {
         let up = match self.level {
-            Level::Normal => temp >= HOT,
+            Level::Normal | Level::Warm => temp >= HOT,
             Level::Hot => temp >= CRITICAL,
             Level::Critical => false,
         };
         let down = match self.level {
             Level::Normal => false,
-            Level::Hot => temp < COOL,
+            Level::Warm => temp < COOL,
+            Level::Hot => temp < EASE,
             // Below the limit of "hot" by a margin, so that it does not flap at the edge.
             Level::Critical => temp < HOT - 3,
         };
@@ -70,9 +77,10 @@ impl Guard {
         };
         let (rise, fall) = (held(&mut self.rising, up, RISE_FOR), held(&mut self.falling, down, FALL_FOR));
         let next = match (rise, fall, self.level) {
-            (true, _, Level::Normal) => Level::Hot,
+            (true, _, Level::Normal | Level::Warm) => Level::Hot,
             (true, _, _) => Level::Critical,
             (_, true, Level::Critical) => Level::Hot,
+            (_, true, Level::Hot) => Level::Warm,
             (_, true, _) => Level::Normal,
             _ => return None,
         };
@@ -139,13 +147,18 @@ pub fn apply(base: &Path, level: Level, saved: &mut Option<Saved>) {
         }
         s
     });
-    let percent = if level == Level::Critical { CAP_CRITICAL } else { CAP_HOT };
+    let percent = match level {
+        Level::Critical => CAP_CRITICAL,
+        Level::Hot => CAP_HOT,
+        _ => CAP_WARM,
+    };
+    let preference = if level == Level::Warm { "balance_power" } else { "power" };
     for dir in cpufreq_dirs(base) {
         if let Some(top) = read(&dir.join("cpuinfo_max_freq")).and_then(|v| v.parse::<u64>().ok()) {
             let _ = fs::write(dir.join("scaling_max_freq"), format!("{}\n", top * percent / 100));
         }
         if dir.join("energy_performance_preference").exists() {
-            let _ = fs::write(dir.join("energy_performance_preference"), "power\n");
+            let _ = fs::write(dir.join("energy_performance_preference"), format!("{preference}\n"));
         }
     }
     // Turbo off at Critical; at Hot as it was.
@@ -203,7 +216,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn it_acts_only_when_the_heat_stays_and_lets_go_when_it_is_gone() {
+    fn it_acts_only_when_the_heat_stays_and_gives_back_one_step_at_a_time() {
         let mut g = Guard::new();
         // A short peak changes nothing.
         assert_eq!(g.step(95, 0), None);
@@ -215,15 +228,25 @@ mod tests {
         // Very hot, for ten seconds.
         assert_eq!(g.step(93, 115), None);
         assert_eq!(g.step(94, 125), Some(Level::Critical));
-        // Cooling a little is not enough; below the margin for thirty seconds is.
+        // Cooling a little is not enough; below the margin for thirty seconds gives one step.
         assert_eq!(g.step(83, 130), None);
         assert_eq!(g.step(70, 135), None);
         assert_eq!(g.step(70, 165), Some(Level::Hot));
-        // Held back and still working: about 70 degrees is no reason to let go.
-        assert_eq!(g.step(72, 170), None);
-        assert_eq!(g.step(71, 300), None);
-        assert_eq!(g.step(60, 310), None);
-        assert_eq!(g.step(60, 340), Some(Level::Normal));
+        // Held back and still working, about 70 degrees: one step back, not everything.
+        assert_eq!(g.step(70, 170), None);
+        assert_eq!(g.step(71, 200), Some(Level::Warm));
+        // At the step it settles: warm but below the limit changes nothing, however long.
+        for t in (210..2000).step_by(10) {
+            assert_eq!(g.step(80, t), None);
+        }
+        // Too hot again at that step: back to the harder limit.
+        assert_eq!(g.step(86, 2000), None);
+        assert_eq!(g.step(86, 2010), Some(Level::Hot));
+        assert_eq!(g.step(70, 2020), None);
+        assert_eq!(g.step(70, 2050), Some(Level::Warm));
+        // Only when it has gone cool is everything given back.
+        assert_eq!(g.step(60, 2060), None);
+        assert_eq!(g.step(60, 2090), Some(Level::Normal));
         assert_eq!(g.level, Level::Normal);
     }
 
@@ -243,6 +266,8 @@ mod tests {
         fs::write(cpu.join("intel_pstate/no_turbo"), "0\n").unwrap();
         let get = |p: &str| fs::read_to_string(cpu.join(p)).unwrap().trim().to_string();
         let mut saved = None;
+        apply(&base, Level::Warm, &mut saved);
+        assert_eq!((get("cpu1/cpufreq/scaling_max_freq").as_str(), get("cpu0/cpufreq/energy_performance_preference").as_str()), ("3400000", "balance_power"));
         apply(&base, Level::Hot, &mut saved);
         assert_eq!((get("cpu1/cpufreq/scaling_max_freq").as_str(), get("cpu0/cpufreq/energy_performance_preference").as_str(), get("intel_pstate/no_turbo").as_str()), ("2800000", "power", "0"));
         apply(&base, Level::Critical, &mut saved);
