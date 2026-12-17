@@ -8,6 +8,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - The desktop toolkit is its own crate (`moolux-ui`); the compositor, Files and the shell are split into smaller files.
 
 ### Added
+- The start menu fades in smoothly (`animations=off` in `~/.desk.conf` turns it off).
 - Resizing a window asks the program for a new size once per frame instead of for every pointer movement, and no longer fills the desktop log.
 - Heat protection: when the processor stays very hot, its speed is lowered by itself and restored once it is cool (`thermal-guard=off` in `/etc/health.conf` turns it off).
 - Settings → Appearance: the accent colour can follow the wallpaper.

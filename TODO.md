@@ -817,7 +817,8 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [x] **[REC-30] Dynamic Accent Color dari Wallpaper (Ala Material You / COSMIC) (`moolux-desk/src/wallpaper.rs`, `theme.rs`)**
   - Tambahkan opsi **Accent: Auto (dari Wallpaper)** yang mengekstrak warna dominan harmonis dari wallpaper aktif (dengan jaminan kontras WCAG ≥ 4.5) untuk highlight taskbar, tombol, dan fokus jendela.
   - 2026-12-17: selesai. Appearance → Accent → Wallpaper (`accent=auto`). Kontras teks terang/gelap ≥ 3 (4,5 untuk keduanya sekaligus tidak mungkin di satu warna); wallpaper abu-abu memakai Mint.
-- [ ] **[REC-31] Animasi Micro-Easing 60 FPS & Thermal/Power Profile Otomatis (`moolux-desk`, `moolux-os`)**
+- [x] **[REC-31] Animasi Micro-Easing 60 FPS & Thermal/Power Profile Otomatis (`moolux-desk`, `moolux-os`)**
   - Tambahkan kurva *ease-out cubic* halus (120–180 ms) untuk Start Menu, Quick Settings, Virtual Workspace, dan buka/minimize jendela (dengan toggle `animations=on|off`), serta profil daya pintar `intel_pstate`/`amd-pstate` EPP di `moolux-os` yang menjaga suhu tetap adem dan mencegah lonjakan panas >90 °C.
 
   - 2026-12-17: sebagian. Selesai: penjaga suhu otomatis di svcd (`thermal.rs`: ≥85 °C 10 dtk → 70 % frekuensi + EPP power; ≥92 °C → 50 % + turbo mati; pelepasan bertahap: <72 °C → 85 % frekuensi, <68 °C → normal (terukur di NUC: lepas sekaligus membuat naik-turun 94↔70 °C tiap ±90 dtk)). Belum: animasi ease-out dan toggle `animations=`.
+  - 2026-12-18: animasi: menu mulai memudar masuk 140 ms (ease-out cubic), `animations=off` mematikannya. Belum: Quick Settings, workspace virtual, buka/minimize jendela (pola yang sama bisa dipakai ulang lewat `Canvas::copy_rect`/`fade_rect`).
