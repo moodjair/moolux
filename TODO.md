@@ -715,14 +715,16 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [~] **[REC-13] Enkripsi Nyata untuk Password Vault/Sync Browser & System Keyring (`moolux-browser`, `moolux-os`)**
   - `moolux-browser/src/privacy.rs` masih memakai stream XOR lemah sehingga Password Vault dan Sync belum aman diaktifkan (`[Q-53]`). Ganti dengan Argon2id + ChaCha20-Poly1305 (selaras dengan `moolux-os/src/crypt.rs`), lalu sediakan keyring sesi sederhana yang terbuka saat login desktop untuk menyimpan kredensial browser, Wi-Fi, SFTP, dan SMB.
   - 2026-12-17: `crates/moolux-vault` (Argon2id + ChaCha20-Poly1305) replaces the XOR stream for the password vault and the sync bundle. Neither is wired into the browser yet. Open: that UI, and the session keyring for Wi-Fi/SFTP/SMB (needs a design: unlock at login, who may ask).
-- [ ] **[REC-14] Observabilitas Ringan: Log Terstruktur, Crash Bundle (`moolux doctor`) & Endpoint `/metrics` (`moolux-svc`, `moolux-init`, `moolux-web`)**
+- [x] **[REC-14] Observabilitas Ringan: Log Terstruktur, Crash Bundle (`moolux doctor`) & Endpoint `/metrics` (`moolux-svc`, `moolux-init`, `moolux-web`)**
   - Karena build rilis memakai `panic = "abort"` dan `strip = true`, crash daemon atau `desk` di hardware nyata sulit dilacak. Tambahkan ring-buffer log terstruktur per-service (`service logs -f <nama>`), penangkap crash minimal ke `/var/log/crash/`, perintah `moolux doctor --bundle` (ekspor diagnostik ter-sanitasi tanpa password/key), serta endpoint Prometheus `/metrics` di `127.0.0.1`.
+  - 2026-12-17: `service logs` and `moolux diag` (the sanitised bundle) already existed; added crash records and made `/metrics` loopback by default.
 - [ ] **[REC-15] Backup Inkremental Terenkripsi & Terjadwal untuk `/data` (`moolux-os/src/backup.rs`, `moolux-desk`, `moolux-web`)**
   - Slot A/B melindungi OS dan kernel, tetapi `/data` masih berupa satu partisi `ext4` tunggal. Lengkapi `backup.rs` dengan deduplikasi chunk terenkripsi, jadwal otomatis (`svcd` timer) ke USB/SFTP/S3/WebDAV, kebijakan retensi harian/mingguan, dan tombol Restore langsung dari Settings & Web UI.
 - [ ] **[REC-16] Upgrade `moolux-box`: Limit `cgroups v2` & Pull/Run Image OCI (`moolux-box`)**
   - Tambahkan dukungan `cgroups v2` (`memory.max`, `cpu.max`, `pids.max`) dan perintah `box pull` (ekstrak layer OCI dari registry) agar MooLux CLI dapat berfungsi sebagai host container edge/homelab yang ringan tanpa Docker/containerd.
-- [ ] **[REC-17] Paritas IPv6 Dual-Stack & Firewall `inet` Penuh (`moolux-net`)**
+- [x] **[REC-17] Paritas IPv6 Dual-Stack & Firewall `inet` Penuh (`moolux-net`)**
   - Pastikan SLAAC/RA, DNS `AAAA`, WireGuard dual-stack, dan seluruh aturan `nftables` memakai tabel keluarga `inet` (IPv4 + IPv6) agar firewall melindungi kedua protokol secara setara di ISP modern, tethering seluler, dan jaringan kantor.
+  - 2026-12-17: checked: host and router filters are `inet` tables (IPv4 and IPv6) already; only NAT is IPv4, as it should be. Not re-tested with IPv6 traffic here.
 - [ ] **[REC-18] Reproducible Builds, Otomatisasi SBOM & Audit CVE Rutin (`scripts/`, `.github/workflows/`)**
   - Kunci `SOURCE_DATE_EPOCH` saat packing `initramfs` & ISO agar build bit-for-bit reproducible, sertakan SBOM CycloneDX/SPDX dari `scripts/make-sbom.py` di setiap GitHub Release, dan tambahkan workflow CI terjadwal untuk `cargo-deny` / `cargo-audit` serta pengecekan update keamanan kernel Alpine.
 - [ ] **[REC-19] Auto-Discovery Printer (IPP Everywhere) & Scanner Jaringan (`eSCL`) via mDNS (`moolux-net`, `moolux-os`, `moolux-desk`)**

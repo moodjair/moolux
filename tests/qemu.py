@@ -870,6 +870,9 @@ def firewall():
         if not check('boots', vm.wait_boot(), vm.log):
             return
         time.sleep(2)
+        check('metrics answer only the machine itself', http_get(web).startswith('gagal'))
+        # Opened on purpose, as a monitoring server would need; init starts svcd again.
+        vm.run('echo 0.0.0.0:9100 > /etc/metrics.listen; kill $(pidof svcd); sleep 3')
         check('before: port 9100 is reachable', 'moolux_uptime' in http_get(web))
         out = vm.run('firewall on')
         check('firewall on', '22/tcp' in out, out)

@@ -133,6 +133,7 @@ impl Drop for Console {
 }
 
 fn main() {
+    moolux_health::crash::record_panics("desk");
     if let Err(e) = run() {
         eprintln!("desk: {}", e);
         std::process::exit(1);

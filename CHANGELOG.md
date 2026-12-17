@@ -8,6 +8,8 @@ All notable changes to **MooLux OS** are documented in this file.
 - The desktop toolkit is its own crate (`moolux-ui`); the compositor, Files and the shell are split into smaller files.
 
 ### Added
+- Crash records in `/var/log/crash/`, included by `moolux diag`.
+- **Changed:** `/metrics` answers only the machine itself; put an address in `/etc/metrics.listen` to monitor from elsewhere.
 - Real encryption (Argon2id, ChaCha20-Poly1305) for the browser's password vault and sync bundle, which are not offered in the interface yet.
 - Certificates of your own in `/etc/ssl/local/` are trusted by downloads and Wi-Fi.
 - `moolux pkg search` and `pkg upgrade`; the programs of `moolux pkg` can be installed and removed from MooLux Web, also on a server without a desktop.

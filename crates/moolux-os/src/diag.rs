@@ -86,6 +86,10 @@ fn sections() -> Vec<(String, String)> {
     for log in ["/var/log/boot.log", "/var/log/messages", "/var/log/svcd.log"] {
         out.push((format!("{} (last lines)", log), tail(&file(log), 80)));
     }
+    let crashes = std::path::Path::new(moolux_health::crash::DIR);
+    for name in moolux_health::crash::records(crashes).into_iter().rev().take(5) {
+        out.push((format!("crash {}", name), file(&format!("{}/{}", moolux_health::crash::DIR, name))));
+    }
     out
 }
 

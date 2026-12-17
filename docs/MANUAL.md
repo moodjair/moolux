@@ -276,7 +276,7 @@ firewall deny 80
 firewall status            # and: firewall off
 ```
 
-It filters incoming traffic only. Note that `svcd` serves `/metrics` on port 9100 without authentication: keep that port closed unless your monitoring needs it.
+It filters incoming traffic only. `svcd` serves `/metrics` on port 9100 without authentication, and only to the machine itself. For a monitoring server elsewhere, put the address in `/etc/metrics.listen` (for example `0.0.0.0:9100`), restart, and allow the port in the firewall.
 
 ---
 
@@ -294,7 +294,7 @@ router stop                             # and: router start
 - New connections from the WAN side are refused, **including SSH**. Add `--ssh-from-wan` only if you need it. Running `router setup` through a WAN-side SSH session cuts that session.
 - Settings are in `/etc/router.conf`; with a persistent disk the router starts by itself at boot.
 - IPv4 only. Not yet: IPv6, VLAN, PPPoE.
-- Port forwarding (`router forward add tcp 8080 192.168.10.50:80`), static DHCP leases (`router lease add <mac> <ip>`), in-memory DNS caching, and a Prometheus metrics endpoint (`:9100/metrics` and `/health` via `svcd`, or `svc metrics`) are built in.
+- Port forwarding (`router forward add tcp 8080 192.168.10.50:80`), static DHCP leases (`router lease add <mac> <ip>`), in-memory DNS caching, and a Prometheus metrics endpoint (`127.0.0.1:9100/metrics` and `/health` via `svcd`, see `/etc/metrics.listen`, or `svc metrics`) are built in. A program that stops on a bug leaves a record in `/var/log/crash/` (`desk`, `svcd`, `init`), which `moolux diag` includes.
 
 ---
 

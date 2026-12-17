@@ -530,6 +530,7 @@ fn share_media() {
 }
 
 fn main() {
+    moolux_health::crash::record_panics("init");
     mount_filesystems();
     share_media();
     // The kernel never kills PID 1 for memory; say so explicitly all the same (once /proc
