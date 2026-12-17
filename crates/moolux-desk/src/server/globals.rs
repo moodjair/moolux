@@ -26,7 +26,7 @@ impl GlobalDispatch<wl_output::WlOutput, ()> for State {
 impl GlobalDispatch<wl_seat::WlSeat, ()> for State {
     fn bind(_: &mut Self, _: &DisplayHandle, _: &Client, new: New<wl_seat::WlSeat>, _: &(), init: &mut DataInit<'_, Self>) {
         let seat = init.init(new, ());
-        seat.capabilities(wl_seat::Capability::Pointer | wl_seat::Capability::Keyboard);
+        seat.capabilities(wl_seat::Capability::Pointer | wl_seat::Capability::Keyboard | wl_seat::Capability::Touch);
     }
 }
 
@@ -185,6 +185,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
     fn request(state: &mut Self, _: &Client, _: &wl_seat::WlSeat, request: wl_seat::Request, _: &(), _: &DisplayHandle, init: &mut DataInit<'_, Self>) {
         match request {
             wl_seat::Request::GetPointer { id } => state.pointers.push(init.init(id, ())),
+            wl_seat::Request::GetTouch { id } => state.touches.push(init.init(id, ())),
             wl_seat::Request::GetKeyboard { id } => {
                 let k = init.init(id, ());
                 if let Ok(fd) = keymap_file() {
@@ -314,4 +315,8 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
         state.held = false;
         state.dirty = true;
     }
+}
+
+impl Dispatch<wl_touch::WlTouch, ()> for State {
+    fn request(_: &mut Self, _: &Client, _: &wl_touch::WlTouch, _: wl_touch::Request, _: &(), _: &DisplayHandle, _: &mut DataInit<'_, Self>) {}
 }

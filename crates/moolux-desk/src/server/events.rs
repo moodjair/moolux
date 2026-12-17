@@ -598,6 +598,13 @@ impl State {
                 if let Some(y) = y {
                     self.pointer.1 = (y * (h - 1) as f64) as i32;
                 }
+                if self.finger_on.is_some() && self.drag.is_none() && self.resize.is_none() {
+                    self.touch_motion();
+                    return;
+                }
+                // The program asked for its window to be dragged or sized: the finger is
+                // the compositor's from here on.
+                self.touch_cancel();
                 if self.press.is_some() {
                     self.finger_moved();
                 } else {
@@ -677,6 +684,9 @@ impl State {
     pub(super) fn finger(&mut self, down: bool) {
         let (x, y) = self.pointer;
         if !down {
+            if self.touch_up() {
+                return;
+            }
             let Some(p) = self.press.take() else { return self.button(0x110, false) };
             match p.gesture {
                 touch::Gesture::Pending => {
@@ -698,9 +708,74 @@ impl State {
         if !waits {
             return self.button(0x110, true);
         }
+        // A program that takes touches gets the finger itself, so that it can draw with
+        // it; the gestures below are for those that only know a mouse.
+        if self.touch_down() {
+            return;
+        }
         // Tell the window where the finger is, so that a scroll goes to it.
         self.pointer_moved();
         self.press = Some(touch::Press::new((x, y)));
+    }
+
+    /// Give the finger to the window under it, if its program listens for touches.
+    fn touch_down(&mut self) -> bool {
+        let (x, y) = self.pointer;
+        let Some((surface, ox, oy)) = self.hit(x, y) else { return false };
+        if !self.touches.iter().any(|t| t.id().same_client_as(&surface.id())) {
+            return false;
+        }
+        // A tap outside a program's open menu only closes it.
+        if self.client_popup_click() {
+            return true;
+        }
+        if let Some((i, _)) = self.window_at(x, y) {
+            self.raise(i);
+        }
+        self.tip_dismiss();
+        self.serial = self.serial.wrapping_add(1);
+        let (serial, time) = (self.serial, self.time());
+        for t in self.touches.iter().filter(|t| t.id().same_client_as(&surface.id())) {
+            t.down(serial, time, &surface, 0, (x - ox) as f64, (y - oy) as f64);
+            t.frame();
+        }
+        (self.finger_on, self.left_down, self.dirty) = (Some((surface, ox, oy)), true, true);
+        true
+    }
+
+    fn touch_motion(&mut self) {
+        let (x, y) = self.pointer;
+        let time = self.time();
+        self.dirty = true;
+        let Some((surface, ox, oy)) = self.finger_on.as_ref().filter(|f| f.0.is_alive()) else { return };
+        for t in self.touches.iter().filter(|t| t.id().same_client_as(&surface.id())) {
+            t.motion(time, 0, (x - ox) as f64, (y - oy) as f64);
+            t.frame();
+        }
+    }
+
+    fn touch_up(&mut self) -> bool {
+        let Some((surface, ..)) = self.finger_on.take() else { return false };
+        (self.left_down, self.dirty) = (false, true);
+        if surface.is_alive() {
+            self.serial = self.serial.wrapping_add(1);
+            let (serial, time) = (self.serial, self.time());
+            for t in self.touches.iter().filter(|t| t.id().same_client_as(&surface.id())) {
+                t.up(serial, time, 0);
+                t.frame();
+            }
+            self.osk_tapped(self.pointer);
+        }
+        true
+    }
+
+    fn touch_cancel(&mut self) {
+        let Some((surface, ..)) = self.finger_on.take() else { return };
+        if surface.is_alive() {
+            for t in self.touches.iter().filter(|t| t.id().same_client_as(&surface.id())) {
+                t.cancel();
+            }
+        }
     }
 
     /// A press and a release of a button at a place, as a finger's tap or long press.

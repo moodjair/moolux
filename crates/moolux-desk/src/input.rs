@@ -229,9 +229,10 @@ impl Device {
         match kind {
             // 0x110.. are mouse buttons, 0x14a is a touch.
             EV_KEY if (0x110..0x120).contains(&code) => self.buttons.push(Event::Button { code: code as u32, down: value != 0, touch: self.touch }),
+            // A stylus draws, as a mouse does: its strokes are never swipes.
             EV_KEY if code == BTN_TOUCH => {
-                self.touch = true;
-                self.buttons.push(Event::Button { code: 0x110, down: value != 0, touch: true });
+                self.touch = !self.pen;
+                self.buttons.push(Event::Button { code: 0x110, down: value != 0, touch: self.touch });
             }
             EV_KEY if code == BTN_STYLUS => self.buttons.push(Event::Button { code: 0x111, down: value != 0, touch: false }),
             EV_KEY if code < 0x100 => out.push(Event::Key { code: code as u32, down: value != 0, repeat: value == 2 }),
@@ -367,6 +368,18 @@ mod tests {
         let mut events = vec![step(1), step(2), Event::Button { code: 0x110, down: true, touch: false }, step(3), step(4)];
         coalesce(&mut events);
         assert!(matches!(events[..], [Event::Move { dx: 3, dy: 2 }, Event::Button { .. }, Event::Move { dx: 7, dy: 2 }]), "{:?}", events);
+    }
+
+    #[test]
+    fn a_stylus_is_not_a_finger() {
+        let file = std::fs::File::open("/dev/null").unwrap();
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: true, palm: false };
+        let mut out = Vec::new();
+        for (kind, code, value) in [(EV_KEY, BTN_TOUCH, 1), (EV_ABS, 1, 500), (EV_SYN, 0, 0)] {
+            d.translate(kind, code, value, &mut out);
+        }
+        assert!(matches!(out[0], Event::Place { touch: false, .. }), "{:?}", out);
+        assert!(matches!(out[1], Event::Button { code: 0x110, down: true, touch: false }), "{:?}", out);
     }
 
     #[test]

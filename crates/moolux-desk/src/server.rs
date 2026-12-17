@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use wayland_protocols::xdg::shell::server::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_server::backend::{ClientData, ClientId, DisconnectReason};
 use wayland_server::protocol::{
-    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region, wl_seat, wl_shm,
+    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region, wl_seat, wl_shm, wl_touch,
     wl_shm_pool, wl_surface,
 };
 use wayland_server::{Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, New, Resource};
@@ -232,6 +232,10 @@ struct State {
     screen: (i32, i32),
     windows: Vec<Window>,
     pointers: Vec<wl_pointer::WlPointer>,
+    touches: Vec<wl_touch::WlTouch>,
+    /// The window a finger is on, when its program takes touches itself: the surface and
+    /// where on the screen it starts.
+    finger_on: Option<(wl_surface::WlSurface, i32, i32)>,
     keyboards: Vec<wl_keyboard::WlKeyboard>,
     pointer: (i32, i32),
     /// The surface under the pointer that was sent `enter`.
@@ -763,6 +767,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         screen,
         windows: Vec::new(),
         pointers: Vec::new(),
+        touches: Vec::new(),
+        finger_on: None,
         keyboards: Vec::new(),
         pointer: (screen.0 / 2, screen.1 / 2),
         inside: None,
@@ -994,6 +1000,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         display.dispatch_clients(&mut state).map_err(|e| e.to_string())?;
         state.tick();
         state.pointers.retain(|p| p.is_alive());
+        state.touches.retain(|t| t.is_alive());
         state.keyboards.retain(|k| k.is_alive());
         state.children.retain_mut(|c| matches!(c.try_wait(), Ok(None)));
         state.finish_drops();
