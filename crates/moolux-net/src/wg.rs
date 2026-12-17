@@ -483,255 +483,21 @@ pub async fn run(h: &Handle, args: &[String]) -> Result<(), String> {
             let (_, path) = resolve_profile(spec)?;
             let text = fs::read_to_string(&path).map_err(|e| format!("{}: {}", path.display(), e))?;
             let _ = parse_config(&text)?;
-            let qr = encode_qr_wg(&text)
+            let qr = crate::qr::encode(&text)
                 .ok_or("config is too large for terminal QR (max ~270 bytes)")?;
-            println!("{}", render_qr(&qr));
+            println!("{}", crate::qr::render_qr(&qr));
             Ok(())
         }
         _ => Err("usage: netctl wg up <name|path.conf> | down <name> | status [name] | export-qr <name|path.conf>".into()),
     }
 }
 
-/// Pure-Rust QR encoder (Versions 1..10 ECC L) for WireGuard mobile export.
-pub fn encode_qr_wg(text: &str) -> Option<Vec<Vec<bool>>> {
-    let bytes = text.as_bytes();
-    const PARAMS: &[(usize, usize, usize, &[usize])] = &[
-        (1, 19, 7, &[]),
-        (2, 34, 10, &[6, 18]),
-        (3, 55, 15, &[6, 22]),
-        (4, 80, 20, &[6, 26]),
-        (5, 108, 26, &[6, 30]),
-        (6, 136, 18, &[6, 34]),
-        (7, 156, 20, &[6, 22, 38]),
-        (8, 194, 24, &[6, 24, 42]),
-        (9, 232, 30, &[6, 26, 46]),
-        (10, 274, 18, &[6, 28, 50]),
-    ];
-    let &(ver, total_data, ec_per_blk, aligns) = PARAMS.iter().find(|&&(v, d, _, _)| {
-        let len_bits = if v <= 9 { 8 } else { 16 };
-        bytes.len() + 1 + len_bits / 8 <= d
-    })?;
-    let blocks = match ver {
-        1..=5 => 1,
-        6..=9 => 2,
-        _ => 4,
-    };
-    let size = 17 + ver * 4;
-    let mut bits = Vec::new();
-    for i in (0..4).rev() {
-        bits.push(((0b0100 >> i) & 1) == 1);
-    }
-    let len_bits = if ver <= 9 { 8 } else { 16 };
-    for i in (0..len_bits).rev() {
-        bits.push(((bytes.len() >> i) & 1) == 1);
-    }
-    for &b in bytes {
-        for i in (0..8).rev() {
-            bits.push(((b >> i) & 1) == 1);
-        }
-    }
-    let max_bits = total_data * 8;
-    for _ in 0..4.min(max_bits.saturating_sub(bits.len())) {
-        bits.push(false);
-    }
-    while bits.len() % 8 != 0 {
-        bits.push(false);
-    }
-    let mut data_cw = Vec::with_capacity(total_data);
-    for ch in bits.chunks(8) {
-        let mut v = 0u8;
-        for &b in ch {
-            v = (v << 1) | (b as u8);
-        }
-        data_cw.push(v);
-    }
-    let mut tog = true;
-    while data_cw.len() < total_data {
-        data_cw.push(if tog { 0xEC } else { 0x11 });
-        tog = !tog;
-    }
-
-    let blk_len = total_data / blocks;
-    let mut dblocks = Vec::new();
-    let mut eblocks = Vec::new();
-    for b in 0..blocks {
-        let slice = &data_cw[b * blk_len..(b + 1) * blk_len];
-        eblocks.push(wg_rs_encode(slice, ec_per_blk));
-        dblocks.push(slice.to_vec());
-    }
-    let mut stream = Vec::with_capacity(total_data + blocks * ec_per_blk);
-    for col in 0..blk_len {
-        for db in &dblocks {
-            stream.push(db[col]);
-        }
-    }
-    for col in 0..ec_per_blk {
-        for eb in &eblocks {
-            stream.push(eb[col]);
-        }
-    }
-
-    let mut grid = vec![vec![false; size]; size];
-    let mut fixed = vec![vec![false; size]; size];
-    for (r0, c0) in [(0, 0), (size - 7, 0), (0, size - 7)] {
-        for dr in -1isize..=7 {
-            for dc in -1isize..=7 {
-                let (r, c) = (r0 as isize + dr, c0 as isize + dc);
-                if r < 0 || c < 0 || r >= size as isize || c >= size as isize {
-                    continue;
-                }
-                let dark = (0..=6).contains(&dr)
-                    && (0..=6).contains(&dc)
-                    && (dr == 0 || dr == 6 || dc == 0 || dc == 6 || ((2..=4).contains(&dr) && (2..=4).contains(&dc)));
-                grid[r as usize][c as usize] = dark;
-                fixed[r as usize][c as usize] = true;
-            }
-        }
-    }
-    for &ar in aligns {
-        for &ac in aligns {
-            if fixed[ar][ac] {
-                continue;
-            }
-            for dr in -2isize..=2 {
-                for dc in -2isize..=2 {
-                    let dark = dr.abs() == 2 || dc.abs() == 2 || (dr == 0 && dc == 0);
-                    grid[(ar as isize + dr) as usize][(ac as isize + dc) as usize] = dark;
-                    fixed[(ar as isize + dr) as usize][(ac as isize + dc) as usize] = true;
-                }
-            }
-        }
-    }
-    for i in 8..size - 8 {
-        grid[6][i] = i % 2 == 0;
-        fixed[6][i] = true;
-        grid[i][6] = i % 2 == 0;
-        fixed[i][6] = true;
-    }
-    grid[size - 8][8] = true;
-    fixed[size - 8][8] = true;
-    for i in 0..9 {
-        if i != 6 {
-            fixed[8][i] = true;
-            fixed[i][8] = true;
-        }
-    }
-    for i in (size - 8)..size {
-        fixed[8][i] = true;
-    }
-    for i in (size - 7)..size {
-        fixed[i][8] = true;
-    }
-
-    let mut bit_idx = 0usize;
-    let total_bits = stream.len() * 8;
-    let mut col = size as isize - 1;
-    let mut up = true;
-    while col > 0 {
-        if col == 6 {
-            col -= 1;
-        }
-        for step in 0..size {
-            let r = if up { size - 1 - step } else { step };
-            for dx in [0isize, -1] {
-                let c = (col + dx) as usize;
-                if !fixed[r][c] {
-                    let bit = if bit_idx < total_bits {
-                        (stream[bit_idx / 8] >> (7 - (bit_idx % 8))) & 1 == 1
-                    } else {
-                        false
-                    };
-                    bit_idx += 1;
-                    grid[r][c] = bit ^ ((r + c) % 2 == 0);
-                }
-            }
-        }
-        col -= 2;
-        up = !up;
-    }
-
-    let fmt: u16 = 0x77C4;
-    let fbits = |i: usize| ((fmt >> i) & 1) == 1;
-    let coords1 = [
-        (8, 0), (8, 1), (8, 2), (8, 3), (8, 4), (8, 5), (8, 7), (8, 8),
-        (7, 8), (5, 8), (4, 8), (3, 8), (2, 8), (1, 8), (0, 8),
-    ];
-    for (idx, &(r, c)) in coords1.iter().enumerate() {
-        grid[r][c] = fbits(14 - idx);
-    }
-    for idx in 0..7 {
-        grid[size - 1 - idx][8] = fbits(idx);
-    }
-    for idx in 0..8 {
-        grid[8][size - 8 + idx] = fbits(7 + idx);
-    }
-    Some(grid)
-}
-
-fn render_qr(grid: &[Vec<bool>]) -> String {
-    let n = grid.len();
-    let pad = 2;
-    let total = n + pad * 2;
-    let get = |r: usize, c: usize| -> bool {
-        r >= pad && c >= pad && r < pad + n && c < pad + n && grid[r - pad][c - pad]
-    };
-    let mut out = String::new();
-    let mut r = 0;
-    while r < total {
-        for c in 0..total {
-            let t = get(r, c);
-            let b = r + 1 < total && get(r + 1, c);
-            out.push(match (t, b) {
-                (true, true) => '█',
-                (true, false) => '▀',
-                (false, true) => '▄',
-                (false, false) => ' ',
-            });
-        }
-        out.push('\n');
-        r += 2;
-    }
-    out
-}
-
-fn wg_gf_mul(mut a: u8, mut b: u8) -> u8 {
-    let mut p = 0u8;
-    for _ in 0..8 {
-        if b & 1 != 0 {
-            p ^= a;
-        }
-        let hi = a & 0x80 != 0;
-        a <<= 1;
-        if hi {
-            a ^= 0x1D;
-        }
-        b >>= 1;
-    }
-    p
-}
-
-fn wg_rs_encode(data: &[u8], ec_len: usize) -> Vec<u8> {
-    let mut gen = vec![1u8];
-    let mut alpha = 1u8;
-    for _ in 0..ec_len {
-        let mut next = vec![0u8; gen.len() + 1];
-        for (i, &g) in gen.iter().enumerate() {
-            next[i] ^= g;
-            next[i + 1] ^= wg_gf_mul(g, alpha);
-        }
-        gen = next;
-        alpha = wg_gf_mul(alpha, 2);
-    }
-    let mut rem = vec![0u8; ec_len];
-    for &b in data {
-        let factor = b ^ rem[0];
-        rem.rotate_left(1);
-        rem[ec_len - 1] = 0;
-        for i in 0..ec_len {
-            rem[i] ^= wg_gf_mul(gen[i + 1], factor);
-        }
-    }
-    rem
+/// `netctl qr TEXT`: a short text, such as an address, as a QR code for a phone.
+pub fn qr(args: &[String]) -> Result<(), String> {
+    let [text] = args else { return Err("usage: netctl qr TEXT".into()) };
+    let grid = crate::qr::encode(text).ok_or("the text is too long for a QR code here (about 270 characters)")?;
+    println!("{}", crate::qr::render_qr(&grid));
+    Ok(())
 }
 
 #[cfg(test)]
@@ -754,6 +520,18 @@ mod tests {
         assert_eq!(parsed.dns, vec![Ipv4Addr::new(1, 1, 1, 1)]);
         assert_eq!(parsed.peers.len(), 1);
         assert_eq!(parsed.peers[0].persistent_keepalive, Some(25));
-        assert!(encode_qr_wg(&conf).is_some());
+        assert!(crate::qr::encode(&conf).is_some());
+    }
+
+    #[test]
+    fn long_texts_keep_every_byte_and_state_their_version() {
+        // Version 10 has blocks of 68 and 69 bytes; 270 characters need all of them.
+        let grid = crate::qr::encode(&"a".repeat(270)).unwrap();
+        assert_eq!(grid.len(), 57);
+        // The two copies of the version information are mirror images.
+        for i in 0..18 {
+            assert_eq!(grid[i / 3][46 + i % 3], grid[46 + i % 3][i / 3]);
+        }
+        assert!(crate::qr::encode(&"a".repeat(280)).is_none());
     }
 }

@@ -26,6 +26,11 @@ mod draw;
 mod library;
 mod logic;
 mod pages;
+/// The same encoder `netctl qr` uses. The browser runs without any right to ask the desktop
+/// for a terminal, so it draws the code itself.
+#[allow(dead_code)]
+#[path = "../../moolux-net/src/qr.rs"]
+mod qr;
 #[allow(dead_code)]
 mod privacy;
 
@@ -238,6 +243,8 @@ enum Act {
     Unbookmark(String),
     SavePage,
     Reader,
+    /// The address of the page as a QR code, to open it on a phone.
+    Qr,
     Page(&'static str),
     ToggleBar,
     ZoomIn,
@@ -349,6 +356,8 @@ struct Browser {
     mods: u32,
     pointer: (i32, i32),
     popup: Option<Popup>,
+    /// The QR code of the page, shown over it until a key or a click.
+    code: Option<Vec<Vec<bool>>>,
     /// A right click on the page waiting for Servo's menu: when and where.
     asked_menu: Option<(Instant, i32, i32)>,
     shelf: Vec<(State, String)>,
@@ -669,6 +678,11 @@ impl Browser {
     /// Go where the address bar says.
     fn go(&mut self, text: &str, new_tab: bool) {
         let text = text.trim();
+        if let Some(i) = text.strip_prefix(logic::TAB).and_then(|n| n.parse::<usize>().ok()).filter(|i| *i < self.tabs.len()) {
+            self.typing = false;
+            self.suggestions.clear();
+            return self.switch(i);
+        }
         if pages::NAMES.contains(&text) {
             self.typing = false;
             self.suggestions.clear();
@@ -694,7 +708,10 @@ impl Browser {
     }
 
     fn suggest(&mut self) {
-        self.suggestions = logic::suggestions(&self.omni.string(), &self.engine(), &library::bookmarks(), &library::history(), 7);
+        let typed = self.omni.string();
+        self.suggestions = logic::suggestions(&typed, &self.engine(), &library::bookmarks(), &library::history(), 7);
+        let tabs: Vec<(String, String)> = self.tabs.iter().map(|t| (t.view.page_title().unwrap_or_default(), t.seen.url.borrow().clone())).collect();
+        logic::add_tabs(&mut self.suggestions, &typed, &tabs, self.active, 7);
         self.chosen = None;
     }
 
@@ -792,6 +809,7 @@ impl Browser {
             None,
             item("Find...", "Ctrl+F", Act::Find),
             item("Save page", "Ctrl+S", Act::SavePage),
+            item("QR code of this page", "", Act::Qr),
             item("Reader view", "F9", Act::Reader),
             item(if self.full { "Exit full screen" } else { "Full screen" }, "F11", Act::Fullscreen),
             None,
@@ -947,6 +965,13 @@ impl Browser {
                 }
             }
             Act::ReloadTab(i) => self.tabs[i].view.reload(),
+            Act::Qr => {
+                let url = self.seen().url.borrow().clone();
+                self.code = qr::encode(&url);
+                if self.code.is_none() {
+                    eprintln!("moo-browser: the address is too long for a QR code");
+                }
+            }
         }
         self.shared.changed.set(true);
         self.servo.spin_event_loop();
@@ -1211,13 +1236,14 @@ impl Browser {
                 Kind::Address => "globe",
                 Kind::Bookmark => "star-on",
                 Kind::History => "clock",
+                Kind::Tab => "globe",
             };
             draw::icon(c, icon, row.x + 10, y + 9, if s.kind == Kind::Bookmark { 0x8fb0f0 } else { ui::DIM });
             let room = ((row.w - 50) / glyph_w()) as usize;
             let title = ui::clip(&s.title, room);
             c.text(row.x + 38, y + 9, &title, ui::TEXT);
             let used = title.chars().count() + 3;
-            if s.kind != Kind::Search && used + 8 < room {
+            if !matches!(s.kind, Kind::Search | Kind::Tab) && used + 8 < room {
                 let (host, path) = logic::display(&s.url);
                 c.text(row.x + 38 + used as i32 * glyph_w(), y + 9, &ui::clip(&format!("- {}{}", host, path), room - used), 0x8fb0f0);
             }
@@ -1378,6 +1404,25 @@ impl Browser {
         ui::button(c, ok, "OK", ui::ACCENT);
         if let Some(cancel) = cancel {
             ui::button(c, cancel, "Cancel", ui::BUTTON);
+        }
+    }
+
+    /// Black on white with four modules of margin, which is what scanners expect.
+    fn draw_code(&self, c: &mut Canvas) {
+        let Some(grid) = &self.code else { return };
+        let (w, h) = (c.w, c.h);
+        let modules = grid.len() as i32 + 8;
+        let size = ((w.min(h) - 60) / modules).max(2);
+        let side = modules * size;
+        let (x, y) = ((w - side) / 2, (h - side) / 2);
+        c.shadow(x, y, side, side, 12);
+        c.fill(x, y, side, side, 0xffffff);
+        for (row, line) in grid.iter().enumerate() {
+            for (column, dark) in line.iter().enumerate() {
+                if *dark {
+                    c.fill(x + (column as i32 + 4) * size, y + (row as i32 + 4) * size, size, size, 0x000000);
+                }
+            }
         }
     }
 
@@ -1636,9 +1681,13 @@ impl App for Browser {
         self.draw_select(c);
         self.draw_dialog(c);
         self.draw_popup(c);
+        self.draw_code(c);
     }
 
     fn key(&mut self, p: Press) {
+        if self.code.take().is_some() {
+            return self.shared.changed.set(true);
+        }
         // A page's question waits for an answer first.
         if self.seen().dialog.borrow().is_some() {
             let dialog = self.seen().dialog.borrow_mut().take();
@@ -1698,6 +1747,9 @@ impl App for Browser {
     }
 
     fn click(&mut self, x: i32, y: i32, double: bool) {
+        if self.code.take().is_some() {
+            return self.shared.changed.set(true);
+        }
         self.pointer = (x, y);
         let ctrl = self.mods & 4 != 0;
         // An answer to the page's question.
@@ -2059,6 +2111,7 @@ fn run() -> Result<(), String> {
         mods: 0,
         pointer: (0, 0),
         popup: None,
+        code: None,
         asked_menu: None,
         shelf: Vec::new(),
         full: false,

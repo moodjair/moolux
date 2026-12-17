@@ -7,6 +7,10 @@ All notable changes to **MooLux OS** are documented in this file.
 ### Added
 - **WPA3 hash-to-element (H2E):** `wifi` now joins access points that accept only H2E, and uses it wherever it is offered.
 - **`sort`, `head`, `tail`, `seq`** follow GNU more closely: version, human-size and month order, several keys, `head -n -N`, `tail -c +N`, `seq -w` and decimals.
+- **Browser:** tab search from the address bar, and a QR code of the page to open it on a phone; `netctl qr TEXT`.
+
+### Fixed
+- **QR for phone (WireGuard):** long profiles produced codes no phone could read; the code is now black on white in every terminal.
 
 ## [7.1.0] - 2026-12-16
 
