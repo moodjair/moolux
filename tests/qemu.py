@@ -1236,7 +1236,7 @@ def usb():
     def use(vm):
         out = vm.run('df -k /data | tail -n 1; ls /etc/services; firewall status')
         check('data partition is mounted and fills the stick',
-              int(out.split()[2]) > 3_000_000, out)
+              int(out.split()[1]) > 3_000_000, out)
         check('settings were carried over, firewall unchanged',
               'x.conf' in out and 'firewall: off' in out, out)
         vm.run('echo tersimpan > /data/catatan')
