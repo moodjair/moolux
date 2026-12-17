@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 servo = "=0.8.0"
 moolux-desk = { path = "../moolux-desk" }
+moolux-picture = { path = "../moolux-picture" }
 dpi = "0.1"
 url = "2"
 keyboard-types = "0.8"

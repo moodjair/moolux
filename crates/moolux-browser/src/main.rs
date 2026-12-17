@@ -77,6 +77,7 @@ struct Shared {
     found: RefCell<String>,
     /// The page's HTML, asked for by Reader view (F9), until `ready` shows it.
     reader: RefCell<Option<String>>,
+    source: RefCell<Option<String>>,
 }
 
 /// What Servo told about one tab.
@@ -243,6 +244,10 @@ enum Act {
     Unbookmark(String),
     SavePage,
     Reader,
+    /// The page's HTML as text, in a tab of its own.
+    Source,
+    /// The part of the page on the screen, saved as a picture in Downloads.
+    Picture,
     /// The address of the page as a QR code, to open it on a phone.
     Qr,
     Page(&'static str),
@@ -688,7 +693,9 @@ impl Browser {
             self.suggestions.clear();
             return if new_tab { self.open_page(text) } else { self.show_page(self.active, text) };
         }
-        if let Some(url) = logic::address(text, &self.engine()) {
+        // `!g words`, `!yt words` and friends go straight to that site's search.
+        let address = privacy::resolve_bang(text).and_then(|u| Url::parse(&u).ok()).or_else(|| logic::address(text, &self.engine()));
+        if let Some(url) = address {
             if new_tab && !library::is_download(&url) { self.open(url) } else { self.load(url) }
         }
     }
@@ -751,6 +758,44 @@ impl Browser {
         self.servo.spin_event_loop();
     }
 
+    /// Ask the page for its HTML; `ready` opens it as text. It is the page as it is now,
+    /// after its scripts, not the bytes the server sent.
+    fn view_source(&mut self) {
+        if !self.seen().page.borrow().is_empty() {
+            return;
+        }
+        let shared = self.shared.clone();
+        self.view().evaluate_javascript("document.documentElement.outerHTML", move |r| {
+            if let Ok(JSValue::String(html)) = r {
+                *shared.source.borrow_mut() = Some(html);
+                shared.changed.set(true);
+            }
+        });
+        self.busy = Instant::now();
+        self.servo.spin_event_loop();
+    }
+
+    fn save_picture(&mut self) {
+        let (w, h) = self.size;
+        if self.page.len() != (w * h) as usize {
+            return;
+        }
+        let rgb: Vec<u8> = self.page.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+        let seconds = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
+        let name = format!("page-{}.png", seconds);
+        let written = std::fs::File::create(format!("/downloads/{}", name)).map_err(|e| e.to_string()).and_then(|f| moolux_picture::encode_png(f, w as u32, h as u32, &rgb));
+        let state = match written {
+            Ok(()) => State::Done,
+            Err(e) => {
+                eprintln!("moo-browser: {}: {}", name, e);
+                State::Failed
+            }
+        };
+        self.shelf.insert(0, (state, name));
+        self.shelf.truncate(6);
+        self.relayout();
+    }
+
     fn stop(&mut self) {
         self.view().evaluate_javascript("window.stop()", |_| {});
         self.servo.spin_event_loop();
@@ -811,6 +856,8 @@ impl Browser {
             item("Save page", "Ctrl+S", Act::SavePage),
             item("QR code of this page", "", Act::Qr),
             item("Reader view", "F9", Act::Reader),
+            item("View page source", "Ctrl+U", Act::Source),
+            item("Save picture of page", "Ctrl+Shift+S", Act::Picture),
             item(if self.full { "Exit full screen" } else { "Full screen" }, "F11", Act::Fullscreen),
             None,
             item("Settings", "", Act::Page("about:settings")),
@@ -930,6 +977,8 @@ impl Browser {
                 self.download(&url);
             }
             Act::Reader => self.reader_view(),
+            Act::Source => self.view_source(),
+            Act::Picture => self.save_picture(),
             Act::Page(name) => self.open_page(name),
             Act::ToggleBar => {
                 self.bar = !self.bar;
@@ -997,6 +1046,11 @@ impl Browser {
                         if let Some(u) = logic::query_value(&url, "u") {
                             library::remove_bookmark(&u);
                         }
+                        self.show_page(i, "about:bookmarks");
+                    }
+                    "/import-bookmarks" => {
+                        let note = library::import_bookmarks();
+                        library::set_setting("imported", &note);
                         self.show_page(i, "about:bookmarks");
                     }
                     "/set" => {
@@ -1604,7 +1658,9 @@ impl Browser {
                 35 => self.open_page("about:history"),
                 36 => self.open_page("about:downloads"),
                 24 if shift => self.open_page("about:bookmarks"),
+                31 if shift => self.act(Act::Picture),
                 31 => self.act(Act::SavePage),
+                22 => self.act(Act::Source),
                 33 => self.act(Act::Find),
                 13 | 78 => self.act(Act::ZoomIn),
                 12 | 74 => self.act(Act::ZoomOut),
@@ -2005,6 +2061,14 @@ impl App for Browser {
                 self.view().load(url);
             }
         }
+        let source = self.shared.source.borrow_mut().take();
+        if let Some(html) = source {
+            let address = self.seen().url.borrow().clone();
+            let page = logic::source_page(&address, &html);
+            if let Ok(url) = Url::parse(&format!("data:text/html;charset=utf-8,{}", url_escape(&page))) {
+                self.open(url);
+            }
+        }
         let mut redraw = self.shared.changed.replace(false) | std::mem::take(&mut self.hovered);
         if redraw {
             self.busy = Instant::now();
@@ -2088,7 +2152,7 @@ fn run() -> Result<(), String> {
     let mut opts = Opts::default();
     opts.config_dir = (!private && std::path::Path::new("/profile").is_dir()).then(|| "/profile".into());
     let servo = ServoBuilder::default().opts(opts).event_loop_waker(Box::new(Waker(pipe[1]))).build();
-    let shared = Rc::new(Shared { context, opened: RefCell::new(Vec::new()), changed: Cell::new(true), pages: RefCell::new(HashMap::new()), found: RefCell::new(String::new()), reader: RefCell::new(None) });
+    let shared = Rc::new(Shared { context, opened: RefCell::new(Vec::new()), changed: Cell::new(true), pages: RefCell::new(HashMap::new()), found: RefCell::new(String::new()), reader: RefCell::new(None), source: RefCell::new(None) });
     let mut browser = Browser {
         servo,
         shared,

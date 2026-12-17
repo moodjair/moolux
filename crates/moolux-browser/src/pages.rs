@@ -133,7 +133,14 @@ fn downloads() -> Url {
 }
 
 fn bookmarks() -> Url {
-    let mut html = format!("{}<title>Bookmarks</title>{}<h1>Bookmarks</h1><p style='color:#9d9d9d'>Ctrl+D bookmarks the page you are on.</p><div class=card>", STYLE, side("bookmarks"));
+    let mut html = format!("{}<title>Bookmarks</title>{}<h1>Bookmarks</h1><p style='color:#9d9d9d'>Ctrl+D bookmarks the page you are on.</p>", STYLE, side("bookmarks"));
+    html += &format!("<p><a class=btn href=\"{}\">Import from Downloads</a></p>", escape(&action("import-bookmarks")));
+    let note = library::setting("imported", "");
+    if !note.is_empty() {
+        html += &format!("<p style='color:#9d9d9d'>{}</p>", escape(&note));
+        library::set_setting("imported", "");
+    }
+    html += "<div class=card>";
     let list = library::bookmarks();
     for (url, title) in &list {
         let name = if title.is_empty() { url } else { title };

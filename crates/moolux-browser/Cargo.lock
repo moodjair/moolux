@@ -3769,6 +3769,7 @@ dependencies = [
  "keyboard-types",
  "libc",
  "moolux-desk",
+ "moolux-picture",
  "rustls",
  "servo",
  "url",

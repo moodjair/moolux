@@ -306,6 +306,7 @@
 - [x] 2026-12-17: Found while testing before release, all fixed: `tar -x` could write outside the destination; browser bundle install failed (hard links); a VM's absolute mouse was taken for a touchscreen; the installer gave no Windows warning for unmounted partitions; `tests/desktop.py` was out of date (now 78/78). `du` and `df` follow GNU.
 - [ ] NUC checks: blocked, the NUC rejects this server's SSH key since 2026-12-17 (wizard browser button, Wi-Fi form in English, RAM and boot time with the desktop).
 - [ ] **[Q-53] Browser Power Features: HTTPS-Only + DoH, Reader Mode, Password Vault, Tab Search & Page QR (`moolux-browser`)**
+  - 2026-12-17: the BLOCKED note below is outdated (the browser builds here). Added and seen in QEMU: `!g !gh !yt !w !id` in the address bar (unit-tested), **View page source** (Ctrl+U). **Do not wire the password vault or sync as they are:** `privacy.rs` hides them with a XOR stream from a weak generator, which is not encryption.
   - [x] 2026-12-17 *(seen on the NUC)* Tab search: open tabs are offered in the address bar ("Switch to tab"). Page QR: menu "QR code of this page", drawn by the browser (it runs as `nobody` and cannot open a terminal); the code was scanned from a screenshot. Also `netctl qr TEXT`. Fixed on the way: the QR encoder of `netctl wg export-qr` made unreadable codes from version 7 up. Still open: DoH, password vault.
   - **[BLOCKED 2026-12-15]** `moolux-browser` is outside the workspace (it needs Servo 0.8 on glibc, built by `scripts/build-browser.sh` in Docker, hours and many GB). Its UI code could not be compiled or run on this machine, so none of the wiring was written blind. Do it where the browser builds.
   - *(Already done in `moolux-browser/src/privacy.rs`: `upgrade_https`, encrypted-at-rest `PasswordVault`, `extract_reader_html`, `search_tabs`, and `encode_qr_url`.)*
@@ -318,11 +319,13 @@
   - Wire UI controls in `moolux-browser/src/main.rs`: lock-icon **Site Permissions** popover, automatic 15-minute idle tab suspension, LAN/SFTP Bookmark+Vault sync button, and **`Ctrl+P`** Print / `moolux print` handoff.
 
 - [ ] **[Q-55] Browser Migration & Offline Polish: Chrome/Firefox Import & Offline HTML Snapshot (`moolux-browser`)**
+  - 2026-12-17: **bookmark import** done (button on about:bookmarks, reads `bookmarks*.html` from Downloads; seen in QEMU). Open: password import (waits for a real vault), offline snapshot (Ctrl+S already saves the HTML).
   - **[BLOCKED 2026-12-15]** `moolux-browser` is outside the workspace (it needs Servo 0.8 on glibc, built by `scripts/build-browser.sh` in Docker, hours and many GB). Its UI code could not be compiled or run on this machine, so none of the wiring was written blind. Do it where the browser builds.
   - *(Already done in `moolux-browser/src/privacy.rs`: `import_netscape_bookmarks_html`, `import_passwords_csv`, and `build_offline_snapshot_html`.)*
   - Wire **Import Bookmarks/Passwords** and **Save Page Offline (`Ctrl+S`)** into `moolux-browser` menu.
 
 - [ ] **[Q-56] Browser Power Shortcuts & Clean Privacy: Search Bangs, UA Switcher, Cookie Whitelist & View Source (`moolux-browser`)**
+  - 2026-12-17: **View source** (Ctrl+U) and **Save picture of page** (Ctrl+Shift+S, PNG of the visible part in Downloads) done, seen in QEMU. Open: blocked-request log, per-site user agent and cookie list.
   - **[BLOCKED 2026-12-15]** `moolux-browser` is outside the workspace (it needs Servo 0.8 on glibc, built by `scripts/build-browser.sh` in Docker, hours and many GB). Its UI code could not be compiled or run on this machine, so none of the wiring was written blind. Do it where the browser builds.
   - *(Already done in `moolux-browser/src/privacy.rs`: `resolve_bang` (`!g`, `!gh`, `!yt`, `!w`, `!id`), `user_agent_for` (`Default`/`Chrome`/`Firefox`/`Mobile`), and `CookieWhitelist`.)*
   - Wire **`Ctrl+U`** View Source, **`Ctrl+Shift+S`** Page Screenshot, blocked-request log popover, and per-site User-Agent / Cookie Whitelist toggles into `moolux-browser`.

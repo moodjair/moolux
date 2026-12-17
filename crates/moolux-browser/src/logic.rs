@@ -95,6 +95,14 @@ pub enum Kind {
 /// What an open tab is offered as, followed by its position.
 pub const TAB: &str = "moo-tab:";
 
+/// The HTML of a page, shown as text with line numbers.
+pub fn source_page(address: &str, html: &str) -> String {
+    let escape = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    // Numbered by hand: the engine starts its own list markers at 0.
+    let lines: String = html.lines().enumerate().map(|(n, l)| format!("<div><i>{}</i>{}</div>", n + 1, escape(l))).collect();
+    format!("<title>Source of {0}</title><style>body{{background:#1e1e1e;color:#d0d0d0;font:13px monospace}}div{{white-space:pre-wrap;padding-left:5em;text-indent:-5em}}i{{display:inline-block;width:4em;margin-right:1em;text-indent:0;text-align:right;color:#777;font-style:normal}}</style>{1}", escape(address), lines)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Suggestion {
     pub kind: Kind,
@@ -339,6 +347,13 @@ mod tests {
         assert_eq!(display("https://www.example.com/"), ("example.com".into(), "".into()));
         assert_eq!(display("https://example.com/a/b?c"), ("example.com".into(), "/a/b?c".into()));
         assert_eq!(display("http://x.org/p"), ("http://x.org".into(), "/p".into()));
+    }
+
+    #[test]
+    fn page_source_is_shown_not_run() {
+        let page = source_page("http://a/?x=<y>", "<script>alert(1)</script>\n&amp;");
+        assert!(!page.contains("<script>") && page.contains("<div><i>1</i>&lt;script&gt;"));
+        assert!(page.contains("<div><i>2</i>&amp;amp;</div>") && page.contains("x=&lt;y&gt;"));
     }
 
     #[test]

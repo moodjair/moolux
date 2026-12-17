@@ -197,6 +197,52 @@ pub fn toggle_bookmark(url: &str, title: &str) {
     });
 }
 
+/// The entities a bookmarks export writes in addresses and titles.
+fn unentity(text: &str) -> String {
+    text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+/// Add what is new from `found` to `marks`, and say how many that was.
+fn merge(marks: &mut Vec<(String, String)>, found: Vec<(String, String)>) -> usize {
+    let before = marks.len();
+    let mut have: std::collections::HashSet<String> = marks.iter().map(|m| m.0.clone()).collect();
+    for (url, title) in found {
+        let url = clean(&unentity(&url));
+        if web(&url) && marks.len() < 2000 && have.insert(url.clone()) {
+            marks.push((url, clean(&unentity(&title))));
+        }
+    }
+    marks.len() - before
+}
+
+/// Take in the bookmarks files (`bookmarks*.html`, as Chrome and Firefox export them)
+/// lying in Downloads; the answer is for the bookmarks page.
+pub fn import_bookmarks() -> String {
+    let (mut files, mut added, mut unreadable) = (0, 0, 0);
+    for (name, size) in downloaded() {
+        let lower = name.to_ascii_lowercase();
+        if !(lower.contains("bookmark") && (lower.ends_with(".html") || lower.ends_with(".htm"))) || size > 8 << 20 {
+            continue;
+        }
+        match fs::read_to_string(format!("/downloads/{}", name)) {
+            Ok(html) => {
+                files += 1;
+                added += with_marks(|m| {
+                    let added = merge(m, crate::privacy::import_netscape_bookmarks_html(&html));
+                    write("bookmarks", m);
+                    added
+                });
+            }
+            Err(_) => unreadable += 1,
+        }
+    }
+    match (files, unreadable) {
+        (0, 0) => "No bookmarks*.html file in Downloads. Export one from the other browser and put it there.".into(),
+        (0, _) => "The bookmarks file in Downloads cannot be read: allow others to read it (chmod 644).".into(),
+        _ => format!("{} new bookmarks added.", added),
+    }
+}
+
 pub fn is_download(url: &Url) -> bool {
     let name = url.path().rsplit('/').next().unwrap_or("").to_ascii_lowercase();
     web(url.as_str()) && name.rsplit_once('.').is_some_and(|(_, e)| FILES.contains(&e))
@@ -225,6 +271,19 @@ mod session_tests {
     fn session_round_trips_and_ignores_junk() {
         assert_eq!(session_urls("https://a/\n\njavascript:alert(1)\nhttp://b/\n"), vec!["https://a/".to_string(), "http://b/".to_string()]);
         assert!(session_urls("").is_empty());
+    }
+
+    #[test]
+    fn imported_bookmarks_are_unescaped_and_not_doubled() {
+        let mut marks = vec![("https://a.example/".to_string(), "A".to_string())];
+        let found = vec![
+            ("https://a.example/".into(), "again".into()),
+            ("https://b.example/?x=1&amp;y=2".into(), "B &amp; co".into()),
+            ("https://b.example/?x=1&amp;y=2".into(), "twice".into()),
+            ("javascript:alert(1)".into(), "no".into()),
+        ];
+        assert_eq!(merge(&mut marks, found), 1);
+        assert_eq!(marks[1], ("https://b.example/?x=1&y=2".to_string(), "B & co".to_string()));
     }
 
     #[test]
