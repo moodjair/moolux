@@ -346,6 +346,21 @@
   - *(Done in `crates/moolux-desk/src/server/menu.rs`: 560 px wide 3-column Mint Cinnamon layout with 52 px left icon rail, 176 px categories starting with `"All Applications"`, 332 px scrollable app list with 34 px rows & 24 px icons, and wide top search bar.)*
 ---
 
+- [ ] **[REC-03] Dukungan Slot A/B untuk Instalasi Frugal / Dual-Boot (`--alongside`) (`moolux-os/src/install.rs`, `slots.rs`)**
+  - *(Assigned by Antigravity 2026-12-17)* `ARCHITECTURE.md` mencatat instalasi folder/frugal di samping Windows/Linux lain belum punya slot A/B sehingga tidak bisa memakai `moolux update` otomatis.
+  - Dukung folder `slot-a/` & `slot-b/` + GRUB env flip agar pengguna dual-boot juga mendapat OTA atomik & rollback otomatis (pertahankan `init=/init panic=10`, trial boot, dan `moolux confirm`).
+  - *Verify:* `cargo test -p moolux-os --target x86_64-unknown-linux-musl` dan `python3 tests/qemu.py install`.
+
+- [ ] **[REC-06] Remote Signed Package Repository (`moolux pkg` v2) Terintegrasi ke Software Store & Web UI (`moolux-os/src/pkg_index.rs`, `moolux-desk/src/store.rs`)**
+  - *(Assigned by Antigravity 2026-12-17)* Katalog `moolux pkg` masih di-hardcode saat kompilasi.
+  - Pindahkan ke repositori statis (`index.toml` + `index.sig` Ed25519) dengan perintah `moolux pkg update`, `upgrade`, `search`, dan hubungkan langsung ke `desk store` serta `moolux-web` agar aplikasi CLI/GUI baru bisa dirilis tanpa rebuild seluruh OS.
+  - *Verify:* `cargo test -p moolux-os -p moolux-desk -p moolux-web --target x86_64-unknown-linux-musl`.
+
+- [ ] **[REC-08] Pecah File Monolitik & Ekstrak Crate Internal `moolux-ui` (`moolux-desk`, `moolux-sh`)**
+  - *(Assigned by Antigravity 2026-12-17)* Beberapa file inti sudah sangat besar (`moolux-desk/src/server.rs`, `moolux-sh/src/shell.rs`, `moolux-desk/src/files.rs`).
+  - Ekstrak komponen bersama (`canvas`, `ui`, `theme`, `app`, widget) ke crate `moolux-ui` dan pecah file raksasa menjadi submodul terfokus untuk mempercepat kompilasi inkremental, mengurangi konflik antar-branch, dan mempermudah pembuatan aplikasi GUI native baru.
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` dan `./tests/run.sh`.
+
 - [ ] **[Q-62] NUC Field Test Round 1 (dual-boot folder install, `moolux.persist=<dev>:/subdir`): Windows Resize, Clock Font, Light Theme, Chrome Downloads, ArtCraft/PDFCraft (`moolux-desk`)**
   - *Reported from a NUC test (2026-12-15). Core OS is musl, but every add-on (Chromium, ArtCraft, VLC, Firefox, ...) already runs on a Debian glibc overlay (`apps.rs`), so glibc is NOT the cause of slowness; see the analysis in the Q-62h item.*
   - **(a) [DONE] Login/lock clock font garbled** ("16:22" looks broken: glyph scaling of the big clock in the greeter). Find the scaled-text path in `server.rs`/`canvas.rs`, render at integer scale or with a proper large face. *Verify:* a pixel test on the greeter clock, plus a screenshot on a real screen. *(Done: the clock is drawn as seven-bar digits, independent of the font; unit-tested.)*
