@@ -304,7 +304,7 @@
   - Add a Linux Mint-style **Web Apps Manager** (`desk webapp`) turning web apps (WhatsApp Web, Gmail, Meet, Teams, Notion) into standalone Start Menu & Taskbar apps (`--app=URL`).
 
 - [x] 2026-12-17: Found while testing before release, all fixed: `tar -x` could write outside the destination; browser bundle install failed (hard links); a VM's absolute mouse was taken for a touchscreen; the installer gave no Windows warning for unmounted partitions; `tests/desktop.py` was out of date (now 78/78). `du` and `df` follow GNU.
-- [ ] NUC checks: blocked, the NUC rejects this server's SSH key since 2026-12-17 (wizard browser button, Wi-Fi form in English, RAM and boot time with the desktop).
+- [ ] NUC checks (the NUC is reachable again since 2026-12-17, login as root has no password; browser items still need a hosted Chromium bundle) (wizard browser button, Wi-Fi form in English, RAM and boot time with the desktop).
 - [ ] **[Q-53] Browser Power Features: HTTPS-Only + DoH, Reader Mode, Password Vault, Tab Search & Page QR (`moolux-browser`)**
   - 2026-12-17: the BLOCKED note below is outdated (the browser builds here). Added and seen in QEMU: `!g !gh !yt !w !id` in the address bar (unit-tested), **View page source** (Ctrl+U). **Do not wire the password vault or sync as they are:** `privacy.rs` hides them with a XOR stream from a weak generator, which is not encryption.
   - [x] 2026-12-17 *(seen on the NUC)* Tab search: open tabs are offered in the address bar ("Switch to tab"). Page QR: menu "QR code of this page", drawn by the browser (it runs as `nobody` and cannot open a terminal); the code was scanned from a screenshot. Also `netctl qr TEXT`. Fixed on the way: the QR encoder of `netctl wg export-qr` made unreadable codes from version 7 up. Still open: DoH, password vault.
@@ -415,6 +415,7 @@
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` dan `./tests/run.sh`.
   - 2026-12-17: `crates/moolux-ui` extracted; `server.rs` 3646 → 1180, `files.rs` 2838 → 830, `shell.rs` 3198 → 1930 lines (moves only). Unit test counts unchanged. Still large: `impl Shell` (the executor).
 
+  - 2026-12-17: selesai: `moolux-ui` (canvas, ui, theme, app) diekstrak; server.rs, files, shell dipecah. Peringatan kompilasi moolux-sh (19) ada di applets/ dan sudah ada sebelumnya.
 - [ ] **[Q-62] NUC Field Test Round 1 (dual-boot folder install, `moolux.persist=<dev>:/subdir`): Windows Resize, Clock Font, Light Theme, Chrome Downloads, ArtCraft/PDFCraft (`moolux-desk`)**
   - *Reported from a NUC test (2026-12-15). Core OS is musl, but every add-on (Chromium, ArtCraft, VLC, Firefox, ...) already runs on a Debian glibc overlay (`apps.rs`), so glibc is NOT the cause of slowness; see the analysis in the Q-62h item.*
   - **(a) [DONE] Login/lock clock font garbled** ("16:22" looks broken: glyph scaling of the big clock in the greeter). Find the scaled-text path in `server.rs`/`canvas.rs`, render at integer scale or with a proper large face. *Verify:* a pixel test on the greeter clock, plus a screenshot on a real screen. *(Done: the clock is drawn as seven-bar digits, independent of the font; unit-tested.)*
@@ -754,7 +755,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [ ] **[REC-07] Protokol Wayland `text-input-v3` / IME & Pemolesan Virtual Keyboard untuk Laptop 2-in-1 (`moolux-desk`)**
   - **Catatan 2026-12-17 (Claude):** belum dikerjakan: `text-input-v3` + input-method perlu diuji dengan Chromium/Firefox di mesin nyata.
   - Agar benar-benar siap harian di laptop layar sentuh/2-in-1 (mis. Lenovo Gen 9) dan pengguna multibahasa, tambahkan dukungan Wayland `text-input-v3` sehingga on-screen keyboard, dead-key, dan input method bekerja mulus di Chromium, Firefox, dan VS Code—bukan hanya di aplikasi native `moolux-desk`.
-- [ ] **[REC-08] Pecah File Monolitik & Ekstrak Crate Internal `moolux-ui` (`moolux-desk`, `moolux-sh`)**
+- [x] **[REC-08] Pecah File Monolitik & Ekstrak Crate Internal `moolux-ui` (`moolux-desk`, `moolux-sh`)**
   - Beberapa file inti sudah sangat besar (`moolux-desk/src/server.rs` 3.646 baris, `moolux-sh/src/shell.rs` 3.198 baris, `moolux-desk/src/files.rs` 2.838 baris, `moolux-browser/src/main.rs` 2.095 baris). Ekstrak komponen bersama (`canvas`, `ui`, `theme`, `app`, widget) ke crate `moolux-ui` dan pecah file raksasa menjadi submodul terfokus untuk mempercepat kompilasi inkremental, mengurangi konflik antar-branch, dan mempermudah pembuatan aplikasi GUI native baru.
 - [~] **[REC-09] Fuzzing Parser Protokol & Hardening Daemon (`fuzz/`, `moolux-bt`, `moolux-wifi`, `moolux-desk::rfb`, `moolux-sshd`)**
   - **2026-12-17 (Claude):** tes input rusak (`crates/mangle.rs`, deterministik) untuk parser L2CAP/ATT/AVDTP/SDP/mgmt/uhid/EIR, Wi-Fi (IE, nl80211, SAE, WPA, EAP), DHCP/DHCPv6/DNS/mDNS, IPP, VNC, SFTP (request baca saja), dan parser shell; tidak ada panic ditemukan. Belum: fuzzing berbasis coverage (`cargo-fuzz`), WPA3 SAE H2E.
