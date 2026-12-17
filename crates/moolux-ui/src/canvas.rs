@@ -40,6 +40,29 @@ pub struct Canvas<'a> {
 }
 
 impl Canvas<'_> {
+    /// What is in a rectangle (cut to the canvas), row after row.
+    pub fn copy_rect(&self, x: i32, y: i32, w: i32, h: i32) -> Vec<u32> {
+        let (x0, x1, y0, y1) = (x.max(0), (x + w).min(self.w), y.max(0), (y + h).min(self.h));
+        let mut out = Vec::with_capacity(((x1 - x0).max(0) * (y1 - y0).max(0)) as usize);
+        for row in y0..y1 {
+            out.extend_from_slice(&self.px[(row * self.w + x0) as usize..(row * self.w + x1.max(x0)) as usize]);
+        }
+        out
+    }
+
+    /// What `copy_rect` took, shown through what has been drawn since: `alpha` (0 to 255) of
+    /// the new picture over the old, for fading something in.
+    pub fn fade_rect(&mut self, x: i32, y: i32, w: i32, h: i32, before: &[u32], alpha: u32) {
+        let (x0, x1, y0, y1) = (x.max(0), (x + w).min(self.w), y.max(0), (y + h).min(self.h));
+        let width = (x1 - x0).max(0) as usize;
+        for (n, row) in (y0..y1).enumerate() {
+            let at = (row * self.w + x0) as usize;
+            for (px, old) in self.px[at..at + width].iter_mut().zip(&before[n * width..(n + 1) * width]) {
+                *px = mix(*old, *px, alpha.min(255));
+            }
+        }
+    }
+
     pub fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, colour: u32) {
         let colour = crate::theme::map(colour);
         let (x0, x1) = (x.clamp(0, self.w), (x + w).clamp(0, self.w));
@@ -467,6 +490,24 @@ fn box_sides(c: char) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_rectangle_fades_in_over_what_was_there() {
+        let mut px = vec![0x000000u32; 6 * 4];
+        let mut c = Canvas { px: &mut px, w: 6, h: 4 };
+        let before = c.copy_rect(1, 1, 3, 2);
+        assert_eq!(before.len(), 6);
+        c.fill(1, 1, 3, 2, 0xffffff);
+        c.fade_rect(1, 1, 3, 2, &before, 0);
+        assert_eq!(c.px[7], 0x000000);
+        c.fill(1, 1, 3, 2, 0xffffff);
+        c.fade_rect(1, 1, 3, 2, &before, 255);
+        assert_eq!((c.px[7], c.px[0]), (0xffffff, 0));
+        // Cut at the edge of the canvas: nothing outside is touched or read.
+        let part = c.copy_rect(4, 3, 5, 5);
+        assert_eq!(part.len(), 2);
+        c.fade_rect(4, 3, 5, 5, &part, 128);
+    }
+
     use super::*;
 
     #[test]

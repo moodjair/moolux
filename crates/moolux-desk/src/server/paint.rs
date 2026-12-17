@@ -228,7 +228,15 @@ impl State {
         self.draw_overview(c);
         self.draw_osk(c);
         if self.menu {
-            self.draw_menu(c);
+            match self.menu_alpha() {
+                Some(alpha) => {
+                    let a = self.menu_area();
+                    let before = c.copy_rect(a.x, a.y, a.w, a.h);
+                    self.draw_menu(c);
+                    c.fade_rect(a.x, a.y, a.w, a.h, &before, alpha);
+                }
+                None => self.draw_menu(c),
+            }
         }
         if let Some(p) = self.popup {
             self.draw_popup(c, p);

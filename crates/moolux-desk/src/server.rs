@@ -331,6 +331,8 @@ struct State {
     blink: Instant,
     /// A finger or button is dragging the volume slider; when the level was last sent.
     sliding: bool,
+    /// When the start menu opened, while it fades in (none with `animations=off`).
+    menu_since: Option<Instant>,
     slid: Instant,
     /// The screen is locked: the greeter is shown over a session that goes on.
     screen_locked: bool,
@@ -525,6 +527,7 @@ impl State {
         let wait = if self.fade.is_some() { wait.min(16) } else if self.starting.is_some() { wait.min(120) } else { wait };
         let wait = if self.recording.is_some() { wait.min(100) } else { wait };
         let wait = self.resize_wait().map_or(wait, |t| t.min(wait));
+        let wait = if self.menu_fading() { wait.min(16) } else { wait };
         let wait = if self.frames_due { wait.min(FRAME.saturating_sub(self.framed.elapsed()).as_millis() as i32 + 1) } else { wait };
         let wait = match self.osd {
             Some((_, since)) => wait.min(OSD_TIME.saturating_sub(since.elapsed()).as_millis() as i32 + 10),
@@ -839,6 +842,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         leaving: Default::default(),
         blink: Instant::now(),
         sliding: false,
+        menu_since: None,
         slid: Instant::now(),
         screen_locked: false,
         last_input: Instant::now(),
@@ -1097,7 +1101,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             state.dirty = true;
         }
         state.record_tick(&back);
-        state.dirty |= state.fade.is_some() || state.starting.is_some();
+        state.dirty |= state.fade.is_some() || state.starting.is_some() || state.menu_fading();
         let drew = state.dirty;
         if state.dirty {
             state.dirty = false;
