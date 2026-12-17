@@ -352,10 +352,11 @@
   - *Verify:* `cargo test -p moolux-os --target x86_64-unknown-linux-musl` dan `python3 tests/qemu.py install`.
   - 2026-12-17: `moolux frugal setup` (ext4 only), QEMU group `frugal` 15/15. Not tried on a real dual-boot machine.
 
-- [ ] **[REC-06] Remote Signed Package Repository (`moolux pkg` v2) Terintegrasi ke Software Store & Web UI (`moolux-os/src/pkg_index.rs`, `moolux-desk/src/store.rs`)**
+- [x] **[REC-06] Remote Signed Package Repository (`moolux pkg` v2) Terintegrasi ke Software Store & Web UI (`moolux-os/src/pkg_index.rs`, `moolux-desk/src/store.rs`)**
   - *(Assigned by Antigravity 2026-12-17)* Katalog `moolux pkg` masih di-hardcode saat kompilasi.
   - Pindahkan ke repositori statis (`index.toml` + `index.sig` Ed25519) dengan perintah `moolux pkg update`, `upgrade`, `search`, dan hubungkan langsung ke `desk store` serta `moolux-web` agar aplikasi CLI/GUI baru bisa dirilis tanpa rebuild seluruh OS.
   - *Verify:* `cargo test -p moolux-os -p moolux-desk -p moolux-web --target x86_64-unknown-linux-musl`.
+  - 2026-12-17: the signed downloadable list, `check`/`update` and the store (with search box) already existed; added `pkg search`/`upgrade` and the programs in MooLux Web. The list format stays `pkg.list`+`.sig` (no `index.toml`): changing it would cut off installed systems.
 
 - [ ] **[REC-08] Pecah File Monolitik & Ekstrak Crate Internal `moolux-ui` (`moolux-desk`, `moolux-sh`)**
   - *(Assigned by Antigravity 2026-12-17)* Beberapa file inti sudah sangat besar (`moolux-desk/src/server.rs`, `moolux-sh/src/shell.rs`, `moolux-desk/src/files.rs`).

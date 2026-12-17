@@ -14,11 +14,12 @@ include!("pkg_index.rs");
 
 const USAGE: &str = "usage:
   moolux pkg list                    what can be installed, and what is
+  moolux pkg search WORD...          programs whose name or description has every word
   moolux pkg install NAME...         download, check and install into /data/bin
   moolux pkg remove NAME...
   moolux pkg info NAME
   moolux pkg check                   fetch the newest signed list; what has a newer version
-  moolux pkg update [NAME...]        check, then upgrade what is installed
+  moolux pkg update [NAME...]        check, then upgrade what is installed (also: upgrade)
 Your own entries go in /etc/pkg.list, one per line:
   NAME VERSION SHA256 FILE-IN-ARCHIVE URL  description";
 
@@ -154,6 +155,12 @@ fn entries() -> Vec<Entry> {
     all
 }
 
+/// Every word is in the name or the description.
+fn matches(e: &Entry, words: &[String]) -> bool {
+    let text = format!("{} {}", e.name, e.about).to_lowercase();
+    words.iter().all(|w| text.contains(&w.to_lowercase()))
+}
+
 fn root() -> PathBuf {
     PathBuf::from(std::env::var("MOOLUX_PKG_DIR").unwrap_or_else(|_| "/data".into()))
 }
@@ -287,10 +294,13 @@ fn find<'a>(all: &'a [Entry], name: &str) -> Result<&'a Entry, String> {
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let all = entries();
-    match args.first().map(String::as_str) {
-        Some("list") | None => {
+    match args.first().map(String::as_str).or(Some("list")) {
+        Some(verb @ ("list" | "search")) => {
+            if verb == "search" && args.len() < 2 {
+                return Err(USAGE.into());
+            }
             println!("{:<10} {:<9} {:<4} ABOUT", "NAME", "VERSION", "HAVE");
-            for e in &all {
+            for e in all.iter().filter(|e| matches(e, args.get(1..).unwrap_or_default())) {
                 let have = match installed(&e.name) {
                     Some(v) if v == e.version => "yes",
                     Some(_) => "old",
@@ -330,7 +340,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             println!("{} update(s)", old.len());
             Ok(())
         }
-        Some("update") => {
+        Some("update" | "upgrade") => {
             refresh()?;
             let all = entries();
             let mut failed = Vec::new();
@@ -382,6 +392,14 @@ mod tests {
         assert!(parse_line("rg 1.0 short rg https://x").is_none());
         assert!(parse_line(&format!("../x 1 {} x https://x", sha)).is_none());
         assert!(INDEX.lines().filter_map(parse_line).count() >= 8, "the built-in index must parse");
+    }
+
+    #[test]
+    fn search_takes_every_word() {
+        let e = parse_line(&format!("rg 1.0 {} rg https://x.example/rg.tar.gz Search text in files", "a".repeat(64))).unwrap();
+        let words = |w: &str| w.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(matches(&e, &words("TEXT rg")) && matches(&e, &[]));
+        assert!(!matches(&e, &words("text video")));
     }
 
     #[test]
