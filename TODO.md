@@ -395,8 +395,6 @@
   - Advertise `wl_seat::Capability::Touch` and implement `wl_touch` (`down`, `up`, `motion`, `frame`, `cancel`) so Wayland clients (Chrome, PDFCraft, etc.) receive direct multi-touch/drawing coordinates without warping the mouse pointer or hijacking vertical strokes into scroll. For clients without `wl_touch` or when using a stylus (`BTN_TOOL_PEN`), forward direct pointer drag without `Gesture::Scroll` interception.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[REC-03] Dukungan Slot A/B untuk Instalasi Frugal / Dual-Boot (`--alongside`) (`moolux-os/src/install.rs`, `slots.rs`)**
-
 - [x] **[REC-03] Dukungan Slot A/B untuk Instalasi Frugal / Dual-Boot (`--alongside`) (`moolux-os/src/install.rs`, `slots.rs`)**
   - *(Assigned by Antigravity 2026-12-17)* `ARCHITECTURE.md` mencatat instalasi folder/frugal di samping Windows/Linux lain belum punya slot A/B sehingga tidak bisa memakai `moolux update` otomatis.
   - Dukung folder `slot-a/` & `slot-b/` + GRUB env flip agar pengguna dual-boot juga mendapat OTA atomik & rollback otomatis (pertahankan `init=/init panic=10`, trial boot, dan `moolux confirm`).
@@ -742,8 +740,9 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [~] **[REC-02] Split/Delta OTA Update, HTTP Resume & Multi-Key Rotation (`moolux-os/src/updater.rs`)**
   - 2026-12-17: **resume** (HTTP `Range`, part kept on the data disk) and **several public keys** done, unit-tested against a server that cuts the connection. Open: splitting the bundle into userspace and kernel/firmware (changes the bundle format; old systems would need both kinds for a while).
   - Saat ini setiap `moolux update apply` mengunduh bundle penuh ~151 MiB dan hanya memercayai 1 kunci publik di `/usr/lib/moolux/update.pub`. Tambahkan dukungan daftar beberapa kunci publik (rotasi kunci aman tanpa memutus mesin lama), resume unduhan (`HTTP Range`) untuk Wi-Fi lambat/putus-nyambung, serta pemisahan bundle userspace (~15 MiB) vs kernel/firmware (~135 MiB) agar update harian sangat ringan.
-- [ ] **[REC-03] Dukungan Slot A/B untuk Instalasi Frugal / Dual-Boot (`--alongside`) (`moolux-os/src/install.rs`, `slots.rs`)**
+- [x] **[REC-03] Dukungan Slot A/B untuk Instalasi Frugal / Dual-Boot (`--alongside`) (`moolux-os/src/install.rs`, `slots.rs`)**
   - `ARCHITECTURE.md` mencatat instalasi folder/frugal di samping Windows/Linux lain belum punya slot A/B sehingga tidak bisa memakai `moolux update` otomatis. Karena mayoritas pengguna baru di laptop akan mencoba mode dual-boot lebih dulu, dukung folder `slot-a/` & `slot-b/` + GRUB env flip agar pengguna dual-boot juga mendapat OTA atomik & rollback otomatis.
+  - 2026-12-18: sudah ada sebagai `moolux frugal setup` (lihat entri REC-03 yang sudah `[x]`). NUC uji masih dipasang manual (`moolux.persist=` tanpa slot, GRUB Ubuntu dengan satu entri 40_custom); `moolux update` menolaknya. Diperbarui dengan percobaan sekali boot lewat `grubenv next_entry` (lihat catatan NUC). Mengubahnya ke `moolux frugal setup` menyentuh GRUB Ubuntu, jadi menunggu izin.
 - [ ] **[REC-04] Akselerasi Hardware DRM Overlay Plane / Zero-Copy DMABUF di Compositor (`moolux-desk/src/output.rs`, `server.rs`)**
   - **Catatan 2026-12-17 (Claude):** belum dikerjakan: DRM overlay/zero-copy hanya bisa dibuktikan di hardware nyata.
   - Compositor saat ini masih software compositing penuh lewat DRM dumb buffer dan menyalin `linux-dmabuf` lewat CPU RAM. Implementasikan secara bertahap DRM hardware overlay plane (minimal untuk jendela fullscreen video/browser/Meet) atau zero-copy DMABUF agar konsumsi CPU & baterai laptop turun tajam saat menonton video atau memakai layar 4K/HiDPI.
