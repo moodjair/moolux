@@ -207,7 +207,7 @@ impl State {
     }
 
     pub(super) fn tasks_left(&self) -> i32 {
-        BUTTON_W + 8 + QUICK.len() as i32 * QUICK_W + 6
+        BUTTON_W + 8 + self.pins.list.len() as i32 * QUICK_W + 6
     }
 
     /// The active window's button puts it away; any other brings it up.

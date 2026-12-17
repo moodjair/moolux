@@ -184,6 +184,12 @@ impl State {
                 }
                 return;
             }
+            // A shortcut's right button: move or remove it.
+            let k = (x - BUTTON_W - 8).div_euclid(QUICK_W);
+            if code == 0x111 && !self.is_modern() && self.on_bar(y) && x < self.tasks_left() && k >= 0 && (k as usize) < self.pins.list.len() && self.fullscreen().is_none() {
+                self.open_pin_menu(pins::Target::Panel(k as usize), x, self.bar_top());
+                return;
+            }
             // The speaker's right button: quick settings.
             let w = self.screen.0;
             if code == 0x111 && self.on_bar(y) && x >= w - self.link_w() - SOUND_W - 6 && x < w - self.link_w() - 6 && self.fullscreen().is_none() {
@@ -197,7 +203,7 @@ impl State {
         }
         if self.menu {
             if self.on_menu(x, y) {
-                return self.menu_click(x, y);
+                return if code == 0x111 { self.menu_context(x, y) } else { self.menu_click(x, y) };
             }
             self.menu = false;
             if x < self.start_w() && self.on_bar(y) {
@@ -262,8 +268,8 @@ impl State {
                 }
                 if x < self.tasks_left() {
                     let k = (x - BUTTON_W - 8) / QUICK_W;
-                    if let Some(q) = QUICK.get(k as usize) {
-                        self.launch(&[q.0]);
+                    if let Some(args) = self.pins.list.get(k as usize).cloned() {
+                        self.launch(&args.iter().map(String::as_str).collect::<Vec<_>>());
                     }
                     return;
                 }

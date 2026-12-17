@@ -19,7 +19,9 @@ impl State {
                 // The brightness the user chose last time; the night light follows their settings.
                 let brightness = setting(Some(&s.user.home), "brightness=").and_then(|v| v.trim().parse().ok());
                 let layout = setting(Some(&s.user.home), "layout=").unwrap_or_default();
+                let pinned = setting(Some(&s.user.home), "pinned=");
                 self.session = Some(s);
+                self.load_pins(pinned);
                 self.set_layout(&layout);
                 if let Some(percent) = brightness {
                     self.set_brightness(percent, false);

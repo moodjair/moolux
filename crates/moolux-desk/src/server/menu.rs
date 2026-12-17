@@ -71,13 +71,13 @@ pub const MENU: [(&str, &str, &[&str]); 28] = [
 pub struct Entry {
     pub label: String,
     group: &'static str,
-    args: Vec<String>,
+    pub(super) args: Vec<String>,
 }
 
 /// What an open menu holds.
 #[derive(Default)]
 pub struct Menu {
-    entries: Vec<Entry>,
+    pub(super) entries: Vec<Entry>,
     /// The group shown, the entry the keys are on, and the page of a long list.
     group: &'static str,
     chosen: usize,
@@ -95,7 +95,7 @@ struct Layout {
     top: i32,
 }
 
-fn icon(args: &[String]) -> &str {
+pub(super) fn icon(args: &[String]) -> &str {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {
         ["term", "top"] => "tasks",
@@ -225,6 +225,30 @@ impl State {
     fn special(&mut self, label: &str) {
         if let Some(e) = self.start_menu.entries.iter().find(|e| e.label == label).cloned() {
             self.start(&e);
+        }
+    }
+
+    /// The program of the list at a point of the classic menu.
+    fn menu_entry_at(&self, x: i32, y: i32) -> Option<Entry> {
+        let l = self.menu_layout();
+        if x < RAIL_W + CAT_W || y < l.top {
+            return None;
+        }
+        let row = ((y - l.top) / ROW_H) as usize;
+        let top = self.start_menu.page.min(l.list.len().saturating_sub(l.page_size));
+        l.list.get(top + row).filter(|_| row < l.page_size).cloned()
+    }
+
+    /// The right button on a program of the menu: pin it, or put it on the desktop.
+    pub(super) fn menu_context(&mut self, x: i32, y: i32) {
+        let found = if self.is_modern() {
+            self.grid_at(x, y).and_then(|i| self.grid_list().get(i).cloned())
+        } else {
+            self.menu_entry_at(x, y)
+        };
+        let Some(found) = found else { return };
+        if let Some(i) = self.start_menu.entries.iter().position(|e| e.label == found.label) {
+            self.open_pin_menu(super::pins::Target::Entry(i), x, y);
         }
     }
 

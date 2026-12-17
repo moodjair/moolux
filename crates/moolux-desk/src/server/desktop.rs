@@ -22,7 +22,7 @@ pub enum Onto {
 
 pub struct Item {
     pub label: String,
-    pub kind: &'static str,
+    pub kind: String,
     /// The application and argument a double click starts.
     pub open: Vec<String>,
     pub onto: Option<Onto>,
@@ -64,11 +64,16 @@ impl State {
                 "Editor" => Some(Onto::Editor),
                 _ => None,
             };
-            out.push(Item { label: label.to_string(), kind, open: args.iter().map(|a| a.to_string()).collect(), onto });
+            out.push(Item { label: label.to_string(), kind: kind.to_string(), open: args.iter().map(|a| a.to_string()).collect(), onto });
         }
         let Some(dir) = home.map(|h| h.join("Desktop")) else { return out };
         for (name, folder) in &self.desktop_files {
             let path = dir.join(name);
+            // A shortcut to a program: only its name is looked at, never what is in it.
+            if let Some((label, args)) = name.strip_suffix(".desktop").and_then(|n| self.pins.programs.iter().find(|p| p.0 == n)) {
+                out.push(Item { label: ui::clip(label, (ICON_W / crate::canvas::glyph_w().max(1)) as usize), kind: super::pins::icon(args).to_string(), open: args.clone(), onto: None });
+                continue;
+            }
             let app = if *folder { "files" } else { crate::files::program_for(name) };
             let kind = match app {
                 "files" => "folder",
@@ -77,7 +82,7 @@ impl State {
             };
             out.push(Item {
                 label: ui::clip(name, (ICON_W / crate::canvas::glyph_w().max(1)) as usize),
-                kind,
+                kind: kind.to_string(),
                 open: vec![app.to_string(), path.to_string_lossy().into_owned()],
                 onto: folder.then(|| Onto::Folder(path)),
             });
@@ -110,6 +115,11 @@ impl State {
         let found = self.session.as_ref().map_or_else(Vec::new, |s| scan(&s.user.home, s.user.uid));
         if found != self.desktop_files {
             (self.desktop_files, self.clicked_icon, self.dirty) = (found, None, true);
+            let shortcuts = self.desktop_files.iter().any(|f| f.0.ends_with(".desktop"));
+            self.pins.programs = match &self.session {
+                Some(s) if shortcuts => super::menu::programs(&s.user.home),
+                _ => Vec::new(),
+            };
         }
     }
 }

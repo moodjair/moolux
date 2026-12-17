@@ -20,7 +20,7 @@ use wayland_server::backend::ClientId;
 use wayland_server::protocol::wl_surface;
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
-use super::{State, BUTTON_W, QUICK, QUICK_W};
+use super::{State, BUTTON_W, QUICK_W};
 #[cfg(test)]
 use super::PANEL_H;
 use crate::canvas::{Canvas, GLYPH_H};
@@ -576,7 +576,7 @@ impl State {
         };
         // The panel's keyboard icon stays marked while the keyboard is up.
         if !self.greeting() && !self.is_modern() {
-            if let Some(k) = QUICK.iter().position(|q| q.0 == "osk") {
+            if let Some(k) = self.pins.list.iter().position(|p| p == &["osk"]) {
                 let x = BUTTON_W + 8 + k as i32 * QUICK_W;
                 c.fill(x + 4, self.screen.1 - 6, QUICK_W - 12, 2, ui::ACCENT);
             }

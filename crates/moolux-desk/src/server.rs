@@ -46,6 +46,8 @@ mod activation;
 mod proto;
 pub(crate) mod remote;
 mod shell;
+mod pins;
+pub use pins::add_shortcut;
 mod touch;
 mod switcher;
 mod tips;
@@ -100,6 +102,8 @@ enum Popup {
     Network,
     /// Where the right click was.
     Desktop(i32, i32),
+    /// The menu of a shortcut or of a start menu entry, and where it was asked for.
+    Pin(pins::Target, i32, i32),
     /// The notifications kept: `State::history`, from `State::notes_top`.
     Notes,
     /// The clipboard history (Super+V).
@@ -264,6 +268,9 @@ struct State {
     serial: u32,
     started: Instant,
     children: Vec<Child>,
+    pins: pins::Pins,
+    /// To ask who is at the other end of a window.
+    display: DisplayHandle,
     next_place: i32,
     last_title: Option<Instant>,
     clock: String,
@@ -789,6 +796,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         serial: 0,
         started: Instant::now(),
         children: Vec::new(),
+        pins: Default::default(),
+        display: dh.clone(),
         next_place: 0,
         last_title: None,
         clock: String::new(),

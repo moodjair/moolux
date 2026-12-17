@@ -73,6 +73,8 @@ fn run() -> Result<(), String> {
         Some("save-png") => screenshot::save(&args[1..]),
         Some("wallpaper") => wallpaper::helper(&args[1..]),
         Some("drop-files") => files::drop_helper(&args[1..]),
+        Some("save-pins") => settings::save_setting("pinned", args.get(1).map_or("", String::as_str)),
+        Some("add-shortcut") => server::add_shortcut(&args[1..]),
         Some("network") => app::run(&mut network::Network::new()),
         Some("store") => app::run(&mut store::Store::new()),
         Some("play") => app::run(&mut play::Player::new(args.get(1).map(String::as_str))),

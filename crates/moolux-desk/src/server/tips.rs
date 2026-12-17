@@ -97,7 +97,7 @@ impl State {
         if x < self.tasks_left() {
             let k = (x - BUTTON_W - 8) / QUICK_W;
             let from = BUTTON_W + 8 + k * QUICK_W;
-            let (app, _) = super::QUICK.get(k as usize)?;
+            let app = self.pins.list.get(k as usize)?.first()?;
             return Some((area(from, from + QUICK_W), app_name(app).into()));
         }
         let k = (x - self.tasks_left()) / self.task_width().max(1);

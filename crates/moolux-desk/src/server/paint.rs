@@ -33,7 +33,7 @@ impl State {
         }
         for (k, item) in items.iter().enumerate() {
             let (x, y) = self.icon_place(k);
-            let (label, kind) = (item.label.as_str(), item.kind);
+            let (label, kind) = (item.label.as_str(), item.kind.as_str());
             if self.clicked_icon.is_some_and(|(j, _)| j == k) {
                 c.round(x + 4, y, ICON_W - 8, ICON_H - 6, 6, 0x4a5a40);
             }
@@ -114,12 +114,12 @@ impl State {
         } else {
             ui::icon(c, "moolux", 8, bar + (PANEL_H - 28) / 2, 28);
             c.text(40, top + 9, "Menu", 0xdadada);
-            for (k, (_, kind)) in QUICK.iter().enumerate() {
+            for (k, args) in self.pins.list.iter().enumerate() {
                 let x = BUTTON_W + 8 + k as i32 * QUICK_W;
                 if self.pointer.1 >= top && self.pointer.0 >= x && self.pointer.0 < x + QUICK_W - 4 {
                     c.round(x, bar + 4, QUICK_W - 4, PANEL_H - 8, 4, 0x474747);
                 }
-                ui::icon(c, kind, x + 5, top + 7, 20);
+                ui::icon(c, pins::icon(args), x + 5, top + 7, 20);
             }
             let task = self.task_width();
             for (k, i) in self.tasks().into_iter().enumerate() {
@@ -305,6 +305,14 @@ impl State {
             Popup::Network => self.draw_network(c, r),
             Popup::Notes => self.draw_history(c, r),
             Popup::Clips => self.draw_clips(c, r),
+            Popup::Pin(target, ..) => {
+                c.round(r.x, r.y, r.w, r.h, 6, ui::BACK);
+                for (i, label) in self.pin_items(target).into_iter().enumerate() {
+                    let row = ui::Rect { x: r.x + 4, y: r.y + 4 + i as i32 * ITEM_H, w: r.w - 8, h: ITEM_H };
+                    c.text(row.x + 10, row.y + (ITEM_H - 16) / 2, label, ui::TEXT);
+                    ui::spot(row, ui::Cursor::Hand);
+                }
+            }
             Popup::Task(id, _) => self.draw_task_menu(c, id, r),
             Popup::Quick(level, muted) => self.draw_quick(c, (level, muted), r),
             Popup::Search => self.draw_search(c, r),

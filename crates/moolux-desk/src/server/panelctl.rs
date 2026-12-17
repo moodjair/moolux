@@ -42,6 +42,10 @@ impl State {
                 ui::Rect { x: (w - NOTE_W - 6).max(0), y: (top - h - 6).max(0), w: NOTE_W.min(w), h }
             }
             Popup::Clips => return self.clips_rect(),
+            Popup::Pin(target, x, y) => {
+                let (mw, mh) = (220, self.pin_items(target).len() as i32 * ITEM_H + 8);
+                return ui::Rect { x: x.min(w - mw - 2).max(0), y: (y - mh - 2).max(0), w: mw, h: mh };
+            }
             Popup::Task(_, x) => return self.task_menu_rect(x),
             Popup::Quick(..) => return self.quick_rect(),
             Popup::Search => return self.search_rect(),
@@ -157,6 +161,10 @@ impl State {
                 }
             }
             Popup::Clips => self.clips_click(x, y),
+            Popup::Pin(target, ..) => {
+                self.popup = None;
+                self.pin_click(target, ((y - r.y - 4).max(0) / ITEM_H) as usize);
+            }
             Popup::Task(id, _) => self.task_menu_click(id, r, y),
             Popup::Quick(..) => self.quick_click(p, x, y),
             Popup::Search => self.search_click(r, y),
@@ -339,7 +347,13 @@ impl State {
             self.dirty = true;
         }
         match session.launch(args) {
-            Ok(child) => self.children.push(child),
+            Ok(child) => {
+                if self.pins.launched.len() == 64 {
+                    self.pins.launched.remove(0);
+                }
+                self.pins.launched.push((child.id(), args.iter().map(|a| a.to_string()).collect()));
+                self.children.push(child);
+            }
             Err(e) => self.notify(format!("cannot start {}: {}", args[0], e)),
         }
     }
