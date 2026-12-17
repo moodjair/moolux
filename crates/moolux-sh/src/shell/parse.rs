@@ -443,3 +443,22 @@ pub(super) fn split_assign(w: &Word) -> Option<(String, Word)> {
     val.extend(w.iter().skip(1).cloned());
     Some((name.to_string(), val))
 }
+
+#[cfg(test)]
+#[path = "../../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        let seeds: &[&[u8]] = &[b"for i in $(seq 1 3); do echo \"${i:-x}\" | cat >> f 2>&1; done", b"case $x in a|b) f() { :; };; *) if [ -n \"$((1+2))\" ]; then (cd /; ls) & fi;; esac\ncat <<EOF\nx\nEOF\n"];
+        for b in super::mangle::inputs(seeds) {
+            if let Ok(toks) = lex(&String::from_utf8_lossy(&b)) {
+                let _ = Parser { toks, i: 0 }.parse_program();
+            }
+        }
+    }
+}

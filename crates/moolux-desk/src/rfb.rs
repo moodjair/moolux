@@ -972,3 +972,19 @@ mod tests {
         assert_eq!(out, [0x33, 0x22, 0x11]);
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[b"RFB 003.008\n", &[32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]]) {
+            let _ = (parse_version(&b), PixelFormat::parse(&b));
+        }
+    }
+}

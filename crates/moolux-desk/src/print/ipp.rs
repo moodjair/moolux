@@ -521,3 +521,19 @@ mod tests {
         assert!(Message::decode(&nested(100_000)).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "../../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[&[2, 0, 0, 0, 0, 0, 0, 1, 1, 0x47, 0, 1, b'a', 0, 1, b'b', 0x34, 0, 1, b'c', 0, 0, 0x4a, 0, 0, 0, 1, b'm', 0x21, 0, 0, 0, 4, 0, 0, 0, 1, 0x37, 0, 0, 0, 0, 3]]) {
+            let _ = Message::decode(&b);
+        }
+    }
+}

@@ -875,3 +875,25 @@ pub mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        let mut server = Server::new(Box::new(|_| {}));
+        let stat: &[u8] = &[STAT, 0, 0, 0, 1, 0, 0, 0, 4, b'/', b'x', b'y', b'z'];
+        let read: &[u8] = &[READ, 0, 0, 0, 2, 0, 0, 0, 1, b'0', 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff];
+        for b in super::mangle::inputs(&[&[INIT, 0, 0, 0, 3], stat, read]) {
+            // Only requests that change nothing on the disk the tests run on.
+            if b.first().is_some_and(|k| [INIT, CLOSE, READ, LSTAT, FSTAT, OPENDIR, READDIR, REALPATH, STAT, READLINK].contains(k)) {
+                let _ = server.process(&b);
+            }
+        }
+    }
+}

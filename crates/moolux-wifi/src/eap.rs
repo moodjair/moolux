@@ -492,3 +492,26 @@ mod tests {
         assert!(s.handle(&[SUCCESS, 1, 0, 4]).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        let new = || Session::new(Credentials { identity: "a@b".into(), anonymous: "b".into(), nt_hash: nt_hash("x"), trust: Trust::Pinned([0; 32]) }).unwrap();
+        // Identity request, the start of TTLS, a TLS record, success.
+        let seeds: &[&[u8]] = &[&[1, 1, 0, 5, 1], &[1, 2, 0, 6, 21, 0x20], &[1, 3, 0, 16, 21, 0x80, 0, 0, 0, 6, 22, 3, 3, 0, 1, 0], &[3, 3, 0, 4]];
+        let mut session = new();
+        for (k, b) in super::mangle::inputs(seeds).into_iter().step_by(7).enumerate() {
+            if k % 50 == 0 {
+                session = new();
+            }
+            let _ = session.handle(&b);
+        }
+    }
+}

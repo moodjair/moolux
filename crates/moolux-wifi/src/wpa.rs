@@ -443,3 +443,21 @@ mod tests {
         run(Akm::PskSha256);
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        let mut seed = vec![2, 3, 0, 95, 2, 0, 0x8a, 0, 16];
+        seed.extend([0u8; 90]);
+        for b in super::mangle::inputs(&[&seed]) {
+            let _ = parse(&b);
+        }
+    }
+}

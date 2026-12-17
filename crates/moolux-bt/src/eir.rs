@@ -147,3 +147,19 @@ mod tests {
         assert_eq!(parse(&[4, 0x09, b'a', b'\n', b'b']).name.as_deref(), Some("a b"));
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[&[2, 1, 6, 5, 9, b'a', b'b', b'c', b'd', 3, 3, 0x12, 0x18]]) {
+            let _ = parse(&b);
+        }
+    }
+}

@@ -693,3 +693,19 @@ mod tests {
         assert_eq!(c.missing().len(), 2);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[&[0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0, 4, b'_', b'i', b'p', b'p', 0, 0, 12, 0, 1, 0, 0, 0, 60, 0, 4, 1, b'p', 0xc0, 12]]) {
+            let _ = parse(&b);
+        }
+    }
+}

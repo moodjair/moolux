@@ -770,3 +770,19 @@ mod tests {
         assert!(!Mgmt::failed_with(&e, 0x12));
     }
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[&[6, 0, 0, 0, 2, 0, 0, 0], &[9, 0, 0, 0, 30, 0, 1, 1, 2, 3, 4, 5, 6, 1, 1]]) {
+            let _ = (decode(&b), LinkKey::decode(&b), Ltk::decode(&b), Irk::decode(&b), Info::decode(&b));
+        }
+    }
+}

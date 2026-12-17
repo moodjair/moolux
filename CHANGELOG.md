@@ -11,6 +11,7 @@ All notable changes to **MooLux OS** are documented in this file.
 - Text editor: word wrap, replace (Ctrl+H), go to line (Ctrl+G; find-next moved to F3), auto-indent, line count and unsaved mark in the status bar.
 - Touch screens: programs that listen for touches (Chromium and others) get the finger itself (`wl_touch`), so drawing and signing work; a stylus is no longer read as a swipe.
 - Chrome and Chromium: the Save and Open dialogs show the user’s own home, follow the light or dark theme, and remember their size.
+- Every parser of network, Bluetooth and Wi-Fi input is fed damaged packets in its tests.
 - Pin programs to the taskbar, reorder and unpin them, and put shortcuts on the desktop (right-click).
 - Taller classic taskbar with the MooLux mark on the menu button; Lock, Log out, Restart and Power off have their own shapes and colours and are named on hover; add-on programs may use the graphics card.
 - Crash records in `/var/log/crash/`, included by `moolux diag`.

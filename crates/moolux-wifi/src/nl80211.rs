@@ -411,3 +411,19 @@ pub fn parse_mac(text: &str) -> Option<[u8; 6]> {
     }
     parts.next().is_none().then_some(out)
 }
+
+#[cfg(test)]
+#[path = "../../mangle.rs"]
+mod mangle;
+
+#[cfg(test)]
+mod broken {
+    use super::*;
+
+    #[test]
+    fn broken_input_does_not_panic() {
+        for b in super::mangle::inputs(&[&[10, 0, 1, 0, 1, 2, 3, 4, 5, 6, 0, 0, 10, 0, 6, 0, 0, 4, b'w', b'i', b'f', b'i', 0, 0, 8, 0, 2, 0, 0x6c, 9, 0, 0]]) {
+            let _ = parse_bss(&b);
+        }
+    }
+}
