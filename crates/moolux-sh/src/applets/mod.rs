@@ -20,6 +20,7 @@ mod text;
 mod longopts;
 mod datecmd;
 mod diffcmd;
+mod du;
 mod find;
 mod fsops;
 mod grep;
