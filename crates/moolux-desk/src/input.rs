@@ -68,6 +68,65 @@ pub struct Device {
     pen: bool,
     /// A touch that began while a stylus was near, ignored until it ends.
     palm: bool,
+    /// Pending relative mouse delta in the current EV_SYN report.
+    rel: (i32, i32),
+    /// Adaptive pointer acceleration state (libinput-style) for relative mice.
+    accel: MouseAccel,
+}
+
+/// Libinput-inspired adaptive pointer acceleration for relative mice:
+/// slow motion is damped slightly for pixel precision; fast sweeps accelerate smoothly.
+#[derive(Default)]
+struct MouseAccel {
+    last_us: u64,
+    rem_x: f64,
+    rem_y: f64,
+}
+
+impl MouseAccel {
+    /// Gain curve matching libinput's default adaptive profile (accel_speed = 0.0).
+    /// `v` is raw counts per millisecond.
+    fn factor(v: f64) -> f64 {
+        if v <= 0.0 {
+            1.0
+        } else if v < 0.15 {
+            // Precision zone: gentle damping for fine targeting.
+            0.55 + (v / 0.15) * 0.30
+        } else if v < 0.75 {
+            // Normal cruise zone: smooth ramp through 1.0x.
+            0.85 + ((v - 0.15) / 0.60) * 0.35
+        } else {
+            // Fast sweep zone: smooth acceleration capped at 2.3x.
+            (1.20 + ((v - 0.75) / 2.25) * 1.10).min(2.30)
+        }
+    }
+
+    fn apply(&mut self, dx: i32, dy: i32, time_us: u64, speed_pct: i32) -> (i32, i32) {
+        let dt_us = if self.last_us == 0 || time_us <= self.last_us {
+            8_000
+        } else {
+            let diff = time_us - self.last_us;
+            if diff > 200_000 {
+                // Idle pause: reset sub-pixel remainder and assume nominal 125 Hz interval.
+                self.rem_x = 0.0;
+                self.rem_y = 0.0;
+                8_000
+            } else {
+                diff.clamp(2_000, 80_000)
+            }
+        };
+        self.last_us = time_us;
+        let dt_ms = dt_us as f64 / 1_000.0;
+        let v = ((dx as f64).hypot(dy as f64)) / dt_ms;
+        let gain = Self::factor(v) * (speed_pct.clamp(20, 400) as f64 / 100.0);
+        let fx = dx as f64 * gain + self.rem_x;
+        let fy = dy as f64 * gain + self.rem_y;
+        let ox = fx.trunc() as i32;
+        let oy = fy.trunc() as i32;
+        self.rem_x = fx - ox as f64;
+        self.rem_y = fy - oy as f64;
+        (ox, oy)
+    }
 }
 
 /// Join runs of pointer movements that came in together: the applications are told once
@@ -130,7 +189,7 @@ pub fn scan(found: &mut Vec<Device>) {
         // Keep the text console from receiving what is typed on the desktop.
         // SAFETY: a plain integer argument.
         unsafe { libc::ioctl(file.as_raw_fd(), EVIOCGRAB as _, 1) };
-        found.push(Device { number: n, file, abs, place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch, pad, pen, palm: false });
+        found.push(Device { number: n, file, abs, place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch, pad, pen, palm: false, rel: (0, 0), accel: MouseAccel::default() });
     }
 }
 
@@ -195,7 +254,7 @@ impl Device {
                 }
                 // What is not the touchpad's goes the common way.
                 if !self.pad.as_mut().is_some_and(|pad| pad.take((e.type_, e.code, e.value), time, pads, out)) {
-                    self.translate(e.type_, e.code, e.value, out);
+                    self.translate(e.type_, e.code, e.value, time, pads.speed, out);
                 }
             }
         }
@@ -225,7 +284,7 @@ impl Device {
         self.palm
     }
 
-    fn translate(&mut self, kind: u16, code: u16, value: i32, out: &mut Vec<Event>) {
+    fn translate(&mut self, kind: u16, code: u16, value: i32, time: u64, speed: i32, out: &mut Vec<Event>) {
         match kind {
             // 0x110.. are mouse buttons, 0x14a is a touch.
             EV_KEY if (0x110..0x120).contains(&code) => self.buttons.push(Event::Button { code: code as u32, down: value != 0, touch: self.touch }),
@@ -238,8 +297,8 @@ impl Device {
             EV_KEY if code < 0x100 => out.push(Event::Key { code: code as u32, down: value != 0, repeat: value == 2 }),
             // Switch 0 is the lid.
             EV_SW if code == 0 => out.push(Event::Lid { closed: value != 0 }),
-            EV_REL if code == 0 => out.push(Event::Move { dx: value, dy: 0 }),
-            EV_REL if code == 1 => out.push(Event::Move { dx: 0, dy: value }),
+            EV_REL if code == 0 => self.rel.0 = self.rel.0.saturating_add(value),
+            EV_REL if code == 1 => self.rel.1 = self.rel.1.saturating_add(value),
             EV_REL if code == 8 => self.notches[0] -= value,
             EV_REL if code == 6 => self.notches[1] += value,
             EV_REL if code == 11 => self.fine[0] -= value,
@@ -257,6 +316,13 @@ impl Device {
             }
             // The report is complete: first where, then what was pressed there.
             EV_SYN if code == 0 => {
+                if self.rel != (0, 0) {
+                    let (rx, ry) = std::mem::take(&mut self.rel);
+                    let (dx, dy) = self.accel.apply(rx, ry, time, speed);
+                    if (dx, dy) != (0, 0) {
+                        out.push(Event::Move { dx, dy });
+                    }
+                }
                 if self.place != (None, None) {
                     let (x, y) = std::mem::take(&mut self.place);
                     out.push(Event::Place { x, y, touch: self.touch });
@@ -327,7 +393,7 @@ mod tests {
     #[test]
     fn a_hand_resting_beside_the_stylus_is_ignored() {
         let file = File::open("/dev/null").unwrap();
-        let mut screen = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: true, pad: None, pen: false, palm: false };
+        let mut screen = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: true, pad: None, pen: false, palm: false, rel: (0, 0), accel: MouseAccel::default() };
         let mut pads = Pads { pen: true, ..Pads::default() };
         assert!(screen.palm(EV_KEY, BTN_TOUCH, 1, &mut pads));
         assert!(screen.palm(EV_ABS, 0, 500, &mut pads));
@@ -339,23 +405,41 @@ mod tests {
     }
 
     #[test]
+    fn mouse_acceleration_damps_slow_moves_and_boosts_fast_sweeps() {
+        let mut accel = MouseAccel::default();
+        // Slow 1-count steps every 16 ms (~0.06 counts/ms): damped for precision, remainder carries.
+        let mut slow_total = 0;
+        for step in 1..=10 {
+            slow_total += accel.apply(1, 0, step * 16_000, 100).0;
+        }
+        assert!(slow_total >= 5 && slow_total < 10, "slow_total={}", slow_total);
+        // Fast 20-count sweep in 8 ms (2.5 counts/ms): boosted well above 1:1.
+        let (fast_dx, _) = accel.apply(20, 0, 10 * 16_000 + 8_000, 100);
+        assert!(fast_dx > 30, "fast_dx={}", fast_dx);
+        // Pointer speed setting scales output.
+        let mut half = MouseAccel::default();
+        let (half_dx, _) = half.apply(20, 0, 8_000, 50);
+        assert!(half_dx < fast_dx, "half_dx={} fast_dx={}", half_dx, fast_dx);
+    }
+
+    #[test]
     fn the_lid_is_told() {
         let file = File::open("/dev/null").unwrap();
-        let mut d = Device { number: 0, file, abs: [(0, 0); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: false, palm: false };
+        let mut d = Device { number: 0, file, abs: [(0, 0); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: false, palm: false, rel: (0, 0), accel: MouseAccel::default() };
         let mut out = Vec::new();
-        d.translate(EV_SW, 0, 1, &mut out);
-        d.translate(EV_SW, 1, 1, &mut out);
+        d.translate(EV_SW, 0, 1, 0, 100, &mut out);
+        d.translate(EV_SW, 1, 1, 0, 100, &mut out);
         assert!(matches!(out[..], [Event::Lid { closed: true }]), "{:?}", out);
     }
 
     #[test]
     fn a_touch_lands_where_it_is_reported() {
         let file = File::open("/dev/null").unwrap();
-        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: false, palm: false };
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: false, palm: false, rel: (0, 0), accel: MouseAccel::default() };
         let mut out = Vec::new();
         // A touch screen: "touched" first, then the place, then the end of the report.
         for (kind, code, value) in [(EV_KEY, 0x14a, 1), (EV_ABS, 0, 900), (EV_ABS, 1, 500), (EV_SYN, 0, 0)] {
-            d.translate(kind, code, value, &mut out);
+            d.translate(kind, code, value, 0, 100, &mut out);
         }
         assert_eq!(out.len(), 2, "{:?}", out);
         assert!(matches!(out[0], Event::Place { x: Some(x), y: Some(y), touch: true } if x == 0.9 && y == 0.5), "{:?}", out);
@@ -373,10 +457,10 @@ mod tests {
     #[test]
     fn a_stylus_is_not_a_finger() {
         let file = std::fs::File::open("/dev/null").unwrap();
-        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: true, palm: false };
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: true, palm: false, rel: (0, 0), accel: MouseAccel::default() };
         let mut out = Vec::new();
         for (kind, code, value) in [(EV_KEY, BTN_TOUCH, 1), (EV_ABS, 1, 500), (EV_SYN, 0, 0)] {
-            d.translate(kind, code, value, &mut out);
+            d.translate(kind, code, value, 0, 100, &mut out);
         }
         assert!(matches!(out[0], Event::Place { touch: false, .. }), "{:?}", out);
         assert!(matches!(out[1], Event::Button { code: 0x110, down: true, touch: false }), "{:?}", out);
@@ -385,10 +469,10 @@ mod tests {
     #[test]
     fn a_mouse_button_is_not_a_touch() {
         let file = File::open("/dev/null").unwrap();
-        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: false, palm: false };
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: false, palm: false, rel: (0, 0), accel: MouseAccel::default() };
         let mut out = Vec::new();
         for (kind, code, value) in [(EV_KEY, 0x110, 1), (EV_ABS, 0, 100), (EV_SYN, 0, 0)] {
-            d.translate(kind, code, value, &mut out);
+            d.translate(kind, code, value, 0, 100, &mut out);
         }
         assert!(matches!(out[0], Event::Place { touch: false, .. }), "{:?}", out);
         assert!(matches!(out[1], Event::Button { code: 0x110, down: true, touch: false }), "{:?}", out);
@@ -397,12 +481,12 @@ mod tests {
     #[test]
     fn a_wheel_is_counted_once_in_its_finest_measure() {
         let file = File::open("/dev/null").unwrap();
-        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: false, palm: false };
+        let mut d = Device { number: 0, file, abs: [(0, 1000); 2], place: (None, None), buttons: Vec::new(), notches: [0; 2], fine: [0; 2], touch: false, pad: None, pen: false, palm: false, rel: (0, 0), accel: MouseAccel::default() };
         let mut out = Vec::new();
         // A plain wheel down a notch and right a notch; then a fine one, a fifth of a notch
         // up, and a whole one reported both ways.
         for (kind, code, value) in [(EV_REL, 8, -1), (EV_REL, 6, 1), (EV_SYN, 0, 0), (EV_REL, 11, 24), (EV_SYN, 0, 0), (EV_REL, 8, -1), (EV_REL, 11, -120), (EV_SYN, 0, 0)] {
-            d.translate(kind, code, value, &mut out);
+            d.translate(kind, code, value, 0, 100, &mut out);
         }
         assert!(matches!(out[..], [Event::Scroll { down: 120, right: 120 }, Event::Scroll { down: -24, right: 0 }, Event::Scroll { down: 120, right: 0 }]), "{:?}", out);
     }

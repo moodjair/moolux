@@ -20,9 +20,11 @@ pub const CHROME: &str = "/data/google-chrome";
 /// (profiles written before say it).
 const HOME: &str = "/home/user";
 
-/// Where the home is inside: the user's own path when it is a plain one under `/home`.
+/// Where the home is inside: the user's own path when it is a plain one under `/data/home`
+/// or `/home`.
 fn inside_home(session_uid: u32, mine: &str) -> String {
-    let plain = mine.strip_prefix("/home/").is_some_and(|n| !n.is_empty() && !n.starts_with('.') && !n.contains('/'));
+    let rest = mine.strip_prefix("/data/home/").or_else(|| mine.strip_prefix("/home/"));
+    let plain = rest.is_some_and(|n| !n.is_empty() && !n.starts_with('.') && !n.contains('/'));
     if session_uid != 0 && plain { mine.to_string() } else { HOME.to_string() }
 }
 
@@ -265,7 +267,8 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
     for d in ["/dev", "/proc", "/sys"] {
         mount(d, &at(d), "none", libc::MS_BIND | libc::MS_REC)?;
     }
-    for d in ["/dev/shm", "/run", "/home"] {
+    dir(&at("/data"))?;
+    for d in ["/dev/shm", "/run", "/home", "/data"] {
         mount("tmpfs", &at(d), "tmpfs", libc::MS_NOSUID | libc::MS_NODEV)?;
     }
     std::fs::set_permissions(at("/dev/shm"), std::os::unix::fs::PermissionsExt::from_mode(0o1777)).map_err(|e| e.to_string())?;
@@ -279,10 +282,24 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
     if inside != HOME {
         std::os::unix::fs::symlink(&inside, at(HOME)).map_err(|e| format!("{}: {}", HOME, e))?;
     }
+    if let Some(user_name) = inside.strip_prefix("/data/home/") {
+        let alias = format!("/home/{}", user_name);
+        if alias != HOME {
+            std::os::unix::fs::symlink(&inside, at(&alias)).map_err(|e| format!("{}: {}", alias, e))?;
+        }
+    }
+    // In a root session, File Explorer drags from /root/Downloads or /data/downloads.
+    if session_uid == 0 {
+        std::os::unix::fs::symlink(format!("{}/Downloads", HOME), at("/data/downloads")).map_err(|e| format!("/data/downloads: {}", e))?;
+        dir(&at("/root"))?;
+        mount("tmpfs", &at("/root"), "tmpfs", libc::MS_NOSUID | libc::MS_NODEV)?;
+        std::fs::set_permissions(at("/root"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
+        std::os::unix::fs::symlink(format!("{}/Downloads", HOME), at("/root/Downloads")).map_err(|e| format!("/root/Downloads: {}", e))?;
+    }
     // The user's other folders and the USB sticks, to open files from and save into. Not
     // for a root session, whose browser is nobody.
     if session_uid != 0 {
-        for folder in ["Documents", "Pictures", "Desktop"] {
+        for folder in ["Documents", "Pictures", "Desktop", "Videos", "Music"] {
             let (from, to) = (format!("{}/{}", mine, folder), format!("{}/{}", home, folder));
             if let Err(e) = user_folder(&from, uid, gid).and_then(|()| dir(&to)).and_then(|()| bind_own(&from, &to, uid, gid)) {
                 eprintln!("desk: {}: {}", command, e);
@@ -475,8 +492,9 @@ mod home_tests {
     #[test]
     fn a_user_sees_their_own_home_and_the_dialogs_keep_their_size() {
         assert_eq!(inside_home(1000, "/home/sari"), "/home/sari");
+        assert_eq!(inside_home(1000, "/data/home/moodjair"), "/data/home/moodjair");
         assert_eq!(inside_home(0, "/root"), "/home/user");
-        for odd in ["/root", "/home/", "/home/a/b", "/home/..", ""] {
+        for odd in ["/root", "/home/", "/home/a/b", "/home/..", "/data/home/", "/data/home/a/b", "/data/home/..", ""] {
             assert_eq!(inside_home(1000, odd), "/home/user", "{}", odd);
         }
         let new = with_theme("[org/gtk/settings/file-chooser]\nwindow-size=(720, 480)\n", "Adwaita");

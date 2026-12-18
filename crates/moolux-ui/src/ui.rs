@@ -571,9 +571,9 @@ pub fn icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
 /// Pixels of an icon: the colour weighted by how much of the pixel is covered, and that.
 type Picture = std::rc::Rc<Vec<(u32, u8)>>;
 
-/// Places and documents are shapes of their own; programs sit on a tile.
-fn on_a_tile(kind: &str) -> bool {
-    matches!(kind, "computer" | "monitor" | "browser" | "term" | "settings" | "edit" | "view" | "calc" | "store" | "tasks" | "network" | "logs" | "osk" | "play" | "pdf" | "disks" | "install")
+/// Mint-Y style: icons stand cleanly at full size without a dark grey tile box around them.
+fn on_a_tile(_kind: &str) -> bool {
+    false
 }
 
 fn smooth_icon(kind: &str, s: i32) -> Picture {
@@ -632,9 +632,10 @@ fn smooth_icon(kind: &str, s: i32) -> Picture {
 fn draw_icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
     let p = |v: i32| v * s / 40;
     let folder = |c: &mut Canvas| {
-        c.round(x + p(2), y + p(6), p(16), p(8), p(2), 0x6f8a5a);
+        c.round(x + p(2), y + p(5), p(16), p(9), p(2), 0x6e8b56);
         c.round(x + p(2), y + p(10), p(36), p(26), p(3), 0x8fa876);
-        c.fill(x + p(2), y + p(12), p(36), p(2), 0xa6be8d);
+        c.fill(x + p(2), y + p(12), p(36), p(2), 0xb0c998);
+        c.fill(x + p(2), y + p(33), p(36), p(2), 0x76905e);
     };
     match kind {
         "moolux" => mark(c, x, y, s),

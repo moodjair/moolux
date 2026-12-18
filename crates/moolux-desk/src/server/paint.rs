@@ -112,14 +112,14 @@ impl State {
         if modern {
             c.text((self.start_w() - crate::canvas::text_width("Activities")) / 2, top + 9, "Activities", 0xdadada);
         } else {
-            ui::icon(c, "moolux", 8, bar + (PANEL_H - 28) / 2, 28);
+            ui::icon(c, "moolux", 8, bar + (PANEL_H - 26) / 2, 26);
             c.text(40, top + 9, "Menu", 0xdadada);
             for (k, args) in self.pins.list.iter().enumerate() {
                 let x = BUTTON_W + 8 + k as i32 * QUICK_W;
-                if self.pointer.1 >= top && self.pointer.0 >= x && self.pointer.0 < x + QUICK_W - 4 {
-                    c.round(x, bar + 4, QUICK_W - 4, PANEL_H - 8, 4, 0x474747);
+                if self.on_bar(self.pointer.1) && self.pointer.0 >= x && self.pointer.0 < x + QUICK_W - 4 {
+                    c.round(x, bar + 3, QUICK_W - 4, PANEL_H - 6, 4, 0x474747);
                 }
-                ui::icon(c, pins::icon(args), x + 5, top + 7, 20);
+                ui::icon(c, pins::icon(args), x + (QUICK_W - 4 - 24) / 2, bar + (PANEL_H - 24) / 2, 24);
             }
             let task = self.task_width();
             for (k, i) in self.tasks().into_iter().enumerate() {
@@ -133,9 +133,9 @@ impl State {
                     c.round(x, bar + 4, task - 6, PANEL_H - 8, 4, 0x3a3a3a);
                 }
                 if task >= 60 {
-                    ui::icon(c, shell::window_icon(&win.title), x + 6, top + 8, 18);
+                    ui::icon(c, shell::window_icon(&win.title), x + 6, bar + (PANEL_H - 22) / 2, 22);
                 }
-                let left = if task >= 60 { 28 } else { 8 };
+                let left = if task >= 60 { 32 } else { 8 };
                 let title = ui::clip(&win.title, ((task - left - 12) / glyph_w()).max(0) as usize);
                 c.text(x + left, top + 9, &title, if win.minimized { 0x8a8a8a } else { 0xdadada });
             }

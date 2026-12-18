@@ -725,7 +725,7 @@ mod tests {
     fn keys_at_points() {
         // The 1280x800 screen of the QEMU test (tests/desktop.py clicks these places).
         let a = area((1280, 800), 800 - PANEL_H);
-        assert_eq!(a, Rect { x: 66, y: 543, w: 1148, h: 215 });
+        assert_eq!(a, Rect { x: 66, y: 800 - PANEL_H - 215, w: 1148, h: 215 });
         let keys = layout(Page::Letters, a);
         let at = |x, y| keys[key_at(&keys, a, x, y).unwrap()].act;
         assert_eq!(at(829, 650), Act::Key(38));

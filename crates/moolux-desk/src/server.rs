@@ -67,7 +67,7 @@ use menu::MENU_W;
 
 const KEYMAP: &str = include_str!("../assets/us.xkb");
 const TITLE_H: i32 = 26;
-const PANEL_H: i32 = 42;
+const PANEL_H: i32 = 40;
 /// The panel's words and pictures are placed as in a 34 px bar; this centres them.
 const PANEL_PAD: i32 = (PANEL_H - 34) / 2;
 const ITEM_H: i32 = 28;
@@ -117,7 +117,7 @@ enum Popup {
     /// The search box in the middle of the screen.
     Search,
 }
-const QUICK_W: i32 = 34;
+const QUICK_W: i32 = 38;
 /// The bell of the notifications, left of the clock.
 const BELL_W: i32 = 30;
 /// Room at the right end of the panel for the network, the bell and the clock.

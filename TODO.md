@@ -398,6 +398,18 @@
   - Advertise `wl_seat::Capability::Touch` and implement `wl_touch` (`down`, `up`, `motion`, `frame`, `cancel`) so Wayland clients (Chrome, PDFCraft, etc.) receive direct multi-touch/drawing coordinates without warping the mouse pointer or hijacking vertical strokes into scroll. For clients without `wl_touch` or when using a stylus (`BTN_TOOL_PEN`), forward direct pointer drag without `Gesture::Scroll` interception.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
+- [~] **[Q-70] Chrome/Chromium Drag-and-Drop File Upload Path Resolution (`/data/home/<user>`, `Videos`/`Music`, Root `Downloads`) (`moolux-desk`)**
+  - *(Reported 2026-12-18 — NUC Teams upload)* Drag-and-drop dari File Explorer ke Chrome (Microsoft Teams) gagal dengan *"Some files couldn't be uploaded because they're missing necessary data"* karena `inside_home()` di `crates/moolux-desk/src/chromium.rs` hanya mengecek prefiks `/home/`, padahal home user MooLux berada di `/data/home/<user>`, sehingga Chrome jatuh kembali ke `/home/user` dan tidak bisa membuka `file:///data/home/<user>/...`.
+  - Perbaikan: dukung prefiks `/data/home/<user>` pada `inside_home()`, mount `tmpfs` di `/data`, tambahkan symlink alias `/home/<user>` → `/data/home/<user>` (dan `/root/Downloads` + `/data/downloads` → `/home/user/Downloads` untuk sesi root), serta sertakan `Videos` dan `Music` pada bind-mount folder user.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` dan drag-and-drop file ke Chrome/Teams di NUC.
+
+- [~] **[Q-71] MooLux 6.0 (Cinnamon Mint-Y) Feel Parity: Adaptive Mouse Acceleration, 40px Taskbar, 24px Icons & 24px Cursor (`moolux-desk`, `moolux-ui`)**
+  - *(Requested 2026-12-18 — benchmarked against MooLux 6.0 Cinnamon on NUC `djairx`)*
+  - **Mouse (`input.rs`):** Tambahkan kurva akselerasi pointer adaptif ala `libinput` (`adaptive`, `accel_speed = 0.0`) dengan akumulasi sub-pixel dan dukungan `pointer_speed=` agar gerakan pelan tetap presisi dan geseran cepat mulus.
+  - **Taskbar & Ikon (`server.rs`, `server/paint.rs`, `moolux-ui/src/ui.rs`):** Tinggi taskbar `40 px` (`PANEL_H = 40`), slot quick-launch `38 px` dengan ikon `24 px`, ikon tombol taskbar `22 px`, logo Start `26 px`, serta hilangkan kotak abu-abu gelap di belakang ikon aplikasi agar ikon tampil penuh dan bersih bergaya Mint-Y.
+  - **Kursor (`server/cursors.rs`):** Perbesar panah kursor `ARROW` menjadi `24 px` mengikuti proporsi `Adwaita 24`.
+  - *Verify:* `cargo test -p moolux-ui -p moolux-desk --target x86_64-unknown-linux-musl` dan uji langsung di NUC.
+
 - [x] **[REC-03] Dukungan Slot A/B untuk Instalasi Frugal / Dual-Boot (`--alongside`) (`moolux-os/src/install.rs`, `slots.rs`)**
   - *(Assigned by Antigravity 2026-12-17)* `ARCHITECTURE.md` mencatat instalasi folder/frugal di samping Windows/Linux lain belum punya slot A/B sehingga tidak bisa memakai `moolux update` otomatis.
   - Dukung folder `slot-a/` & `slot-b/` + GRUB env flip agar pengguna dual-boot juga mendapat OTA atomik & rollback otomatis (pertahankan `init=/init panic=10`, trial boot, dan `moolux confirm`).
