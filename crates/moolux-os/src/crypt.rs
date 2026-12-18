@@ -41,12 +41,18 @@ pub fn random(buf: &mut [u8]) -> io::Result<()> {
 /// The cipher for a passphrase: Argon2id with 19 MiB and two passes (its recommended
 /// minimum), once per backup. The derived key is wiped before this returns.
 fn cipher(passphrase: &str, salt: &[u8]) -> io::Result<ChaCha20Poly1305> {
-    let params = Params::new(19 * 1024, 2, 1, Some(32)).map_err(|e| io::Error::other(e.to_string()))?;
-    let mut key = Zeroizing::new([0u8; 32]);
+    let key = derive::<32>(passphrase, salt)?;
+    Ok(ChaCha20Poly1305::new(Key::from_slice(&*key)))
+}
+
+/// `N` bytes of key material from a passphrase and a salt (Argon2id, as above); wiped on drop.
+pub fn derive<const N: usize>(passphrase: &str, salt: &[u8]) -> io::Result<Zeroizing<[u8; N]>> {
+    let params = Params::new(19 * 1024, 2, 1, Some(N)).map_err(|e| io::Error::other(e.to_string()))?;
+    let mut key = Zeroizing::new([0u8; N]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into(passphrase.as_bytes(), salt, &mut *key)
         .map_err(|e| io::Error::other(e.to_string()))?;
-    Ok(ChaCha20Poly1305::new(Key::from_slice(&*key)))
+    Ok(key)
 }
 
 fn nonce(prefix: &[u8], n: u64) -> Nonce {

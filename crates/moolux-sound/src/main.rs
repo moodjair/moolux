@@ -1,6 +1,6 @@
 //! `sound`: the volume, and playing WAV files.
 
-use moolux_sound::{choice, controls, enable_mic, keep_awake, mute_mic, play, record, set, volume, wav, RATE};
+use moolux_sound::{choice, controls, daemon, enable_mic, keep_awake, mute_mic, play, record, set, volume, wav, RATE};
 
 const USAGE: &str = "usage:
   sound volume            show it
@@ -14,6 +14,10 @@ const USAGE: &str = "usage:
   sound play FILE.wav
   sound record FILE.wav [SECONDS]
                           from the headset's microphone, else the card's (5 s)
+  sound daemon [SOCKET]   run the pure-Rust PCM mixer daemon (soundd)
+  sound streams           list active streams on soundd
+  sound app-volume ID N [mute|unmute]
+                          set per-app stream volume on soundd
   sound test              a short tone";
 
 /// The devices, numbered, the chosen one marked.
@@ -82,6 +86,19 @@ fn run(args: &[&str]) -> Result<(), String> {
             // The card's input may be shut; without the right to change it, as it is.
             let _ = enable_mic();
             wav::save(file, &record(seconds.clamp(1, 600))?)
+        }
+        ["daemon", rest @ ..] if rest.len() <= 1 => daemon::run(rest.first().copied().unwrap_or(daemon::SOCKET)),
+        ["streams"] => {
+            print!("{}", daemon::ask(daemon::SOCKET, "list")?);
+            Ok(())
+        }
+        ["app-volume", id, vol, rest @ ..] if rest.len() <= 1 => {
+            let cmd = match rest.first().copied() {
+                Some(m) => format!("set {} {} {}", id, vol, m),
+                None => format!("set {} {}", id, vol),
+            };
+            print!("{}", daemon::ask(daemon::SOCKET, &cmd)?);
+            Ok(())
         }
         ["test"] => play(&tone()),
         _ => Err(USAGE.into()),

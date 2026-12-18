@@ -14,9 +14,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::browser::{mount, own};
-use crate::chromium::{Browser, ROOT as BASE};
+use crate::chromium::{Browser, ROOT as LEGACY_BASE};
 
 const DATA: &str = "/data/apps";
+/// The Debian that programs run on, apart from the Chromium add-on. Until the add-on bundle
+/// carries a Debian of its own, this is a link to the add-on's (see `base`): nothing that is
+/// installed moves, and the day the two are separate, only what this names changes.
+pub const RUNTIME: &str = "/data/runtimes/debian-base";
 const MERGED: &str = "/data/apps/root";
 
 /// Where a program's package comes from.
@@ -261,6 +265,25 @@ pub fn unmount() {
     }
 }
 
+/// Where the programs' Debian is: the runtime folder if it has one, else the Chromium add-on's.
+fn base() -> &'static str {
+    if Path::new(RUNTIME).join("usr").is_dir() { RUNTIME } else { LEGACY_BASE }
+}
+
+/// The runtime folder for what was installed before it existed: a link to the add-on's
+/// Debian, so that installed programs and their overlay keep working as they are. Does nothing
+/// when the folder is there already or there is no add-on; never moves or deletes anything.
+pub fn migrate_runtime(runtime: &Path, legacy: &Path) -> Result<bool, String> {
+    if fs::symlink_metadata(runtime).is_ok() || !legacy.join("usr").is_dir() {
+        return Ok(false);
+    }
+    if let Some(parent) = runtime.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {}", parent.display(), e))?;
+    }
+    std::os::unix::fs::symlink(legacy, runtime).map_err(|e| format!("{}: {}", runtime.display(), e))?;
+    Ok(true)
+}
+
 /// Show the programs' Debian at /data/apps/root; it stays until a reboot.
 fn mount_root() -> Result<(), String> {
     if mounted() {
@@ -270,7 +293,10 @@ fn mount_root() -> Result<(), String> {
         fs::create_dir_all(format!("{}/{}", DATA, d)).map_err(|e| format!("{}/{}: {}", DATA, d, e))?;
     }
     let _ = Command::new("/bin/modprobe").arg("overlay").stderr(Stdio::null()).status();
-    let options = CString::new(format!("lowerdir={},upperdir={}/upper,workdir={}/work", BASE, DATA, DATA)).map_err(|e| e.to_string())?;
+    if let Err(e) = migrate_runtime(Path::new(RUNTIME), Path::new(LEGACY_BASE)) {
+        eprintln!("desk: {}", e);
+    }
+    let options = CString::new(format!("lowerdir={},upperdir={}/upper,workdir={}/work", base(), DATA, DATA)).map_err(|e| e.to_string())?;
     // SAFETY: valid strings.
     let r = unsafe { libc::mount(c"overlay".as_ptr(), c"/data/apps/root".as_ptr(), c"overlay".as_ptr(), 0, options.as_ptr().cast()) };
     if r != 0 {
@@ -815,10 +841,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
     own(&tmp, uid, gid)?;
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     mount_root()?;
+    // What this program may reach: the user's own choices, which only take things away.
+    let perms = crate::appperms::load(&home, app.id);
 
     // SAFETY: plain unshare of the mount namespace.
     if unsafe { libc::unshare(libc::CLONE_NEWNS) } != 0 {
         return Err(std::io::Error::last_os_error().to_string());
+    }
+    // No network: a network namespace with nothing in it (the desktop's own sockets are files).
+    // SAFETY: plain unshare.
+    if !perms.network && unsafe { libc::unshare(libc::CLONE_NEWNET) } != 0 {
+        return Err(format!("cannot cut {} off the network: {}", app.name, std::io::Error::last_os_error()));
     }
     // As for the browsers: USB sticks plugged in or out later are seen (chromium.rs).
     mount("none", "/", "none", libc::MS_REC | libc::MS_SLAVE)?;
@@ -836,7 +869,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
     for d in [home.as_str(), "/media"] {
         if Path::new(d).is_dir() {
             fs::create_dir_all(at(d)).map_err(|e| e.to_string())?;
+            // Without the home folder the program starts in an empty one of its own.
+            if d == home && !perms.home {
+                continue;
+            }
             mount(d, &at(d), "none", libc::MS_BIND | libc::MS_REC)?;
+        }
+    }
+    // Camera and microphone: the device files are covered with an empty one.
+    let mut devices: Vec<String> = fs::read_dir("/dev").into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    devices.extend(fs::read_dir("/dev/snd").into_iter().flatten().flatten().map(|e| format!("snd/{}", e.file_name().to_string_lossy())));
+    for name in perms.hidden(&devices) {
+        let (device, over) = (format!("/dev/{}", name), at(&format!("/dev/{}", name)));
+        if let Err(e) = mount("/dev/null", &over, "none", libc::MS_BIND) {
+            return Err(format!("cannot hide {} from {}: {}", device, app.name, e));
         }
     }
     for file in ["/etc/resolv.conf", "/etc/hosts", "/etc/passwd", "/etc/localtime"] {

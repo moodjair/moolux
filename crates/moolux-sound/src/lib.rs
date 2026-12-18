@@ -5,6 +5,7 @@
 pub mod alsa;
 pub mod bluetooth;
 pub mod choice;
+pub mod daemon;
 mod input;
 mod output;
 pub mod wav;

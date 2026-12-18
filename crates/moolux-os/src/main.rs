@@ -4,6 +4,7 @@ mod gateway;
 mod apk;
 mod autobackup;
 mod backup;
+mod chunkstore;
 mod bench;
 mod dev;
 mod diag;

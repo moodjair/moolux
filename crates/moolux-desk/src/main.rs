@@ -3,6 +3,7 @@
 mod addons;
 mod admin;
 mod apps;
+mod appperms;
 mod browser;
 mod calc;
 mod thumbs;
@@ -92,6 +93,7 @@ fn run() -> Result<(), String> {
         Some("chrome") => chromium::run(chromium::Browser::Chrome, args.get(1).map(String::as_str)),
         Some("addon") => addons::command(&args[1..]),
         Some("app") => apps::run(&args[1..]),
+        Some("app-permission") => appperms::command(&args[1..]),
         Some("-h" | "--help") => {
             println!("usage: desk [COMMAND...]   start the desktop, with a terminal window per COMMAND\n       desk files|edit|calc|settings|browser [PATH or URL]  open an application on it\n       desk chromium|chrome [URL]  open an add-on browser\n       desk addon install NAME | remove NAME  add-ons, as Software does\n       desk logs [NAME]  read the system logs (wifi, kernel, sshd, timers, a service...)\n       desk term [COMMAND]  open a terminal window on a running desktop\n       desk remote on|off|status|password [new]|disconnect  the remote screen (VNC, through ssh -L)\nLeave with the menu or Ctrl+Alt+Backspace.");
             Ok(())

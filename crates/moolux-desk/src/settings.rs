@@ -165,6 +165,10 @@ enum Do {
     Sound(&'static str),
     /// Choose a device: "output" or "input", and its number in the list (none: auto).
     SoundDevice(&'static str, Option<usize>),
+    /// Adjust per-app stream volume on soundd: (id, new_volume, optional muted).
+    AppVolume(u64, i64, Option<bool>),
+    /// Toggle Wi-Fi Hotspot (AP) on/off via `/bin/wifi hotspot`.
+    HotspotToggle,
     Interface(String),
     Dhcp,
     /// Add a ready-made web app, or take it away when it is there.
@@ -407,6 +411,10 @@ pub struct Settings {
     /// The Sound page's devices, as `sound` lists them.
     outputs: Vec<String>,
     inputs: Vec<String>,
+    /// Active per-app audio streams reported by `sound streams`.
+    streams: Vec<moolux_sound::daemon::StreamInfo>,
+    /// Whether Wi-Fi Hotspot (AP) is enabled in `/etc/wifi-hotspot.conf`.
+    hotspot_on: bool,
     searching: bool,
     /// The Scanners side of the Print & Scan page: what answered, the chosen one (its address),
     /// colour or grey, and the resolution.
@@ -528,6 +536,7 @@ impl Settings {
                 if self.fields[DNS].is_empty() {
                     self.fields[DNS] = fs::read_to_string("/etc/resolv.conf").unwrap_or_default().lines().filter_map(|l| l.strip_prefix("nameserver ")).collect::<Vec<_>>().join(" ");
                 }
+                self.hotspot_on = output("/bin/wifi", &["hotspot", "status"]).contains("enabled=yes");
                 output("/bin/ip", &["-br", "addr"]).lines().map(String::from).collect()
             }
             "Web" => output("/bin/moolux-web", &["status"]).lines().map(String::from).collect(),
@@ -567,6 +576,7 @@ impl Settings {
                 let to = moolux_sound::bluetooth::device().map_or_else(|| "the speakers".into(), |name| format!("{} (Bluetooth)", name));
                 let list = |kind: &str| output("/bin/sound", &[kind]).lines().map(String::from).collect();
                 (self.outputs, self.inputs) = (list("output"), list("input"));
+                self.streams = moolux_sound::daemon::parse_list(&output("/bin/sound", &["streams"]));
                 vec![format!("Volume: {}", output("/bin/sound", &["volume"]).trim()), format!("Sound goes to {}", to)]
             }
             "Power" => output("/bin/moolux", &["power"]).lines().map(str::to_string).collect(),
@@ -806,7 +816,9 @@ impl Settings {
                     x += 106;
                 }
                 button(&mut out, LEFT, 140, 180, "Automatic (DHCP)", Do::Dhcp, ui::BUTTON);
-                button(&mut out, LEFT + 186, 140, 180, "Choose WiFi...", Do::Wifi, ui::BUTTON);
+                button(&mut out, LEFT + 186, 140, 140, "Choose WiFi...", Do::Wifi, ui::BUTTON);
+                let hs_label = if self.hotspot_on { "Hotspot: on" } else { "Hotspot: off" };
+                button(&mut out, LEFT + 332, 140, 140, hs_label, Do::HotspotToggle, if self.hotspot_on { ui::ACCENT } else { ui::BUTTON });
                 field(&mut out, 178, "Address/prefix", ADDRESS, false);
                 field(&mut out, 208, "Gateway", GATEWAY, false);
                 button(&mut out, LEFT + 156, 238, 180, "Set fixed address", Do::Static, ui::BUTTON);
@@ -964,6 +976,19 @@ impl Settings {
                         y += 30;
                     }
                     y += 8;
+                }
+                if !self.streams.is_empty() {
+                    text(&mut out, y, "Applications (soundd)".into());
+                    y += 20;
+                    for s in self.streams.iter().take(4) {
+                        let label = format!("{}: {}%{}", s.name, s.volume, if s.muted { " muted" } else { "" });
+                        text(&mut out, y + 4, label);
+                        button(&mut out, LEFT + 210, y, 42, "-10", Do::AppVolume(s.id, (s.volume - 10).clamp(0, 100), None), ui::BUTTON);
+                        button(&mut out, LEFT + 258, y, 42, "+10", Do::AppVolume(s.id, (s.volume + 10).clamp(0, 100), None), ui::BUTTON);
+                        let m_label = if s.muted { "Unmute" } else { "Mute" };
+                        button(&mut out, LEFT + 306, y, 66, m_label, Do::AppVolume(s.id, s.volume, Some(!s.muted)), if s.muted { ui::ACCENT } else { ui::BUTTON });
+                        y += 30;
+                    }
                 }
             }
             "Update" => {
@@ -1200,6 +1225,24 @@ impl Settings {
                     }
                     Err(e) => self.message = e,
                 }
+            }
+            Do::AppVolume(id, vol, muted) => {
+                let mut args = vec!["app-volume".to_string(), id.to_string(), vol.to_string()];
+                if let Some(m) = muted {
+                    args.push(if m { "mute" } else { "unmute" }.into());
+                }
+                let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                let r = admin::feed("/bin/sound", &refs, "");
+                self.streams = moolux_sound::daemon::parse_list(&output("/bin/sound", &["streams"]));
+                self.report(r, "app volume updated");
+            }
+            Do::HotspotToggle => {
+                let sub = if self.hotspot_on { "off" } else { "on" };
+                let r = admin::feed("/bin/wifi", &["hotspot", sub], "");
+                if r.is_ok() {
+                    self.hotspot_on = !self.hotspot_on;
+                }
+                self.report(r, if self.hotspot_on { "hotspot on" } else { "hotspot off" });
             }
             Do::Interface(name) => self.interface = name,
             Do::Firewall(mode) => {

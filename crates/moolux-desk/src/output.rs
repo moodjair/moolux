@@ -13,6 +13,7 @@ use drm::Device;
 use crate::light::Warm;
 use crate::ui::Rect;
 
+pub mod overlay;
 mod view;
 use view::View;
 
@@ -85,6 +86,7 @@ pub struct Output {
     /// Whether the display controller tints the picture through its gamma table: not known
     /// until tried; false once it refused, and the filter is applied while copying again.
     gamma_hw: Option<bool>,
+    overlay: Option<overlay::OverlayInfo>,
     /// The filter the gamma tables hold now.
     gamma_for: Option<Warm>,
 }
@@ -183,7 +185,8 @@ impl Output {
         card.set_crtc(crtc, Some(screens[0].fb), (0, 0), &[con.handle()], Some(mode)).map_err(err)?;
         // Without a cursor plane the desktop draws the pointer itself.
         let pointer = card.create_dumb_buffer((CURSOR as u32, CURSOR as u32), DrmFourcc::Argb8888, 32).ok().map(|buffer| Pointer { buffer, image: Vec::new(), at: (i32::MIN, 0), shown: false });
-        Ok(Output { card, screens, front: 0, flipping: false, flips: true, last: Vec::new(), warm: None, pointer, on: true, width: w as i32, height: h as i32, mode: (w as i32, h as i32), percent: 100, turn: 0, mirrors: Vec::new(), crtc, connector: con.handle(), modes: con.modes().to_vec(), gamma_hw: None, gamma_for: None })
+        let overlay = overlay::find_overlay_plane(&card, crtc);
+        Ok(Output { card, screens, front: 0, flipping: false, flips: true, last: Vec::new(), warm: None, pointer, on: true, width: w as i32, height: h as i32, mode: (w as i32, h as i32), percent: 100, turn: 0, mirrors: Vec::new(), crtc, connector: con.handle(), modes: con.modes().to_vec(), gamma_hw: None, gamma_for: None, overlay })
     }
 
     fn screen(card: &Card, size: (u32, u32)) -> std::io::Result<Screen> {
@@ -475,6 +478,19 @@ impl Output {
         // The plane shows the picture as it is: not when turned or at a scale between.
         let plain = self.turn == 0 && self.percent % 100 == 0;
         self.pointer.as_ref().filter(|_| plain).map(|_| CURSOR as i32 * 100 / self.percent as i32)
+    }
+
+
+    /// Return the probed hardware overlay plane metadata for this CRTC, if available.
+    pub fn overlay(&self) -> Option<&overlay::OverlayInfo> {
+        self.overlay.as_ref()
+    }
+
+    /// Check whether a fullscreen linear DMA-BUF satisfies this CRTC's overlay plane requirements.
+    pub fn can_overlay_scanout(&self, req: &overlay::ScanoutRequest) -> bool {
+        self.overlay
+            .as_ref()
+            .is_some_and(|info| overlay::can_scanout_fullscreen(req, info).is_ok())
     }
 
     /// How the desktop's frame lies on the panel.
