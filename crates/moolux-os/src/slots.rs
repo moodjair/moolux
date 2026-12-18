@@ -46,10 +46,66 @@ pub fn signed_by(keys: &[u8], message: &[u8], signature: &[u8]) -> bool {
     rest.is_empty() && keys.iter().any(|k| VerifyingKey::from_bytes(k).is_ok_and(|k| k.verify_strict(message, &signature).is_ok()))
 }
 
+/// A file of a payload: in memory, or (for a big update) unpacked into a file on the data disk
+/// so that it is never held whole in RAM. Its SHA-256 is counted as it is read.
+pub enum Body {
+    Mem(Vec<u8>, String),
+    File(PathBuf, String),
+}
+
+impl Body {
+    fn mem(data: Vec<u8>) -> Body {
+        let sum = sha256(&data);
+        Body::Mem(data, sum)
+    }
+
+    fn sum(&self) -> &str {
+        match self {
+            Body::Mem(_, s) | Body::File(_, s) => s,
+        }
+    }
+
+    /// Write it to `path`, flush it, and read it back to compare the checksum.
+    fn put(&self, path: &Path) -> Result<(), String> {
+        let fail = |e: io::Error| format!("{}: {}", path.display(), e);
+        let _ = fs::remove_file(path);
+        match self {
+            Body::Mem(data, _) => fs::write(path, data).map_err(fail)?,
+            Body::File(from, _) => {
+                let mut src = fs::File::open(from).map_err(|e| format!("{}: {}", from.display(), e))?;
+                let mut dst = fs::File::create(path).map_err(fail)?;
+                io::copy(&mut src, &mut dst).map_err(fail)?;
+            }
+        }
+        fs::File::open(path).and_then(|f| f.sync_all()).map_err(fail)?;
+        let mut file = fs::File::open(path).map_err(fail)?;
+        let (mut hasher, mut chunk) = (Sha256::new(), vec![0u8; 1 << 16]);
+        loop {
+            let n = file.read(&mut chunk).map_err(fail)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&chunk[..n]);
+        }
+        if hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect::<String>() != self.sum() {
+            return Err(format!("{} did not read back correctly", path.display()));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Body {
+    fn drop(&mut self) {
+        if let Body::File(path, _) = self {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 /// A kernel and initramfs to put into a slot.
 pub struct Payload {
-    kernel: Vec<u8>,
-    initrd: Vec<u8>,
+    kernel: Body,
+    initrd: Body,
     /// Which build this is, from the signed `release` entry of a bundle.
     pub release: Option<Release>,
 }
@@ -66,6 +122,12 @@ fn sha256(data: &[u8]) -> String {
 impl Payload {
     /// A bundle is a tar of `vmlinuz`, `initrd` and `SHA256SUMS`, optionally gzipped.
     pub(crate) fn from_bundle(source: impl Read, key: Option<&[u8]>) -> Result<Payload, String> {
+        Self::from_bundle_spooled(source, key, None)
+    }
+
+    /// With `spool`, the kernel and initramfs are unpacked into files in that folder as they
+    /// are read (and removed again when the payload is dropped), not held in memory.
+    pub(crate) fn from_bundle_spooled(source: impl Read, key: Option<&[u8]>, spool: Option<&Path>) -> Result<Payload, String> {
         let fail = |e: io::Error| format!("bundle: {}", e);
         let mut source = source;
         let mut head = Vec::new();
@@ -74,32 +136,73 @@ impl Payload {
         let raw = io::Cursor::new(head).chain(source);
         let plain: Box<dyn Read + '_> = if gzipped { Box::new(GzDecoder::new(raw)) } else { Box::new(raw) };
         let mut archive = tar::Archive::new(plain.take(MAX_BUNDLE));
-        let (mut kernel, mut initrd, mut sums, mut signature, mut release) = (None, None, None, None, None);
+        let (mut kernel, mut initrd): (Option<Body>, Option<Body>) = (None, None);
+        let (mut sums, mut signature, mut release): (Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>) = (None, None, None);
         // Raw: long-name and pax records, whose sizes the sender chooses, are not gathered.
         for entry in archive.entries().map_err(fail)?.raw(true) {
             let mut entry = entry.map_err(fail)?;
-            let (slot, limit) = match &*entry.path_bytes() {
-                b"vmlinuz" => (&mut kernel, MAX_KERNEL),
-                b"initrd" => (&mut initrd, MAX_INITRD),
-                b"SHA256SUMS" => (&mut sums, MAX_SUMS),
-                b"SHA256SUMS.sig" => (&mut signature, MAX_SIGNATURE),
-                b"release" => (&mut release, MAX_RELEASE),
+            let name = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
+            let limit = match name.as_str() {
+                "vmlinuz" => MAX_KERNEL,
+                "initrd" => MAX_INITRD,
+                "SHA256SUMS" => MAX_SUMS,
+                "SHA256SUMS.sig" => MAX_SIGNATURE,
+                "release" => MAX_RELEASE,
                 _ => continue,
             };
-            let name = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
+            let taken = match name.as_str() {
+                "vmlinuz" => kernel.is_some(),
+                "initrd" => initrd.is_some(),
+                "SHA256SUMS" => sums.is_some(),
+                "SHA256SUMS.sig" => signature.is_some(),
+                _ => release.is_some(),
+            };
             let size = entry.size();
-            if !entry.header().entry_type().is_file() || slot.is_some() {
+            if !entry.header().entry_type().is_file() || taken {
                 return Err(format!("bundle: {} is not a single regular file", name));
             }
             if size > limit {
                 return Err(format!("bundle: {} is too large", name));
             }
-            let mut body = Vec::new();
-            entry.read_to_end(&mut body).map_err(fail)?;
-            if body.len() as u64 != size {
-                return Err("bundle: it ends too early".into());
+            let big = matches!(name.as_str(), "vmlinuz" | "initrd");
+            let ended = || "bundle: it ends too early".to_string();
+            if let (true, Some(dir)) = (big, spool) {
+                fs::create_dir_all(dir).map_err(fail)?;
+                let path = dir.join(format!("{}.unpacked", name));
+                let mut out = fs::File::create(&path).map_err(fail)?;
+                // From here the file belongs to the Body, which removes it when dropped.
+                let mut body = Body::File(path, String::new());
+                let (mut hasher, mut chunk, mut total) = (Sha256::new(), vec![0u8; 1 << 16], 0u64);
+                loop {
+                    let n = entry.read(&mut chunk).map_err(fail)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hasher.update(&chunk[..n]);
+                    io::Write::write_all(&mut out, &chunk[..n]).map_err(fail)?;
+                    total += n as u64;
+                }
+                if total != size {
+                    return Err(ended());
+                }
+                if let Body::File(_, sum) = &mut body {
+                    *sum = hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect();
+                }
+                if name == "vmlinuz" { kernel = Some(body) } else { initrd = Some(body) }
+                continue;
             }
-            *slot = Some(body);
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).map_err(fail)?;
+            if data.len() as u64 != size {
+                return Err(ended());
+            }
+            match name.as_str() {
+                "vmlinuz" => kernel = Some(Body::mem(data)),
+                "initrd" => initrd = Some(Body::mem(data)),
+                "SHA256SUMS" => sums = Some(data),
+                "SHA256SUMS.sig" => signature = Some(data),
+                _ => release = Some(data),
+            }
         }
         // Whatever follows is read too, so that a sender on a pipe can finish.
         io::copy(&mut archive.into_inner(), &mut io::sink()).map_err(fail)?;
@@ -113,7 +216,7 @@ impl Payload {
             return Err("this bundle is not signed with this system's update key; nothing was changed".into());
         }
         for (name, body) in [("vmlinuz", &kernel), ("initrd", &initrd)] {
-            let expected = format!("{}  {}", sha256(body), name);
+            let expected = format!("{}  {}", body.sum(), name);
             if !sums.lines().any(|l| l == expected) {
                 return Err(format!("the bundle is damaged: checksum of {} does not match", name));
             }
@@ -137,8 +240,8 @@ impl Payload {
     fn from_directory(dir: &Path) -> Option<Payload> {
         let read = |names: &[&str]| names.iter().find_map(|n| fs::read(dir.join(n)).ok());
         Some(Payload {
-            kernel: read(&["bzImage", "vmlinuz"])?,
-            initrd: read(&["initramfs.cpio.gz", "initrd"])?,
+            kernel: Body::mem(read(&["bzImage", "vmlinuz"])?),
+            initrd: Body::mem(read(&["initramfs.cpio.gz", "initrd"])?),
             release: None,
         })
     }
@@ -181,14 +284,7 @@ impl Payload {
         let dir = root.join(slot);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         for (name, body) in [("vmlinuz", &self.kernel), ("initrd", &self.initrd)] {
-            let path = dir.join(name);
-            let fail = |e: io::Error| format!("{}: {}", path.display(), e);
-            let _ = fs::remove_file(&path);
-            fs::write(&path, body).map_err(fail)?;
-            fs::File::open(&path).and_then(|f| f.sync_all()).map_err(fail)?;
-            if fs::read(&path).map_err(fail)? != *body {
-                return Err(format!("{} did not read back correctly", path.display()));
-            }
+            body.put(&dir.join(name))?;
         }
         Ok(())
     }
@@ -809,5 +905,27 @@ mod tests {
         assert!(Payload::from_bundle(&bundle(&good)[..], None).is_ok());
         let bad = format!("{}  vmlinuz\n{}  initrd\n", sha256(b"K"), sha256(b"X"));
         assert!(Payload::from_bundle(&bundle(&bad)[..], None).is_err());
+    }
+
+    #[test]
+    fn a_spooled_bundle_is_unpacked_to_files_checked_and_cleaned_up() {
+        let dir = std::env::temp_dir().join(format!("spool-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let good = format!("{}  vmlinuz\n{}  initrd\n", sha256(b"K"), sha256(b"I"));
+        let payload = Payload::from_bundle_spooled(&bundle(&good)[..], None, Some(&dir.join("unpack"))).unwrap();
+        assert!(matches!(payload.kernel, Body::File(..)) && matches!(payload.initrd, Body::File(..)));
+        assert_eq!(fs::read(dir.join("unpack/vmlinuz.unpacked")).unwrap(), b"K");
+        // It is written to the slot from those files and read back by checksum.
+        payload.write_slot(&dir.join("boot"), "b").unwrap();
+        assert_eq!(fs::read(dir.join("boot/b/vmlinuz")).unwrap(), b"K");
+        assert_eq!(fs::read(dir.join("boot/b/initrd")).unwrap(), b"I");
+        // Dropping it removes the unpacked files.
+        drop(payload);
+        assert!(!dir.join("unpack/vmlinuz.unpacked").exists() && !dir.join("unpack/initrd.unpacked").exists());
+        // A bundle whose checksum does not match is refused and leaves nothing behind.
+        let bad = format!("{}  vmlinuz\n{}  initrd\n", sha256(b"K"), sha256(b"X"));
+        assert!(Payload::from_bundle_spooled(&bundle(&bad)[..], None, Some(&dir.join("unpack"))).is_err());
+        assert!(!dir.join("unpack/vmlinuz.unpacked").exists() && !dir.join("unpack/initrd.unpacked").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

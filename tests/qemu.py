@@ -1194,6 +1194,8 @@ def install():
         check('the update source offers the newer build', 'update available: 5.2.0' in r.stdout, r.stdout + r.stderr)
         r = ssh('moolux update apply; cat /run/moolux/update.progress; cat /var/log/update.last')
         check('the update is downloaded, checked and staged', r.returncode == 0 and 'slot' in r.stdout and 'done 100' in r.stdout, r.stdout + r.stderr)
+        r = ssh('ls /data/.moolux-update/ /data/.moolux-update/unpack 2>&1')
+        check('the download and the unpacked files are cleaned up after staging', '.part' not in r.stdout and '.unpacked' not in r.stdout, r.stdout + r.stderr)
         # The same source after the running image caught up: nothing to do.
         ssh('printf "version=5.2.0\\nserial=20260801000000\\n" > /usr/lib/moolux/release')
         r = ssh('moolux update check; moolux update apply')

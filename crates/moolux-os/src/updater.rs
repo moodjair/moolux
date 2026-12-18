@@ -536,15 +536,25 @@ fn fetch(
         held.remove();
         return Err("the download does not match the manifest's checksum; nothing was changed".into());
     }
-    let payload = Payload::from_bundle(held.reader()?, Some(key))?;
+    // The kernel and initramfs are unpacked into files beside the download, not into memory.
+    let spool = keep.map(|d| d.join("unpack"));
+    if let Some(dir) = &spool {
+        let _ = fs::remove_dir_all(dir);
+    }
+    let payload = Payload::from_bundle_spooled(held.reader()?, Some(key), spool.as_deref())?;
     // The bundle must be the build the signed manifest promised, not another signed one.
     if payload.release.as_ref() != Some(&manifest.release) {
         return Err("the bundle is not the build the manifest names; nothing was changed".into());
     }
-    // The bundle is in the payload now, whole; the file is of no more use.
+    // The bundle is unpacked now; the download is of no more use.
     held.remove();
     progress.set("writing", 100, "writing the other slot and reading it back");
-    let slot = stage(&payload)?;
+    let staged = stage(&payload);
+    drop(payload);
+    if let Some(dir) = &spool {
+        let _ = fs::remove_dir_all(dir);
+    }
+    let slot = staged?;
     Ok(format!("{} is ready in slot {}; restart to try it (the old version returns by itself if it does not come up)", manifest.release.show(), slot))
 }
 

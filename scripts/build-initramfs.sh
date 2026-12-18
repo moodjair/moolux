@@ -115,7 +115,7 @@ ln -sf /bin "$ROOTFS_DIR/usr/sbin"
 VERSION_STR="$(cat "$ROOT_DIR/VERSION")"
 printf 'NAME="MooLux"\nID=moolux\nVERSION="%s"\nVERSION_ID="%s"\nPRETTY_NAME="MooLux %s"\nHOME_URL="https://github.com/moodjair/moolux"\nBUG_REPORT_URL="https://github.com/moodjair/moolux/issues"\n' \
     "$VERSION_STR" "$VERSION_STR" "$VERSION_STR" > "$ROOTFS_DIR/etc/os-release"
-printf 'source=https://github.com/moodjair/moolux/releases/download/latest\n' > "$ROOTFS_DIR/etc/update.conf"
+printf 'source=https://github.com/moodjair/moolux/releases/download/%s\n' "${UPDATE_CHANNEL:-stable}" > "$ROOTFS_DIR/etc/update.conf"
 
 # Installer support: bootloader images and an empty data filesystem (needs GRUB and
 # e2fsprogs on the build host).
