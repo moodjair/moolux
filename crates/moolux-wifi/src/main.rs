@@ -3,6 +3,7 @@
 mod config;
 mod daemon;
 mod gateway;
+mod hotspot;
 mod devices;
 mod eap;
 mod ie;
@@ -33,7 +34,9 @@ const USAGE: &str = "usage:
   wifi connect NAME --identity USER --pin SHA256
   wifi forget NAME
   wifi prefer NAME              join this saved network (it is tried first from now on)
-  wifi usb-eject VENDOR:PRODUCT   switch an adapter that shows up as a CD";
+  wifi usb-eject VENDOR:PRODUCT   switch an adapter that shows up as a CD
+  wifi hotspot [status|on|off|show]
+  wifi hotspot set SSID [PASS] [--channel CH] [--country CC] [--iface IFACE]";
 
 pub fn random(buf: &mut [u8]) -> Result<(), String> {
     // SAFETY: the buffer is valid for its length.
@@ -252,6 +255,64 @@ fn scan() -> Result<(), String> {
     Ok(())
 }
 
+fn hotspot_cmd(args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(String::as_str).unwrap_or("status");
+    match sub {
+        "status" => {
+            let cfg = hotspot::HotspotConfig::load()?;
+            println!(
+                "enabled={} ssid={} channel={} security={}",
+                if cfg.enabled { "yes" } else { "no" },
+                cfg.ssid,
+                cfg.channel,
+                if cfg.passphrase.is_empty() { "open" } else { "wpa2" }
+            );
+            Ok(())
+        }
+        "show" => {
+            let cfg = hotspot::HotspotConfig::load()?;
+            let iface = cfg.interface.as_deref().unwrap_or("wlan0");
+            print!("{}", cfg.to_hostapd_conf(iface)?);
+            Ok(())
+        }
+        "on" | "off" => {
+            let mut cfg = hotspot::HotspotConfig::load()?;
+            cfg.enabled = sub == "on";
+            cfg.save()?;
+            println!("wifi: hotspot {} ({})", sub, hotspot::PATH);
+            Ok(())
+        }
+        "set" => {
+            let ssid = args.get(1).ok_or(USAGE)?.clone();
+            let mut cfg = hotspot::HotspotConfig::load()?;
+            cfg.ssid = ssid;
+            let mut i = 2;
+            if let Some(next) = args.get(i) {
+                if !next.starts_with("--") {
+                    cfg.passphrase = next.clone();
+                    i += 1;
+                }
+            }
+            while let Some(flag) = args.get(i) {
+                let val = args.get(i + 1).ok_or(USAGE)?;
+                match flag.as_str() {
+                    "--channel" => {
+                        cfg.channel = val.parse().map_err(|_| format!("invalid channel {}", val))?;
+                    }
+                    "--country" => cfg.country = Some(val.clone()),
+                    "--iface" => cfg.interface = Some(val.clone()),
+                    _ => return Err(USAGE.into()),
+                }
+                i += 2;
+            }
+            cfg.save()?;
+            println!("wifi: hotspot saved to {}", hotspot::PATH);
+            Ok(())
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+
 fn main() {
     // SAFETY: restoring the default disposition before any other thread exists.
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
@@ -274,6 +335,7 @@ fn main() {
             }
         }),
         Some("prefer") => rest.first().ok_or_else(|| USAGE.to_string()).and_then(|s| prefer(s)),
+        Some("hotspot") => hotspot_cmd(rest),
         Some("daemon") => daemon::run(),
         // For adapters stuck in "CD" mode under another ID (see: wifi, "devices seen").
         Some("usb-eject") => match rest.first().and_then(|id| id.split_once(':')) {

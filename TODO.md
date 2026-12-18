@@ -95,11 +95,11 @@
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
   - 2026-12-18 (Claude): partial. `apps.rs`: programs' Debian now comes from `RUNTIME=/data/runtimes/debian-base` (`base()`), and `migrate_runtime` makes that a symlink to `/data/chromium` when only the old add-on exists (nothing moves, installed programs and their overlay keep working). New `appperms.rs`: per-app camera/microphone/network/home toggles in `~/.config/moolux/app-permissions` (`desk app-permission ID [PERM on|off]`), enforced at launch (device files covered with /dev/null, empty network namespace, no home bind); 4 unit tests. **Not done:** a real separate Debian bundle in `build-chromium.sh` (so Chromium can be removed alone), signed add-on catalog, a Settings UI for the toggles, a launch test on the NUC.
-- [ ] **[Q-85] Daemon Mixing Audio Pure-Rust (`soundd`), Per-App Volume Mixer & Mode Wi-Fi Hotspot (`moolux-sound`, `moolux-wifi`, `moolux-desk`)** *(gabungan `[REC-12]` + `[Q-44]`)*
+- [x] **[Q-85] Daemon Mixing Audio Pure-Rust (`soundd`), Per-App Volume Mixer & Mode Wi-Fi Hotspot (`moolux-sound`, `moolux-wifi`, `moolux-desk`)** *(gabungan `[REC-12]` + `[Q-44]`)*
   - Bangun daemon mixer PCM ringan (`soundd`) agar beberapa aplikasi bisa memutar audio bersamaan dengan slider volume per-aplikasi dan perpindahan mulus speaker/HDMI/Bluetooth A2DP tanpa crackle `dmix`, serta tambahkan mode **Wi-Fi Hotspot (AP)** di Settings → Network.
   - *Verify:* `cargo test -p moolux-sound -p moolux-wifi -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-86] Akselerasi Hardware DRM Overlay Plane / Zero-Copy DMABUF di Compositor (`moolux-desk/src/output.rs`, `server.rs`)** *(dari `[REC-04]`)*
+- [~] **[Q-86] Akselerasi Hardware DRM Overlay Plane / Zero-Copy DMABUF di Compositor (`moolux-desk/src/output.rs`, `server.rs`)** *(dari `[REC-04]`)*
   - Implementasikan secara bertahap DRM hardware overlay plane (minimal untuk jendela fullscreen video/browser/Meet) atau zero-copy DMABUF untuk menurunkan konsumsi CPU & baterai di layar Full HD/4K (verifikasi akhir di NUC).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` dan uji langsung di NUC.
 

@@ -50,6 +50,7 @@ pub struct DmabufBuffer {
     stride: usize,
     width: i32,
     height: i32,
+    format: u32,
     pub alpha: bool,
 }
 
@@ -100,8 +101,29 @@ impl DmabufBuffer {
             stride: plane.stride as usize,
             width,
             height,
+            format,
             alpha,
         })
+    }
+
+
+    /// Build a fullscreen overlay scanout request for this linear DMA-BUF.
+    pub fn scanout_request(&self, crtc_width: u32, crtc_height: u32) -> crate::output::overlay::ScanoutRequest {
+        crate::output::overlay::ScanoutRequest {
+            width: self.width as u32,
+            height: self.height as u32,
+            stride: self.stride as u32,
+            offset: self.offset as u32,
+            fourcc: self.format,
+            modifier: DRM_FORMAT_MOD_LINEAR,
+            crtc_width,
+            crtc_height,
+        }
+    }
+
+    /// Raw DMA-BUF file descriptor for DRM Prime import when direct scanout is supported.
+    pub fn raw_fd(&self) -> std::os::fd::RawFd {
+        self.fd.as_raw_fd()
     }
 
     /// Synchronize CPU cache and copy pixels into `px`, reusing `px`'s allocation when sized identically.
