@@ -400,6 +400,7 @@
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
   - 2026-12-18 (NUC, Melfas touch screen, Chrome test page): one finger works: `touch` and pointer events, no `wheel`, no `mouse`, vertical strokes are not turned into scrolls; the angles in a fast stroke are from Chrome joining points per frame (all points are there with `getCoalescedEvents`) and the panel's ~56 reports a second. Second finger added (`input.rs` `Fingers`, `events.rs` `finger_event`, ids 1.. beside 0); to be tried on the screen. No stylus on that panel, so the pen path is untested.
+  - 2026-12-18: two fingers verified on the NUC (Melfas panel, Chrome test page): `fingers_max=2`, no `wheel`/`mouse`. Not done: pinch-zoom in a real page (PDFCraft/Chrome) and the stylus (the panel has no pen).
 - [x] **[REC-03] Dukungan Slot A/B untuk Instalasi Frugal / Dual-Boot (`--alongside`) (`moolux-os/src/install.rs`, `slots.rs`)**
   - *(Assigned by Antigravity 2026-12-17)* `ARCHITECTURE.md` mencatat instalasi folder/frugal di samping Windows/Linux lain belum punya slot A/B sehingga tidak bisa memakai `moolux update` otomatis.
   - Dukung folder `slot-a/` & `slot-b/` + GRUB env flip agar pengguna dual-boot juga mendapat OTA atomik & rollback otomatis (pertahankan `init=/init panic=10`, trial boot, dan `moolux confirm`).
