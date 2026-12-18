@@ -20,6 +20,9 @@ jobs:
           rustup target add x86_64-unknown-linux-musl
       - name: Unit tests
         run: cargo test --workspace --no-fail-fast --target x86_64-unknown-linux-musl
+      - name: Fuzz targets compile, and the seed corpus runs through them
+        # The fuzzer itself (cargo +nightly fuzz run sftp) is run by hand or on a schedule.
+        run: cargo run --manifest-path fuzz/Cargo.toml --target x86_64-unknown-linux-gnu --bin replay
       - name: Clippy (errors only; the style lints are not enforced yet)
         run: |
           rustup component add clippy

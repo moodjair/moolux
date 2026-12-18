@@ -1,0 +1,53 @@
+[package]
+name = "moolux-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "cargo-fuzz targets for the parsers that read what arrives from the air or the network"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Not a member of the main workspace: it needs a nightly toolchain only to *run* the fuzzer
+# (`cargo +nightly fuzz run sftp`); `cargo check --manifest-path fuzz/Cargo.toml` is enough to
+# see that the targets still compile, and `cargo run --bin replay` feeds the seed corpus to
+# every target on stable (used by tests/run.sh and CI).
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+hmac = "0.12"
+p256 = { version = "0.13", default-features = false, features = ["arithmetic", "hash2curve"] }
+sha2 = "0.10"
+
+[[bin]]
+name = "replay"
+path = "src/replay.rs"
+
+[[bin]]
+name = "sftp"
+path = "fuzz_targets/sftp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ipp"
+path = "fuzz_targets/ipp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "avdtp"
+path = "fuzz_targets/avdtp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sae"
+path = "fuzz_targets/sae.rs"
+test = false
+doc = false
+bench = false

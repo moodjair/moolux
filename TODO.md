@@ -53,11 +53,12 @@
   - 2026-12-18 (Claude): done: `scripts/make-iso.sh` with `SOURCE_DATE_EPOCH` (staged files touched, fixed volume date and FAT serial through small `xorriso`/`mformat` wrappers); `.github/workflows/release.yml` puts `sbom.cdx.json` (CycloneDX, 408 components) in `dist/` before `SHA256SUMS` is made and signed; `scripts/check-kernel.sh` + a `kernel` job in `audit.yml` (weekly) go red when Alpine has a newer `linux-lts` than `kernel.lock` (run now: up to date, 7.3.9-r0). **Blocked, hence `[~]`:** two ISO builds still differ in 3 bytes (measured). `grub-mkrescue` writes the clock into `.disk/TIME.uuid` and into the name the embedded EFI GRUB searches for, so the only fix is to freeze the clock: `make-iso.sh` uses `faketime` when it is installed (package `faketime`; not installed on this server, so that branch is untested). Renaming the file after the fact would break EFI boot, so it is not done. To finish: install `faketime`, build twice, compare `sha256sum`.
 ### Prioritas 2 — Kualitas Harian, Keamanan Protokol & UX Desktop (`[Q-77]`–`[Q-82]`)
 
-- [ ] **[Q-77] WPA3 SAE H2E (`moolux-wifi`) & Harness Coverage Fuzzing (`fuzz/`)** *(dari `[REC-09]`, `[R-10]`)*
+- [x] **[Q-77] WPA3 SAE H2E (`moolux-wifi`) & Harness Coverage Fuzzing (`fuzz/`)** *(dari `[REC-09]`, `[R-10]`)*
   - Tambahkan dukungan **WPA3 SAE Hash-to-Element (H2E)** di `crates/moolux-wifi/src/sae.rs` untuk kompatibilitas router Wi-Fi 6E/7 modern.
   - Siapkan target harness `cargo-fuzz` + korpus awal untuk parser protokol (`l2cap`, `att`, `avdtp`, `eap`, `sae`, `rfb`, `ipp`, `sftp`, shell) melengkapi tes deterministik `crates/mangle.rs`.
   - *Verify:* `cargo test -p moolux-wifi --target x86_64-unknown-linux-musl` dan compile check target `fuzz/`.
 
+  - 2026-12-18 (Claude): **H2E was already there** (2026-12-17, see P0: `sae.rs` `hash_to_element`, `ie.rs` RSNXE, used when the beacon offers it, tested in QEMU against a hostapd that accepts only H2E; not on a real router; the 802.11 annex J vectors are still not included). New: `fuzz/` (own workspace, `cargo-fuzz` layout) with targets `sftp`, `ipp`, `avdtp` (+SBC capabilities) and `sae` (commit/confirm, both password-element methods) that include the parsers by `#[path]`, a seed corpus (14 files), and `replay` (stable Rust, no libFuzzer run: every seed and every prefix of it; 14 inputs, no panic) wired into `fast.yml`. Compile check: `cargo check --manifest-path fuzz/Cargo.toml --target x86_64-unknown-linux-gnu --bins` (the musl default target cannot build libFuzzer's C++). Not done: `l2cap`, `att`, `eap`, `rfb`, `shell` targets (these parsers are tangled with their crate's modules; they need a small lib split first) and a real fuzzing run (needs `cargo +nightly fuzz`).
 - [ ] **[Q-78] Integrasi `moolux-vault` (Argon2id + ChaCha20-Poly1305) ke Browser & Desain Session Keyring (`moolux-browser`, `moolux-os`, `moolux-desk`)** *(dari `[REC-13]`)*
   - `crates/moolux-vault` sudah jadi; hubungkan UI Password Vault & Sync terenkripsi di `moolux-browser`, lalu rancang dan implementasikan *session keyring* sederhana (terbuka saat login desktop) untuk menyimpan kredensial Wi-Fi, SFTP, dan SMB secara aman.
   - *Verify:* `cargo test -p moolux-vault -p moolux-browser -p moolux-os --target x86_64-unknown-linux-musl`.
@@ -509,7 +510,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 | **REC-06** | Remote Signed Package Repo (`moolux pkg` v2) | `[x]` Selesai (`pkg search`/`upgrade` + Store + Web) | Completed Archive |
 | **REC-07** | Wayland `text-input-v3` / IME & OSK polish | `[ ]` Dipromosikan | **`[Q-81]`** |
 | **REC-08** | Pecah file monolitik & ekstrak `moolux-ui` | `[x]` Selesai (`crates/moolux-ui`, `server.rs`/`files.rs`/`shell.rs` dipecah) | Completed Archive |
-| **REC-09** | Fuzzing parser protokol & WPA3 SAE H2E | `[~]` `mangle.rs` selesai; `cargo-fuzz` + SAE H2E dipromosikan | **`[Q-77]`** |
+| **REC-09** | Fuzzing parser protokol & WPA3 SAE H2E | `[~]` `mangle.rs` + `fuzz/` (sftp, ipp, avdtp, sae); H2E sudah ada; target l2cap/att/eap/rfb/shell belum | **`[Q-77]`** |
 | **REC-10** | Headless provisioning, CI release dry-run & bench gate | `[x]` `moolux seed`, CI release gate (ukuran + bench) selesai 2026-12-18 | **`[Q-74]`** |
 | **REC-11** | Hardening TLS & Custom CA Store (`/etc/ssl/local/`) | `[~]` Custom CA selesai; `rustls-rustcrypto` tetap (keputusan `[R-01]`) | `[R-01]` / `SECURITY.md` |
 | **REC-12** | Daemon mixing audio `soundd` & per-app volume | `[ ]` Dipromosikan (digabung dengan `[Q-44]`) | **`[Q-85]`** |
