@@ -336,6 +336,8 @@ struct State {
     /// Which kind of popup is open, and since when: a new one fades in like the menu.
     popup_kind: Option<std::mem::Discriminant<Popup>>,
     popup_since: Option<Instant>,
+    /// The slots of the fingers beside the first that a program was told about.
+    extra_fingers: Vec<u32>,
     /// The window that was last told it is the active one (`activated`), so that toolkits
     /// draw it as focused and the others as in the background.
     activated: Option<wl_surface::WlSurface>,
@@ -851,6 +853,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         menu_since: None,
         popup_kind: None,
         popup_since: None,
+        extra_fingers: Vec::new(),
         activated: None,
         slid: Instant::now(),
         screen_locked: false,
