@@ -115,6 +115,22 @@ pub fn pinned_key() -> Option<Vec<u8>> {
     fs::read(UPDATE_KEY).ok()
 }
 
+/// Copy everything, counting the SHA-256 and the length on the way.
+fn copy_hashing(from: &mut impl Read, to: &mut impl io::Write) -> io::Result<(String, u64)> {
+    let (mut hasher, mut chunk, mut total) = (Sha256::new(), vec![0u8; 1 << 16], 0u64);
+    loop {
+        let n = from.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&chunk[..n]);
+        to.write_all(&chunk[..n])?;
+        total += n as u64;
+    }
+    to.flush()?;
+    Ok((hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect(), total))
+}
+
 fn sha256(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{:02x}", b)).collect()
 }
@@ -235,6 +251,119 @@ impl Payload {
             None => None,
         };
         Ok(Payload { kernel, initrd, release })
+    }
+
+    /// A bundle that carries only the userspace layer (`userspace`, the head of the initramfs):
+    /// the kernel and the base layer (modules, firmware) come from the slot this system runs,
+    /// which must be exactly what the signed release note names (`kernel`, `base`, `base_size`).
+    /// The composed files are spooled into `spool` and checked like those of a whole bundle.
+    pub(crate) fn from_delta(source: impl Read, key: &[u8], spool: &Path, running: &Path) -> Result<Payload, String> {
+        let fail = |e: io::Error| format!("bundle: {}", e);
+        let mut source = source;
+        let mut head = Vec::new();
+        source.by_ref().take(2).read_to_end(&mut head).map_err(fail)?;
+        let raw = io::Cursor::new(head.clone()).chain(source);
+        let plain: Box<dyn Read + '_> = if head == [0x1f, 0x8b] { Box::new(GzDecoder::new(raw)) } else { Box::new(raw) };
+        let mut archive = tar::Archive::new(plain.take(MAX_BUNDLE));
+        fs::create_dir_all(spool).map_err(fail)?;
+        let user_path = spool.join("userspace.part");
+        let (mut user, mut sums, mut signature, mut release) = (None::<String>, None::<Vec<u8>>, None::<Vec<u8>>, None::<Vec<u8>>);
+        let result = (|| -> Result<Payload, String> {
+            for entry in archive.entries().map_err(fail)?.raw(true) {
+                let mut entry = entry.map_err(fail)?;
+                let name = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
+                let limit = match name.as_str() {
+                    "userspace" => MAX_INITRD,
+                    "SHA256SUMS" => MAX_SUMS,
+                    "SHA256SUMS.sig" => MAX_SIGNATURE,
+                    "release" => MAX_RELEASE,
+                    _ => continue,
+                };
+                let size = entry.size();
+                if !entry.header().entry_type().is_file() || size > limit {
+                    return Err(format!("bundle: {} is not a single regular file of a sensible size", name));
+                }
+                if name == "userspace" {
+                    if user.is_some() {
+                        return Err("bundle: userspace twice".into());
+                    }
+                    let mut out = fs::File::create(&user_path).map_err(fail)?;
+                    let (sum, total) = copy_hashing(&mut entry, &mut out).map_err(fail)?;
+                    if total != size {
+                        return Err("bundle: it ends too early".into());
+                    }
+                    user = Some(sum);
+                    continue;
+                }
+                let mut data = Vec::new();
+                entry.read_to_end(&mut data).map_err(fail)?;
+                let slot = match name.as_str() {
+                    "SHA256SUMS" => &mut sums,
+                    "SHA256SUMS.sig" => &mut signature,
+                    _ => &mut release,
+                };
+                if slot.replace(data).is_some() {
+                    return Err(format!("bundle: {} twice", name));
+                }
+            }
+            io::copy(&mut archive.into_inner(), &mut io::sink()).map_err(fail)?;
+            let (Some(user), Some(release_body)) = (user, release) else { return Err("not a MooLux userspace update bundle".into()) };
+            let sums = String::from_utf8_lossy(&sums.unwrap_or_default()).into_owned();
+            if !signed_by(key, sums.as_bytes(), &signature.unwrap_or_default()) {
+                return Err("this bundle is not signed with this system's update key; nothing was changed".into());
+            }
+            for (name, sum) in [("userspace", user.clone()), ("release", sha256(&release_body))] {
+                if !sums.lines().any(|l| l == format!("{}  {}", sum, name)) {
+                    return Err(format!("the bundle is damaged: checksum of {} does not match", name));
+                }
+            }
+            let text = String::from_utf8_lossy(&release_body).into_owned();
+            let parsed = Release::parse(&text).ok_or("the bundle's release information is not valid")?;
+            let field = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(|v| v.trim().to_string());
+            let hexed = |v: Option<String>| v.filter(|v| v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit()));
+            let (Some(kernel_sum), Some(base_sum), Some(base_size)) =
+                (hexed(field("kernel")), hexed(field("base")), field("base_size").and_then(|v| v.parse::<u64>().ok()).filter(|n| *n > 0 && *n <= MAX_INITRD))
+            else {
+                return Err("the bundle names no kernel and base layer: it is not a userspace update".into());
+            };
+            // What this system runs must be exactly what the signed note was made against.
+            let kernel_from = running.join("vmlinuz");
+            let kernel_out = spool.join("vmlinuz.unpacked");
+            let mut kernel = Body::File(kernel_out.clone(), String::new());
+            let (sum, _) = copy_hashing(&mut fs::File::open(&kernel_from).map_err(|e| format!("{}: {}", kernel_from.display(), e))?, &mut fs::File::create(&kernel_out).map_err(fail)?).map_err(fail)?;
+            if sum != kernel_sum {
+                return Err("this system runs another kernel than the one this userspace update was made for; a whole update is needed".into());
+            }
+            if let Body::File(_, s) = &mut kernel {
+                *s = sum;
+            }
+            // The initramfs is two layers one after the other: userspace, then the base (modules and
+            // firmware), which is the tail of the running one.
+            let initrd_from = running.join("initrd");
+            let initrd_out = spool.join("initrd.unpacked");
+            let mut initrd = Body::File(initrd_out.clone(), String::new());
+            let mut out = fs::File::create(&initrd_out).map_err(fail)?;
+            io::copy(&mut fs::File::open(&user_path).map_err(fail)?, &mut out).map_err(fail)?;
+            let mut old = fs::File::open(&initrd_from).map_err(|e| format!("{}: {}", initrd_from.display(), e))?;
+            let length = old.metadata().map_err(fail)?.len();
+            let wrong = || "this system's base layer (modules, firmware) is not the one this userspace update was made for; a whole update is needed".to_string();
+            if length < base_size {
+                return Err(wrong());
+            }
+            io::Seek::seek(&mut old, io::SeekFrom::Start(length - base_size)).map_err(fail)?;
+            let (base_have, copied) = copy_hashing(&mut old, &mut out).map_err(fail)?;
+            if copied != base_size || base_have != base_sum {
+                return Err(wrong());
+            }
+            drop(out);
+            let (whole, _) = copy_hashing(&mut fs::File::open(&initrd_out).map_err(fail)?, &mut io::sink()).map_err(fail)?;
+            if let Body::File(_, s) = &mut initrd {
+                *s = whole;
+            }
+            Ok(Payload { kernel, initrd, release: Some(parsed) })
+        })();
+        let _ = fs::remove_file(&user_path);
+        result
     }
 
     fn from_directory(dir: &Path) -> Option<Payload> {
@@ -526,6 +655,30 @@ fn state() -> Result<State, String> {
         root,
         _esp: esp,
     })
+}
+
+/// The slot this system booted from, while its files may be read (the boot partition stays
+/// mounted as long as this is held).
+pub struct Running {
+    dir: PathBuf,
+    _state: Option<State>,
+}
+
+impl Running {
+    pub fn at(dir: PathBuf) -> Running {
+        Running { dir, _state: None }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+}
+
+/// The booted slot, if this is an installed system whose slot holds a kernel and initramfs.
+pub fn running_slot() -> Option<Running> {
+    let s = state().ok()?;
+    let dir = s.root.join(s.booted);
+    (dir.join("vmlinuz").is_file() && dir.join("initrd").is_file()).then(|| Running { dir, _state: Some(s) })
 }
 
 pub fn status() -> Result<(), String> {
@@ -926,6 +1079,46 @@ mod tests {
         let bad = format!("{}  vmlinuz\n{}  initrd\n", sha256(b"K"), sha256(b"X"));
         assert!(Payload::from_bundle_spooled(&bundle(&bad)[..], None, Some(&dir.join("unpack"))).is_err());
         assert!(!dir.join("unpack/vmlinuz.unpacked").exists() && !dir.join("unpack/initrd.unpacked").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_userspace_bundle_is_joined_to_the_running_kernel_and_base_layer() {
+        let dir = std::env::temp_dir().join(format!("delta-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let slot = dir.join("running");
+        fs::create_dir_all(&slot).unwrap();
+        fs::write(slot.join("vmlinuz"), b"KERNEL").unwrap();
+        fs::write(slot.join("initrd"), b"-OLD-USERBASE-LAYER").unwrap();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[5u8; 32]);
+        let public = key.verifying_key().to_bytes();
+        let make = |kernel: &[u8], base: &[u8], user: &[u8]| {
+            let note = format!("version=1.0\nserial=5\nkernel={}\nbase={}\nbase_size={}\n", sha256(kernel), sha256(base), base.len());
+            let sums = format!("{}  userspace\n{}  release\n", sha256(user), sha256(note.as_bytes()));
+            let mut builder = tar::Builder::new(Vec::new());
+            for (n, b) in [("userspace", user.to_vec()), ("release", note.into_bytes()), ("SHA256SUMS", sums.clone().into_bytes()), ("SHA256SUMS.sig", ed25519_dalek::Signer::sign(&key, sums.as_bytes()).to_bytes().to_vec())] {
+                let mut h = tar::Header::new_gnu();
+                h.set_size(b.len() as u64);
+                h.set_mode(0o644);
+                builder.append_data(&mut h, n, &b[..]).unwrap();
+            }
+            builder.into_inner().unwrap()
+        };
+        let payload = Payload::from_delta(&make(b"KERNEL", b"BASE-LAYER", b"-NEW")[..], &public, &dir.join("spool"), &slot).unwrap();
+        payload.write_slot(&dir.join("boot"), "b").unwrap();
+        assert_eq!(fs::read(dir.join("boot/b/vmlinuz")).unwrap(), b"KERNEL");
+        assert_eq!(fs::read(dir.join("boot/b/initrd")).unwrap(), b"-NEWBASE-LAYER");
+        assert_eq!(payload.release.as_ref().unwrap().serial, 5);
+        drop(payload);
+        assert!(!dir.join("spool/initrd.unpacked").exists() && !dir.join("spool/userspace.part").exists());
+        // A base or kernel that is not the one it was made against: refused, nothing left over.
+        for bundle in [make(b"KERNEL", b"BASE-LAYER-X", b"-NEW"), make(b"OTHER", b"BASE-LAYER", b"-NEW")] {
+            let e = Payload::from_delta(&bundle[..], &public, &dir.join("spool"), &slot).err().unwrap();
+            assert!(e.contains("whole update is needed"), "{}", e);
+        }
+        // Another key's signature does not do.
+        let other = ed25519_dalek::SigningKey::from_bytes(&[6u8; 32]).verifying_key().to_bytes();
+        assert!(Payload::from_delta(&make(b"KERNEL", b"BASE-LAYER", b"-NEW")[..], &other, &dir.join("spool"), &slot).err().unwrap().contains("not signed"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

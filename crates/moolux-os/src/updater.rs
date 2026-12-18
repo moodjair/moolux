@@ -98,6 +98,17 @@ pub struct Manifest {
     pub bundle: String,
     pub size: u64,
     pub sha256: String,
+    /// A smaller bundle with only the userspace layer, for systems whose kernel and base
+    /// layer are the ones it was made against. Older systems do not read this.
+    pub delta: Option<Item>,
+}
+
+/// A file of an update source: its name, size and SHA-256 (from the signed manifest).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub name: String,
+    pub size: u64,
+    pub sha256: String,
 }
 
 fn plain_name(name: &str) -> bool {
@@ -121,7 +132,14 @@ impl Manifest {
         let bundle = value("bundle").filter(|b| plain_name(b)).ok_or_else(bad)?;
         let size: u64 = value("size").and_then(|v| v.parse().ok()).filter(|s| *s > 0 && *s <= slots::MAX_BUNDLE).ok_or_else(bad)?;
         let sha256 = value("sha256").filter(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit())).ok_or_else(bad)?.to_ascii_lowercase();
-        Ok(Manifest { release, bundle, size, sha256 })
+        // Optional, and only taken whole: a half-written entry is no delta.
+        let delta = (|| {
+            let name = value("delta").filter(|b| plain_name(b))?;
+            let size: u64 = value("delta_size")?.parse().ok().filter(|s| *s > 0 && *s <= slots::MAX_BUNDLE)?;
+            let sha256 = value("delta_sha256").filter(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()))?.to_ascii_lowercase();
+            Some(Item { name, size, sha256 })
+        })();
+        Ok(Manifest { release, bundle, size, sha256, delta })
     }
 }
 
@@ -383,13 +401,13 @@ struct Held {
 
 impl Held {
     /// Named after the checksum in the signed manifest; parts of other bundles are removed.
-    fn open(keep: Option<&Path>, manifest: &Manifest) -> Held {
+    fn open(keep: Option<&Path>, item: &Item) -> Held {
         let mut held = Held { path: None, file: None, mem: Vec::new(), len: 0, hasher: Sha256::new() };
         let Some(dir) = keep else { return held };
         if fs::create_dir_all(dir).is_err() {
             return held;
         }
-        let path = dir.join(format!("{}.part", manifest.sha256));
+        let path = dir.join(format!("{}.part", item.sha256));
         for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
             if entry.path() != path && entry.path().extension().is_some_and(|e| e == "part") {
                 let _ = fs::remove_file(entry.path());
@@ -407,7 +425,7 @@ impl Held {
                 hasher.update(&chunk[..n]);
                 len += n as u64;
             }
-            if len <= manifest.size {
+            if len <= item.size {
                 (held.hasher, held.len) = (hasher, len);
                 held.file = fs::OpenOptions::new().append(true).open(&path).ok();
                 if held.file.is_none() {
@@ -476,8 +494,63 @@ impl Held {
 /// How often in a row a connection may give nothing before the download is given up.
 const TRIES: u32 = 5;
 
+/// Download one file of the source into `held` (going on from what it has), and check its
+/// length and checksum against the signed manifest.
+fn download(source: &Source, item: &Item, held: &mut Held, progress: &Progress) -> Result<(), String> {
+    let mut chunk = vec![0u8; 1 << 16];
+    let mut shown = 101;
+    let mut failures = 0;
+    while held.len < item.size {
+        let before = held.len;
+        let problem = match source.open_from(&item.name, before) {
+            Ok((mut reader, start)) => {
+                if start != before {
+                    held.restart();
+                }
+                loop {
+                    let n = match reader.by_ref().take(item.size + 1 - held.len).read(&mut chunk) {
+                        Ok(0) => break "the connection ended early".to_string(),
+                        Ok(n) => n,
+                        Err(e) => break e.to_string(),
+                    };
+                    held.add(&chunk[..n]);
+                    let percent = (held.len * 100 / item.size).min(100) as u32;
+                    if percent != shown {
+                        shown = percent;
+                        progress.set("downloading", percent, &format!("{} of {} MiB", held.len >> 20, item.size >> 20));
+                    }
+                    if held.len > item.size {
+                        break String::new();
+                    }
+                }
+            }
+            Err(e) => e,
+        };
+        if held.len >= item.size {
+            break;
+        }
+        failures = if held.len > before { 1 } else { failures + 1 };
+        if failures >= TRIES {
+            return Err(format!("download: {} ({} of {} bytes; run it again to go on from there)", problem, held.len, item.size));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 1 } else { 2000 * failures as u64 }));
+    }
+    if held.len != item.size {
+        held.remove();
+        return Err(format!("the download has {} bytes, the manifest says {}", held.len, item.size));
+    }
+    progress.set("verifying", 100, "checking the signature");
+    if held.digest() != item.sha256 {
+        held.remove();
+        return Err("the download does not match the manifest's checksum; nothing was changed".into());
+    }
+    Ok(())
+}
+
 /// Download, check and stage. `stage` puts the checked payload where it boots from; `keep`
-/// is where a part of a download may wait.
+/// is where a part of a download may wait. `base` gives the slot this system runs: when the
+/// manifest offers a userspace-only bundle it is tried first (a few MiB instead of ~150), and
+/// if it does not fit this system the whole bundle is fetched as before.
 fn fetch(
     source: &Source,
     manifest: &Manifest,
@@ -485,69 +558,44 @@ fn fetch(
     running: Option<&Release>,
     keep: Option<&Path>,
     progress: &Progress,
+    base: &dyn Fn() -> Option<slots::Running>,
     stage: &mut dyn FnMut(&Payload) -> Result<String, String>,
 ) -> Result<String, String> {
     allowed(running, &manifest.release, false)?;
-    let mut held = Held::open(keep, manifest);
-    let mut chunk = vec![0u8; 1 << 16];
-    let mut shown = 101;
-    let mut failures = 0;
-    while held.len < manifest.size {
-        let before = held.len;
-        let problem = match source.open_from(&manifest.bundle, before) {
-            Ok((mut reader, start)) => {
-                if start != before {
-                    held.restart();
-                }
-                loop {
-                    let n = match reader.by_ref().take(manifest.size + 1 - held.len).read(&mut chunk) {
-                        Ok(0) => break "the connection ended early".to_string(),
-                        Ok(n) => n,
-                        Err(e) => break e.to_string(),
-                    };
-                    held.add(&chunk[..n]);
-                    let percent = (held.len * 100 / manifest.size).min(100) as u32;
-                    if percent != shown {
-                        shown = percent;
-                        progress.set("downloading", percent, &format!("{} of {} MiB", held.len >> 20, manifest.size >> 20));
-                    }
-                    if held.len > manifest.size {
-                        break String::new();
-                    }
-                }
-            }
-            Err(e) => e,
-        };
-        if held.len >= manifest.size {
-            break;
-        }
-        failures = if held.len > before { 1 } else { failures + 1 };
-        if failures >= TRIES {
-            return Err(format!("download: {} ({} of {} bytes; run it again to go on from there)", problem, held.len, manifest.size));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 1 } else { 2000 * failures as u64 }));
-    }
-    if held.len != manifest.size {
-        held.remove();
-        return Err(format!("the download has {} bytes, the manifest says {}", held.len, manifest.size));
-    }
-    progress.set("verifying", 100, "checking the signature");
-    if held.digest() != manifest.sha256 {
-        held.remove();
-        return Err("the download does not match the manifest's checksum; nothing was changed".into());
-    }
     // The kernel and initramfs are unpacked into files beside the download, not into memory.
     let spool = keep.map(|d| d.join("unpack"));
     if let Some(dir) = &spool {
         let _ = fs::remove_dir_all(dir);
     }
-    let payload = Payload::from_bundle_spooled(held.reader()?, Some(key), spool.as_deref())?;
+    let mut payload = None;
+    if let (Some(delta), Some(spool)) = (&manifest.delta, &spool) {
+        if let Some(slot) = base() {
+            let mut held = Held::open(keep, delta);
+            let tried = download(source, delta, &mut held, progress).and_then(|()| Payload::from_delta(held.reader()?, key, spool, slot.dir()));
+            held.remove();
+            match tried {
+                Ok(p) => payload = Some(p),
+                // Not fatal: the whole bundle works for every system.
+                Err(e) => progress.set("downloading", 0, &format!("userspace update not used ({}); fetching the whole one", e)),
+            }
+        }
+    }
+    let payload = match payload {
+        Some(p) => p,
+        None => {
+            let whole = Item { name: manifest.bundle.clone(), size: manifest.size, sha256: manifest.sha256.clone() };
+            let mut held = Held::open(keep, &whole);
+            download(source, &whole, &mut held, progress)?;
+            let p = Payload::from_bundle_spooled(held.reader()?, Some(key), spool.as_deref())?;
+            // The bundle is unpacked now; the download is of no more use.
+            held.remove();
+            p
+        }
+    };
     // The bundle must be the build the signed manifest promised, not another signed one.
     if payload.release.as_ref() != Some(&manifest.release) {
         return Err("the bundle is not the build the manifest names; nothing was changed".into());
     }
-    // The bundle is unpacked now; the download is of no more use.
-    held.remove();
     progress.set("writing", 100, "writing the other slot and reading it back");
     let staged = stage(&payload);
     drop(payload);
@@ -588,7 +636,7 @@ pub fn apply(args: &[String]) -> Result<(), String> {
         progress.set("checking", 0, "reading the update source");
         slots::can_stage()?;
         let (source, manifest) = best(configured(source_arg)?, &key)?;
-        fetch(&source, &manifest, &key, Release::running().as_ref(), keep_dir().as_deref(), &progress, &mut |p| slots::stage(p).map(String::from))
+        fetch(&source, &manifest, &key, Release::running().as_ref(), keep_dir().as_deref(), &progress, &slots::running_slot, &mut |p| slots::stage(p).map(String::from))
     })();
     match &result {
         Ok(text) => {
@@ -703,7 +751,7 @@ mod tests {
         };
         let progress = Progress(f.dir.join("progress"));
         let mut staged = 0;
-        let r = fetch(&source, &manifest, &f.public, running, Some(&f.dir.join("keep")), &progress, &mut |_| {
+        let r = fetch(&source, &manifest, &f.public, running, Some(&f.dir.join("keep")), &progress, &|| None, &mut |_| {
             staged += 1;
             Ok("b".into())
         });
@@ -749,7 +797,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("held-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
-        let manifest = Manifest { release: release(1), size: data.len() as u64, sha256: hex(&Sha256::digest(&data)), bundle: "b".into() };
+        let manifest = Item { size: data.len() as u64, sha256: hex(&Sha256::digest(&data)), name: "b".into() };
         let mut held = Held::open(Some(&dir), &manifest);
         held.add(&data[..100_000]);
         // On disk, not in memory.
@@ -783,7 +831,7 @@ mod tests {
         let progress = Progress(f.dir.join("progress"));
         let keep = f.dir.join("keep");
         let (address, asked) = flaky_server(f.dir.clone(), size / 3 + 1, true);
-        let r = fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &mut |_| Ok("b".into()));
+        let r = fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &|| None, &mut |_| Ok("b".into()));
         assert!(r.is_ok(), "{:?}", r);
         assert_eq!(*asked.lock().unwrap(), [0, size / 3 + 1, 2 * (size / 3 + 1)]);
         assert_eq!(fs::read_dir(&keep).unwrap().count(), 0, "the part is removed when done");
@@ -792,23 +840,112 @@ mod tests {
         fs::write(keep.join(format!("{}.part", manifest.sha256)), &bytes[..1000]).unwrap();
         fs::write(keep.join("0000.part"), "old").unwrap();
         let (address, asked) = flaky_server(f.dir.clone(), size, true);
-        assert!(fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &mut |_| Ok("b".into())).is_ok());
+        assert!(fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &|| None, &mut |_| Ok("b".into())).is_ok());
         assert_eq!(*asked.lock().unwrap(), [1000]);
         assert_eq!(fs::read_dir(&keep).unwrap().count(), 0);
         // A server that sends no parts: from the start again. A wrong part: thrown away.
         fs::write(keep.join(format!("{}.part", manifest.sha256)), &bytes[..1000]).unwrap();
         let (address, _) = flaky_server(f.dir.clone(), size, false);
-        assert!(fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &mut |_| Ok("b".into())).is_ok());
+        assert!(fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &|| None, &mut |_| Ok("b".into())).is_ok());
         fs::write(keep.join(format!("{}.part", manifest.sha256)), vec![0u8; 1000]).unwrap();
         let (address, _) = flaky_server(f.dir.clone(), size, true);
-        let r = fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &mut |_| Ok("b".into()));
+        let r = fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &|| None, &mut |_| Ok("b".into()));
         assert!(r.unwrap_err().contains("checksum"));
         assert_eq!(fs::read_dir(&keep).unwrap().count(), 0);
         // Nothing comes at all: given up, and said so.
         let (address, asked) = flaky_server(f.dir.clone(), 0, true);
-        let r = fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &mut |_| Ok("b".into()));
+        let r = fetch(&Source::Url(address), &manifest, &f.public, None, Some(&keep), &progress, &|| None, &mut |_| Ok("b".into()));
         assert!(r.unwrap_err().contains("run it again"));
         assert_eq!(asked.lock().unwrap().len(), TRIES as usize);
+        let _ = fs::remove_dir_all(&f.dir);
+    }
+
+    /// A userspace-only bundle made against `kernel` and `base`, signed with the fixture's key.
+    fn delta_bundle(key: &SigningKey, release: &Release, kernel: &[u8], base: &[u8], user: &[u8]) -> Vec<u8> {
+        let note = format!(
+            "version={}\nserial={}\nkernel={}\nbase={}\nbase_size={}\n",
+            release.version,
+            release.serial,
+            hex(&Sha256::digest(kernel)),
+            hex(&Sha256::digest(base)),
+            base.len()
+        );
+        let sums = format!("{}  userspace\n{}  release\n", hex(&Sha256::digest(user)), hex(&Sha256::digest(note.as_bytes())));
+        let signature = key.sign(sums.as_bytes()).to_bytes();
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, body) in [("userspace", user.to_vec()), ("release", note.into_bytes()), ("SHA256SUMS", sums.into_bytes()), ("SHA256SUMS.sig", signature.to_vec())] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(body.len() as u64);
+            h.set_mode(0o644);
+            builder.append_data(&mut h, name, &body[..]).unwrap();
+        }
+        builder.into_inner().unwrap()
+    }
+
+    /// A source with a delta beside the whole bundle, and a slot of the running system.
+    fn delta_fixture(name: &str, new: &Release, base_in_slot: &[u8]) -> (Fixture, PathBuf) {
+        let f = fixture(name, new);
+        let (kernel, base) = (b"KERNEL".to_vec(), b"BASE-LAYER".to_vec());
+        let delta = delta_bundle(&f.key, new, &kernel, &base, b"-NEW-USERSPACE");
+        fs::write(f.dir.join("moolux-test.delta.bundle"), &delta).unwrap();
+        let text = fs::read_to_string(f.dir.join("manifest")).unwrap()
+            + &format!("delta=moolux-test.delta.bundle\ndelta_size={}\ndelta_sha256={}\n", delta.len(), hex(&Sha256::digest(&delta)));
+        fs::write(f.dir.join("manifest"), &text).unwrap();
+        fs::write(f.dir.join("manifest.sig"), f.key.sign(text.as_bytes()).to_bytes()).unwrap();
+        let slot = f.dir.join("running");
+        fs::create_dir_all(&slot).unwrap();
+        fs::write(slot.join("vmlinuz"), &kernel).unwrap();
+        fs::write(slot.join("initrd"), [b"OLD-USERSPACE-".as_slice(), base_in_slot].concat()).unwrap();
+        (f, slot)
+    }
+
+    fn run_with_base(f: &Fixture, slot: &Path) -> Result<String, String> {
+        let source = Source::Dir(f.dir.clone());
+        let manifest = source.manifest(&f.public)?;
+        assert!(manifest.delta.is_some());
+        let progress = Progress(f.dir.join("progress"));
+        let slot = slot.to_path_buf();
+        fetch(&source, &manifest, &f.public, Some(&release(1)), Some(&f.dir.join("keep")), &progress, &|| Some(slots::Running::at(slot.clone())), &mut |_| Ok("b".into()))
+    }
+
+    #[test]
+    fn a_userspace_update_replaces_the_whole_download_when_the_base_fits() {
+        let new = release(20260303000000);
+        let (f, slot) = delta_fixture("delta-ok", &new, b"BASE-LAYER");
+        // Without the whole bundle on the source, only the delta can have worked.
+        fs::remove_file(f.dir.join("moolux-test.bundle")).unwrap();
+        assert!(run_with_base(&f, &slot).unwrap().contains("slot b"));
+        assert!(!f.dir.join("keep/unpack").exists(), "nothing is left in the spool");
+        let _ = fs::remove_dir_all(&f.dir);
+    }
+
+    #[test]
+    fn another_base_or_kernel_falls_back_to_the_whole_bundle() {
+        let new = release(20260303000001);
+        let (f, slot) = delta_fixture("delta-other-base", &new, b"OTHER-BASE");
+        // The whole bundle is there: the update still works, by the longer way.
+        assert!(run_with_base(&f, &slot).unwrap().contains("slot b"));
+        // And with no whole bundle to fall back to, it fails instead of installing a mismatch.
+        fs::remove_file(f.dir.join("moolux-test.bundle")).unwrap();
+        assert!(run_with_base(&f, &slot).is_err());
+        let _ = fs::remove_dir_all(&f.dir);
+        let (f, slot) = delta_fixture("delta-other-kernel", &release(20260303000002), b"BASE-LAYER");
+        fs::write(slot.join("vmlinuz"), b"ANOTHER-KERNEL").unwrap();
+        fs::remove_file(f.dir.join("moolux-test.bundle")).unwrap();
+        assert!(run_with_base(&f, &slot).is_err());
+        let _ = fs::remove_dir_all(&f.dir);
+    }
+
+    #[test]
+    fn a_delta_the_manifest_does_not_vouch_for_is_not_used() {
+        let new = release(20260303000003);
+        let (f, slot) = delta_fixture("delta-tampered", &new, b"BASE-LAYER");
+        // The delta changed on the way: its checksum is not the signed manifest's.
+        let mut bytes = fs::read(f.dir.join("moolux-test.delta.bundle")).unwrap();
+        bytes[600] ^= 1;
+        fs::write(f.dir.join("moolux-test.delta.bundle"), bytes).unwrap();
+        fs::remove_file(f.dir.join("moolux-test.bundle")).unwrap();
+        assert!(run_with_base(&f, &slot).is_err());
         let _ = fs::remove_dir_all(&f.dir);
     }
 

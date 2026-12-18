@@ -34,5 +34,15 @@ cp "$BUNDLE" "$OUT/$NAME"
 SIZE="$(wc -c < "$BUNDLE" | tr -d ' ')"
 SUM="$(sha256sum "$BUNDLE" | cut -d' ' -f1)"
 printf 'moolux-manifest 1\nversion=%s\nserial=%s\nbundle=%s\nsize=%s\nsha256=%s\n' "$VERSION" "$SERIAL" "$NAME" "$SIZE" "$SUM" > "$OUT/manifest"
+# A userspace-only bundle made from the same build (make-bundle.sh with DELTA=1), if there is one
+# beside it, is offered too; systems that cannot use it, and older ones, take the whole bundle.
+DELTA="${BUNDLE%.bundle}.delta.bundle"
+if [ -f "$DELTA" ]; then
+    DNAME="$(basename "$DELTA")"
+    tar -C "$TMP" -xf "$DELTA" release
+    [ "$(sed -n 's/^serial=//p' "$TMP/release")" = "$SERIAL" ] || { echo "[release] $DNAME is not of the same build as $NAME" >&2; exit 1; }
+    cp "$DELTA" "$OUT/$DNAME"
+    printf 'delta=%s\ndelta_size=%s\ndelta_sha256=%s\n' "$DNAME" "$(wc -c < "$DELTA" | tr -d ' ')" "$(sha256sum "$DELTA" | cut -d' ' -f1)" >> "$OUT/manifest"
+fi
 openssl pkeyutl -sign -rawin -inkey "$KEY" -in "$OUT/manifest" -out "$OUT/manifest.sig"
 echo "[release] $OUT: manifest, manifest.sig, $NAME (version $VERSION, build $SERIAL)"
