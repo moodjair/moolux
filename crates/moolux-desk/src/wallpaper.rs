@@ -218,7 +218,14 @@ fn gradient(base: u32, w: i32, h: i32) -> Vec<u32> {
 
 /// The MooLux wallpaper, drawn for the screen's size: an evening sky, a crescent moon and
 /// three ranges of hills.
+const BUILT_IN_PNG: &[u8] = include_bytes!("../assets/moolux-wallpaper.png");
+
 fn built_in(w: i32, h: i32) -> Vec<u32> {
+    if w > 0 && h > 0 {
+        if let Ok(pic) = moolux_picture::decode_bytes(BUILT_IN_PNG) {
+            return cover(&pic, w as usize, h as usize);
+        }
+    }
     let mut px = vec![0u32; (w * h).max(0) as usize];
     let (fw, fh) = (w.max(1) as f32, h.max(1) as f32);
     for y in 0..h {

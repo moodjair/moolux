@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 pub const THEMES: [(&str, &str); 4] = [("dark", "Dark"), ("light", "Light"), ("auto", "Auto"), ("contrast", "Contrast")];
-pub const ACCENTS: [(&str, u32, u32); 5] = [("mint", 0x6f8f57, 0x5f7550), ("blue", 0x4f86c6, 0x3d678f), ("purple", 0x8a68b8, 0x6a5090), ("teal", 0x3f9c96, 0x2f7570), ("amber", 0xc08a30, 0x8f6726)];
+pub const ACCENTS: [(&str, u32, u32); 5] = [("mint", 0x35a854, 0x41584d), ("blue", 0x4f86c6, 0x3d678f), ("purple", 0x8a68b8, 0x6a5090), ("teal", 0x3f9c96, 0x2f7570), ("amber", 0xc08a30, 0x8f6726)];
 /// The hours that count as day, for "auto" and the evening night light.
 pub const DAYS: [(&str, u32, u32); 3] = [("06:00-18:00", 6, 18), ("07:00-19:00", 7, 19), ("08:00-20:00", 8, 20)];
 

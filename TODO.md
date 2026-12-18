@@ -103,7 +103,7 @@
   - Implementasikan secara bertahap DRM hardware overlay plane (minimal untuk jendela fullscreen video/browser/Meet) atau zero-copy DMABUF untuk menurunkan konsumsi CPU & baterai di layar Full HD/4K (verifikasi akhir di NUC).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` dan uji langsung di NUC.
 
-- [ ] **[Q-87] Paritas Visual Desktop MooLux 6.0 (Cinnamon `Mint-Y`), Ikon `Mint-Y` & Proporsi File Explorer `Nemo` (`moolux-ui`, `moolux-desk`)**
+- [~] **[Q-87] Paritas Visual Desktop MooLux 6.0 (Cinnamon `Mint-Y`), Ikon `Mint-Y` & Proporsi File Explorer `Nemo` (`moolux-ui`, `moolux-desk`)**
   - *(Assigned 2026-12-18 — hasil analisa langsung NUC `djairx` MooLux 6.0 Cinnamon + Mint-Y + Nemo)*
   - **Panel & Taskbar (`server.rs`, `server/paint.rs`, `server/events.rs`, `server/windows.rs`, `server/shell.rs`, `server/tips.rs`):**
     - Pertahankan tinggi `PANEL_H = 40`, ubah warna latar panel ke `#1d1d21` (gaya `Mint-Y-Dark`).

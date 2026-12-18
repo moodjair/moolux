@@ -503,26 +503,26 @@ impl State {
         let (top, panel) = (l.top, self.screen.1 - PANEL_H);
         let menu_top = top - HEAD;
         c.shadow(0, menu_top, MENU_W, panel - menu_top, 12);
-        c.round(0, menu_top, MENU_W, panel - menu_top + 6, 8, 0x2b2b2b);
-        self.backdrop.glass(c, ui::Rect { x: 0, y: menu_top, w: MENU_W, h: panel - menu_top }, 8, 0x2b2b2b, 236);
+        c.round(0, menu_top, MENU_W, panel - menu_top + 6, 8, 0x222226);
+        self.backdrop.glass(c, ui::Rect { x: 0, y: menu_top, w: MENU_W, h: panel - menu_top }, 8, 0x222226, 240);
         // Darker left icon rail (Mint Cinnamon style).
-        c.round(0, menu_top, RAIL_W, panel - menu_top + 6, 8, 0x202020);
-        c.fill(RAIL_W - 6, menu_top, 6, panel - menu_top, 0x202020);
-        c.fill(RAIL_W, menu_top, 1, panel - menu_top, 0x3c3c3c);
+        c.round(0, menu_top, RAIL_W, panel - menu_top + 6, 8, 0x303036);
+        c.fill(RAIL_W - 6, menu_top, 6, panel - menu_top, 0x303036);
+        c.fill(RAIL_W, menu_top, 1, panel - menu_top, 0x303036);
         let (px, py) = self.pointer;
         let over_rect = |x: i32, y: i32, w: i32, h: i32| px >= x && px < x + w && py >= y && py < y + h;
         // Rail: quick-launch at top, session/power at bottom.
         for (k, (_, kind)) in RAIL_TOP.iter().enumerate() {
             let (rx, ry) = (7, menu_top + 10 + k as i32 * 44);
             let hovered = over_rect(rx, ry, 38, 38);
-            c.round(rx, ry, 38, 38, 8, if hovered { ui::SELECT } else { 0x2b2b2b });
+            c.round(rx, ry, 38, 38, 8, if hovered { ui::SELECT } else { 0x222226 });
             ui::icon(c, kind, rx + 7, ry + 7, 24);
         }
         let mut named = None;
         for (k, (label, kind)) in RAIL_BOT.iter().enumerate() {
             let (rx, ry) = (7, panel - 10 - (RAIL_BOT.len() - k) as i32 * 44);
             let hovered = over_rect(rx, ry, 38, 38);
-            c.round(rx, ry, 38, 38, 8, if hovered { ui::SELECT } else { 0x2b2b2b });
+            c.round(rx, ry, 38, 38, 8, if hovered { ui::SELECT } else { 0x222226 });
             ui::icon(c, kind, rx + 7, ry + 7, 24);
             if hovered {
                 // What it does, beside it: an icon alone is a guess when it switches off.
@@ -562,7 +562,7 @@ impl State {
                 c.round(RAIL_W + 8, y + 2, CAT_W - 16, ROW_H - 4, 5, ui::SELECT);
             }
             ui::icon(c, group_icon(group), RAIL_W + 14, y + 6, 22);
-            c.text(RAIL_W + 44, y + text_y, group, 0xdadada);
+            c.text(RAIL_W + 44, y + text_y, group, 0xe1e1e1);
         }
         let list_x = RAIL_W + CAT_W;
         if l.list.is_empty() {
@@ -578,7 +578,7 @@ impl State {
                 c.round(list_x + 8, y + 2, LIST_W - 16 - bar_w, ROW_H - 4, 5, ui::SELECT);
             }
             ui::icon(c, icon(&e.args), list_x + 14, y + 5, 24);
-            c.text(list_x + 48, y + text_y, &ui::clip(&e.label, ((LIST_W - 60 - bar_w) / crate::canvas::glyph_w()) as usize), 0xdadada);
+            c.text(list_x + 48, y + text_y, &ui::clip(&e.label, ((LIST_W - 60 - bar_w) / crate::canvas::glyph_w()) as usize), 0xe1e1e1);
         }
         if l.list.len() > l.page_size {
             let bar = ui::Scrollbar {

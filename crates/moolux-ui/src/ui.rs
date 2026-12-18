@@ -632,10 +632,10 @@ fn smooth_icon(kind: &str, s: i32) -> Picture {
 fn draw_icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
     let p = |v: i32| v * s / 40;
     let folder = |c: &mut Canvas| {
-        c.round(x + p(2), y + p(5), p(16), p(9), p(2), 0x6e8b56);
-        c.round(x + p(2), y + p(10), p(36), p(26), p(3), 0x8fa876);
-        c.fill(x + p(2), y + p(12), p(36), p(2), 0xb0c998);
-        c.fill(x + p(2), y + p(33), p(36), p(2), 0x76905e);
+        c.round(x + p(2), y + p(5), p(16), p(9), p(2), 0x1f953f);
+        c.round(x + p(5), y + p(9), p(30), p(5), p(1), 0xe4e4e4);
+        c.round(x + p(2), y + p(11), p(36), p(25), p(3), 0x50c16f);
+        c.fill(x + p(2), y + p(33), p(36), p(2), 0x1f953f);
     };
     match kind {
         "moolux" => mark(c, x, y, s),
@@ -664,12 +664,12 @@ fn draw_icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
         "folder" | "files" | "mc" => folder(c),
         "home" => {
             folder(c);
-            // A house on it.
-            c.fill(x + p(15), y + p(22), p(10), p(9), 0xf2f2f2);
+            // Mint-Y dark house emblem.
+            c.fill(x + p(15), y + p(22), p(10), p(9), 0x2f3e1f);
             for k in 0..p(7) {
-                c.fill(x + p(20) - k, y + p(16) + k, 2 * k + 1, 1, 0xf2f2f2);
+                c.fill(x + p(20) - k, y + p(16) + k, 2 * k + 1, 1, 0x2f3e1f);
             }
-            c.fill(x + p(19), y + p(26), p(3), p(5), 0x6f8a5a);
+            c.fill(x + p(19), y + p(26), p(3), p(5), 0x50c16f);
         }
         "computer" | "monitor" | "tasks" => {
             c.round(x + p(3), y + p(5), p(34), p(23), p(3), 0x5a5a5a);

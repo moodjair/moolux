@@ -57,7 +57,7 @@ impl State {
         let home = self.session.as_ref().map(|s| PathBuf::from(&s.user.home));
         let mut out = Vec::new();
         // The modern desktop has no shortcuts, only the user's own files.
-        for (label, args, kind) in ICONS.iter().filter(|_| !self.is_modern()) {
+        for (label, args, kind) in ICONS.iter().filter(|_| false) {
             let onto = match *label {
                 "Home" => home.clone().map(Onto::Folder),
                 "Trash" => Some(Onto::Trash),

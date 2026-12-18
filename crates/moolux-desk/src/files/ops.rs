@@ -133,7 +133,19 @@ pub(super) fn kind_of(name: &str, dir: bool) -> Kind {
         Kind::Picture
     } else if ARCHIVES.iter().any(|x| lower.ends_with(x)) {
         Kind::Archive
-    } else if ends(&[".txt", ".md", ".conf", ".sh", ".log", ".rs", ".py", ".json", ".toml", ".yml", ".yaml", ".csv", ".html", ".htm", ".xml", ".c", ".h", ".js", ".css", ".ini"]) || !lower.contains('.') {
+    } else if lower.ends_with(".pdf") {
+        Kind::Pdf
+    } else if ends(&[".mp4", ".mkv", ".webm", ".avi", ".mov"]) {
+        Kind::Video
+    } else if ends(&[".mp3", ".flac", ".ogg", ".wav", ".m4a", ".opus"]) {
+        Kind::Audio
+    } else if ends(&[".rs", ".py", ".sh", ".js", ".ts", ".c", ".h", ".cpp", ".go", ".java", ".json", ".toml", ".yml", ".yaml", ".html", ".htm", ".xml", ".css"]) {
+        Kind::Code
+    } else if ends(&[".doc", ".docx", ".odt", ".xls", ".xlsx", ".ods", ".ppt", ".pptx", ".odp", ".csv"]) {
+        Kind::Document
+    } else if lower.ends_with(".appimage") || lower.ends_with(".elf") {
+        Kind::Executable
+    } else if ends(&[".txt", ".md", ".conf", ".log", ".ini"]) || !lower.contains('.') {
         Kind::Text
     } else {
         Kind::Other
@@ -147,6 +159,20 @@ pub(super) fn type_label(name: &str, kind: Kind) -> String {
         (Kind::Folder, _) => "Folder".into(),
         (Kind::Picture, Some(e)) => format!("{} image", e.to_ascii_uppercase()),
         (Kind::Archive, _) => "Archive".into(),
+        (Kind::Pdf, _) => "PDF document".into(),
+        (Kind::Video, Some(e)) => format!("{} video", e.to_ascii_uppercase()),
+        (Kind::Audio, Some(e)) => format!("{} audio", e.to_ascii_uppercase()),
+        (Kind::Code, Some(e)) => match e {
+            "sh" => "Shell script".into(),
+            "rs" => "Rust source".into(),
+            "py" => "Python script".into(),
+            "html" | "htm" => "Web page".into(),
+            "json" => "JSON".into(),
+            "toml" | "yml" | "yaml" => "Configuration".into(),
+            e => format!("{} source", e.to_ascii_uppercase()),
+        },
+        (Kind::Document, Some(e)) => format!("{} document", e.to_ascii_uppercase()),
+        (Kind::Executable, _) => "Application".into(),
         (Kind::Text, None) => "Plain text".into(),
         (Kind::Text, Some(e)) => match e {
             "txt" => "Plain text".into(),

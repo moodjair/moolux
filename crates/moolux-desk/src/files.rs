@@ -30,12 +30,12 @@ pub use drag::drop_helper;
 
 const TOOL_H: i32 = 44;
 const TAB_H: i32 = 28;
-const SIDE: i32 = 176;
+const SIDE: i32 = 216;
 const STATUS_H: i32 = 26;
 const HEADER_H: i32 = 24;
-const LIST_H: i32 = 24;
+const LIST_H: i32 = 28;
 const COMPACT: (i32, i32) = (220, 24);
-const SIDE_ROW: i32 = 24;
+const SIDE_ROW: i32 = 30;
 const MENU_W: i32 = 214;
 const MENU_ROW: i32 = 22;
 const MAX_TABS: usize = 8;
@@ -46,6 +46,12 @@ const FOLDERS: [&str; 6] = ["Desktop", "Documents", "Downloads", "Music", "Pictu
 enum Kind {
     Folder,
     Picture,
+    Pdf,
+    Video,
+    Audio,
+    Code,
+    Document,
+    Executable,
     Text,
     Archive,
     Other,
@@ -539,12 +545,12 @@ fn icon(c: &mut Canvas, x: i32, y: i32, kind: Kind, u: i32) {
     match kind {
         Kind::Folder => {
             // Mint-Y: a green folder, its tab at the back and a lighter front.
-            part(1, 2, 7, 2, 0x6f8a58);
-            part(1, 3, 18, 13, 0x6f8a58);
-            part(2, 5, 16, 1, 0xe8ecef);
-            part(1, 6, 18, 11, 0x8fa876);
-            part(1, 6, 18, 1, 0xa9c08f);
-            part(1, 16, 18, 1, 0x7a9363);
+            part(1, 2, 7, 2, 0x1f953f);
+            part(1, 3, 18, 13, 0x1f953f);
+            part(2, 5, 16, 1, 0xe4e4e4);
+            part(1, 6, 18, 11, 0x50c16f);
+            part(1, 6, 18, 1, 0x71d28b);
+            part(1, 16, 18, 1, 0x1f953f);
         }
         Kind::Picture => {
             part(2, 1, 16, 16, 0xd9dde3);
@@ -558,6 +564,48 @@ fn icon(c: &mut Canvas, x: i32, y: i32, kind: Kind, u: i32) {
             part(3, 1, 14, 1, 0xc9a36f);
             part(9, 1, 2, 9, 0x5c4a35);
             part(8, 9, 4, 3, 0xdfe3ea);
+        }
+        Kind::Pdf => {
+            part(4, 1, 10, 16, 0xf2f2f2);
+            part(14, 4, 2, 13, 0xf2f2f2);
+            part(14, 1, 2, 3, 0xd64545);
+            part(4, 10, 12, 5, 0xd64545);
+            part(6, 12, 8, 1, 0xffffff);
+        }
+        Kind::Video => {
+            part(2, 3, 16, 12, 0x3b6ea5);
+            part(3, 4, 14, 10, 0x1f2d3d);
+            part(8, 6, 5, 6, 0x71d28b);
+        }
+        Kind::Audio => {
+            part(3, 2, 14, 14, 0x6a5090);
+            part(6, 10, 3, 3, 0xf2f2f2);
+            part(11, 9, 3, 3, 0xf2f2f2);
+            part(8, 4, 1, 7, 0xf2f2f2);
+            part(13, 4, 1, 6, 0xf2f2f2);
+            part(8, 4, 6, 2, 0xf2f2f2);
+        }
+        Kind::Code => {
+            part(4, 1, 10, 16, 0x2b2f36);
+            part(14, 4, 2, 13, 0x2b2f36);
+            part(14, 1, 2, 3, 0x35a854);
+            for line in [5, 8, 11, 14] {
+                part(6, line, 8, 1, 0x71d28b);
+            }
+        }
+        Kind::Document => {
+            part(4, 1, 10, 16, 0xf2f2f2);
+            part(14, 4, 2, 13, 0xf2f2f2);
+            part(14, 1, 2, 3, 0x3584e4);
+            for line in [5, 8, 11, 14] {
+                part(6, line, 8, 1, 0x3584e4);
+            }
+        }
+        Kind::Executable => {
+            part(3, 2, 14, 14, 0x3a3f46);
+            part(5, 4, 10, 10, 0x1f2226);
+            part(6, 6, 4, 2, 0x50c16f);
+            part(6, 10, 8, 1, 0xe4e4e4);
         }
         Kind::Text | Kind::Other => {
             part(4, 1, 10, 16, 0xeeeeec);
@@ -823,7 +871,7 @@ mod tests {
     fn shell_quoting_and_types() {
         assert_eq!(quote("/a b/it's"), "'/a b/it'\\''s'");
         assert_eq!(type_label("x.PNG", Kind::Picture), "PNG image");
-        assert_eq!(type_label("run.sh", Kind::Text), "Shell script");
+        assert_eq!(type_label("run.sh", Kind::Code), "Shell script");
         assert_eq!(type_label("a.bin", Kind::Other), "BIN file");
         assert_eq!(type_label("docs", Kind::Folder), "Folder");
     }

@@ -71,7 +71,7 @@ const PANEL_H: i32 = 40;
 /// The panel's words and pictures are placed as in a 34 px bar; this centres them.
 const PANEL_PAD: i32 = (PANEL_H - 34) / 2;
 const ITEM_H: i32 = 28;
-const BUTTON_W: i32 = 84;
+const BUTTON_W: i32 = 48;
 const TASK_W: i32 = 170;
 const MIN_W: i32 = 360;
 const MIN_H: i32 = 200;

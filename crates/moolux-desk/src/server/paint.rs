@@ -103,7 +103,7 @@ impl State {
         self.draw_popups(c);
         let (bar, modern) = (self.bar_top(), self.is_modern());
         let top = bar + PANEL_PAD;
-        self.backdrop.glass(c, ui::Rect { x: 0, y: bar, w, h: PANEL_H }, 0, 0x2f2f2f, 218);
+        self.backdrop.glass(c, ui::Rect { x: 0, y: bar, w, h: PANEL_H }, 0, 0x1d1d21, 238);
         c.fill(0, if modern { PANEL_H - 1 } else { bar }, w, 1, 0x454545);
         let on_menu = self.menu || (self.on_bar(self.pointer.1) && self.pointer.0 < self.start_w());
         if on_menu {
@@ -127,7 +127,7 @@ impl State {
                 let x = self.tasks_left() + k as i32 * task;
                 let active = self.focus.as_ref() == Some(&win.surface);
                 if active {
-                    c.round(x, bar + 4, task - 6, PANEL_H - 8, 4, 0x474747);
+                    c.round(x, bar + 4, task - 6, PANEL_H - 8, 4, 0x41584d);
                     c.fill(x + 4, bar + PANEL_H - 6, task - 14, 2, ui::ACCENT);
                 } else if !win.minimized {
                     c.round(x, bar + 4, task - 6, PANEL_H - 8, 4, 0x3a3a3a);
