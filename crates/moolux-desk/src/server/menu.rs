@@ -146,8 +146,7 @@ fn entries(home: &str) -> Vec<Entry> {
 impl State {
     pub(super) fn open_menu(&mut self) {
         self.menu = true;
-        let home = self.session.as_ref().map(|s| s.user.home.clone());
-        self.menu_since = (super::setting(home.as_deref(), "animations=").as_deref().map(str::trim) != Some("off")).then(std::time::Instant::now);
+        self.menu_since = self.animations_on().then(std::time::Instant::now);
         self.search.clear();
         let home = self.session.as_ref().map_or_else(String::new, |s| s.user.home.clone());
         self.start_menu = Menu { entries: entries(&home), group: ALL_GROUP, chosen: 0, page: 0, input: Default::default() };
@@ -170,9 +169,15 @@ impl State {
         self.popup_kind = kind;
         self.popup_since = None;
         if kind.is_some() {
-            let home = self.session.as_ref().map(|s| s.user.home.clone());
-            self.popup_since = (super::setting(home.as_deref(), "animations=").as_deref().map(str::trim) != Some("off")).then(std::time::Instant::now);
+            self.popup_since = self.animations_on().then(std::time::Instant::now);
         }
+    }
+
+    /// The user's `animations=` setting: on unless it says `off`. It is read when something
+    /// starts to move, not every frame.
+    pub(super) fn animations_on(&self) -> bool {
+        let home = self.session.as_ref().map(|s| s.user.home.clone());
+        animations_enabled(super::setting(home.as_deref(), "animations=").as_deref())
     }
 
     /// How much of the popup shows while it fades in (0 to 255).
@@ -607,6 +612,17 @@ impl Grid {
 /// How long the menu takes to appear.
 const MENU_FADE_MS: u128 = 140;
 
+/// What the `animations=` setting says: on, unless it is `off`.
+pub(super) fn animations_enabled(value: Option<&str>) -> bool {
+    value.map(str::trim) != Some("off")
+}
+
+/// How much of the new picture shows while the whole screen fades into it (0 to 255), `done`
+/// being how far the fade is (0 to 1): the same curve as the menu and the popups.
+pub(super) fn crossfade_alpha(done: f32) -> u32 {
+    (ease_out(done) * 255.0) as u32
+}
+
 /// A curve that starts fast and settles gently: 0 to 1.
 pub(super) fn ease_out(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -627,6 +643,16 @@ fn search_field(screen: (i32, i32)) -> ui::Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn animations_are_on_unless_switched_off() {
+        assert!(animations_enabled(None) && animations_enabled(Some("on")) && animations_enabled(Some("")));
+        assert!(!animations_enabled(Some("off")) && !animations_enabled(Some(" off\n")));
+        // The whole-screen fade (workspaces, windows opening and put away) starts at the old
+        // picture, ends at the new one, and never goes back.
+        assert_eq!((crossfade_alpha(0.0), crossfade_alpha(1.0)), (0, 255));
+        assert!((0..100).all(|i| crossfade_alpha((i + 1) as f32 / 100.0) >= crossfade_alpha(i as f32 / 100.0)));
+    }
 
     #[test]
     fn the_menu_eases_out() {
