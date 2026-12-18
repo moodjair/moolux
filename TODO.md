@@ -78,12 +78,13 @@
   - Implementasikan `zwp_text_input_manager_v3` di compositor agar on-screen keyboard, *dead-key*, dan input method bekerja mulus di Chromium, Firefox, dan VS Code (bukan hanya aplikasi native `moolux-desk`).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-82] Hotplug Multi-Monitor DRM Dinamis (Monitor Utama + Profil) & Hardware Night Light (`Gamma LUT`) (`moolux-desk/src/output.rs`)** *(dari `[REC-20]`)*
+- [~] **[Q-82] Hotplug Multi-Monitor DRM Dinamis (Monitor Utama + Profil) & Hardware Night Light (`Gamma LUT`) (`moolux-desk/src/output.rs`)** *(dari `[REC-20]`)*
   - Tangani uevent hotplug DRM untuk monitor utama maupun tambahan tanpa restart compositor, simpan profil layout per monitor, dan ganti filter software Night Light dengan **CRTC hardware Gamma LUT** (nol beban CPU) dengan jadwal sore–pagi.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
 ### Prioritas 3 — Ekosistem, Backup, Audio & Hardware Compositing (`[Q-83]`–`[Q-86]`)
 
+  - 2026-12-18 (Claude): hardware Night Light: `Warm::ramp` makes the filter a gamma table; `Output::tint` (output.rs) writes it to the display controller of the screen and of each extra monitor (`set_gamma`), tries it the first time the night light is wanted, and when a controller has no table (or refuses) it goes back to the old filter while copying; the pointer is then not tinted twice. The evening-to-morning schedule already existed (`night_filter_at`, saved schedule/strength). The tables are written again after the screen wakes and when a monitor is plugged in (`watch_mirrors`, which already handled hotplug of extra monitors by mirroring). Unit test `a_gamma_ramp_is_the_filter_for_the_hardware`. **Not done, hence `[~]`:** a separate profile (size/scale/turn) per monitor and extended (not mirrored) desktops: the output has one framebuffer size for everything (`width/height`), so that is a redesign of `Output`/`State` and needs two real monitors; the gamma path was not seen on real hardware (virtio/QEMU has no gamma table; the NUC should be tried).
 - [ ] **[Q-83] Backup Inkremental Deduplikasi Chunk Terenkripsi & Restore di Settings/Web UI (`moolux-os/src/backup.rs`, `moolux-desk`, `moolux-web`)** *(dari `[REC-15]`)*
   - `autobackup` sudah mendukung jadwal, enkripsi, rotasi, dan SFTP; tambahkan deduplikasi chunk terenkripsi, opsi tujuan S3/WebDAV, serta tombol **Restore** langsung dari Settings dan MooLux Web.
   - *Verify:* `cargo test -p moolux-os -p moolux-desk -p moolux-web --target x86_64-unknown-linux-musl`.

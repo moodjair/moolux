@@ -82,6 +82,11 @@ pub struct Output {
     crtc: crtc::Handle,
     connector: connector::Handle,
     modes: Vec<control::Mode>,
+    /// Whether the display controller tints the picture through its gamma table: not known
+    /// until tried; false once it refused, and the filter is applied while copying again.
+    gamma_hw: Option<bool>,
+    /// The filter the gamma tables hold now.
+    gamma_for: Option<Warm>,
 }
 
 /// The smallest rectangle holding every pixel that differs between two frames `w` wide.
@@ -178,7 +183,7 @@ impl Output {
         card.set_crtc(crtc, Some(screens[0].fb), (0, 0), &[con.handle()], Some(mode)).map_err(err)?;
         // Without a cursor plane the desktop draws the pointer itself.
         let pointer = card.create_dumb_buffer((CURSOR as u32, CURSOR as u32), DrmFourcc::Argb8888, 32).ok().map(|buffer| Pointer { buffer, image: Vec::new(), at: (i32::MIN, 0), shown: false });
-        Ok(Output { card, screens, front: 0, flipping: false, flips: true, last: Vec::new(), warm: None, pointer, on: true, width: w as i32, height: h as i32, mode: (w as i32, h as i32), percent: 100, turn: 0, mirrors: Vec::new(), crtc, connector: con.handle(), modes: con.modes().to_vec() })
+        Ok(Output { card, screens, front: 0, flipping: false, flips: true, last: Vec::new(), warm: None, pointer, on: true, width: w as i32, height: h as i32, mode: (w as i32, h as i32), percent: 100, turn: 0, mirrors: Vec::new(), crtc, connector: con.handle(), modes: con.modes().to_vec(), gamma_hw: None, gamma_for: None })
     }
 
     fn screen(card: &Card, size: (u32, u32)) -> std::io::Result<Screen> {
@@ -284,11 +289,53 @@ impl Output {
             }
             eprintln!("desk: showing the picture on a second monitor, {}x{}", size.0, size.1);
             self.mirrors.push(Mirror { connector: con.handle(), crtc, screen, size: (size.0 as usize, size.1 as usize) });
-            // Draw everything again, for the new one too.
+            // Draw everything again, for the new one too, and give it the tint.
             self.last = Vec::new();
+            self.gamma_for = None;
             changed = true;
         }
         changed
+    }
+
+    /// Put the night light into the gamma tables of the display controllers, when they have
+    /// one, and say which filter is left for the copy: none when the hardware does it.
+    fn tint(&mut self, warm: Option<Warm>) -> Option<Warm> {
+        if self.gamma_hw == Some(false) {
+            return warm;
+        }
+        if self.gamma_hw.is_some() && warm == self.gamma_for {
+            return None;
+        }
+        // The tables are left alone until the night light is wanted for the first time.
+        if self.gamma_hw.is_none() && warm.is_none() {
+            return None;
+        }
+        let crtcs: Vec<crtc::Handle> = [self.crtc].into_iter().chain(self.mirrors.iter().map(|m| m.crtc)).collect();
+        let ok = crtcs.iter().all(|&c| {
+            let len = self.card.get_crtc(c).map_or(0, |i| i.gamma_length() as usize);
+            // A table of fewer than two entries is a controller without one.
+            len >= 2 && {
+                let [r, g, b] = warm.unwrap_or_else(|| Warm::new(0)).ramp(len);
+                self.card.set_gamma(c, &r, &g, &b).is_ok()
+            }
+        });
+        if ok {
+            if self.gamma_hw.is_none() {
+                eprintln!("desk: the night light goes through the display controller's gamma table");
+            }
+            (self.gamma_hw, self.gamma_for) = (Some(true), warm);
+            return None;
+        }
+        // Do not leave half a tint behind: back to straight tables, and filter while copying.
+        for &c in &crtcs {
+            if let Some(len) = self.card.get_crtc(c).ok().map(|i| i.gamma_length() as usize).filter(|&l| l >= 2) {
+                let [r, g, b] = Warm::new(0).ramp(len);
+                let _ = self.card.set_gamma(c, &r, &g, &b);
+            }
+        }
+        eprintln!("desk: no gamma table to tint the picture with: the night light is applied while drawing");
+        (self.gamma_hw, self.gamma_for) = (Some(false), None);
+        warm
     }
 
     /// Power the monitor down, or up again. The desktop keeps running either way; after
@@ -327,6 +374,7 @@ impl Output {
             self.watch_mirrors();
         }
         self.last = Vec::new();
+        self.gamma_for = None;
         if let Some(p) = &mut self.pointer {
             (p.image, p.at, p.shown) = (Vec::new(), (i32::MIN, 0), false);
         }
@@ -358,6 +406,7 @@ impl Output {
         if !self.on {
             return;
         }
+        let warm = self.tint(warm);
         let (w, h) = (self.width as usize, self.height as usize);
         let tint = warm.map(|warm| warm.apply(0x00ff_ffff));
         let whole = Rect { x: 0, y: 0, w: self.width, h: self.height };
@@ -440,6 +489,8 @@ impl Output {
     // still answer them.
     #[allow(deprecated)]
     pub fn pointer(&mut self, image: Vec<u32>, hot: (i32, i32), at: (i32, i32), warm: Option<Warm>) -> bool {
+        // The gamma table tints the pointer plane too.
+        let warm = if self.gamma_hw == Some(true) { None } else { warm };
         let scale = (self.percent / 100).max(1) as i32;
         let side = CURSOR / scale as usize;
         let at = (at.0 * scale, at.1 * scale);
