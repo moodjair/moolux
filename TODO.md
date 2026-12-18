@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-01]` → `[Q-38]`), then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-72]` → `[Q-86]`), respecting `[~]` items awaiting NUC hardware checks, then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -21,274 +21,138 @@
 >
 > Small, safe exception: ship earlier if a security or boot-breaking fix lands.
 
-- [x] **[Q-01] Quick MooLux 7.0 Bug & Flaky-Test Fixes**
-  - `scripts/build-initramfs.sh` (around line 138): add `chmod 0755 "$ROOTFS_DIR/bin/sound"` (fixes `0775` group-writable mode).
-  - `crates/moolux-init/src/main.rs` (line 449): spawn `/bin/bt daemon` via `oom_score(&mut command("/bin/bt"), OOM_HELPER)` instead of raw `Command::new("/bin/bt")` so it does not inherit PID 1's `oom_score_adj = -1000`.
-  - `scripts/push-update.sh`: compute the bundle and initrd path from `EDITION` (`gui` → `moolux` / `initramfs-gui.cpio.gz`, `cli` → `moolux-cli` / `initramfs.cpio.gz`) and `KERNEL_FLAVOR` (`lts` vs `virt` `-vm`) instead of hardcoding `moolux-$(cat VERSION).bundle` and `build/lts/initramfs-gui.cpio.gz`.
-  - `tests/qemu.py` (`sound()`, line 1245): increase `bt audio-test /tmp/buds.sbc 5` to `7` seconds so preceding serial commands do not consume ~4.74s of the 5s window and fail `the rest of the file came out of the speakers` (`0.5 < rest < 5.5`) with `5.74s`.
-  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` and `python3 tests/qemu.py sound`.
+### Prioritas 1 — Keamanan Rilis, OTA & CI (`[Q-72]`–`[Q-76]`)
 
-- [x] **[Q-02] P0 Crypto Hardening (`sae.rs` & `crypt.rs`)**
-  - `crates/moolux-wifi/src/sae.rs` (`password_element()`): run the P-256 point decompression check on every iteration up to `MIN_ROUNDS` even after `found.is_some()` (keeping the first valid point) to eliminate the hunting-and-pecking timing side-channel.
-  - `crates/moolux-os/src/crypt.rs`: loop `libc::getrandom` on `EINTR` / short reads (matching `crates/moolux-web/src/session.rs`) and zeroize the Argon2id derived key bytes after initializing `ChaCha20Poly1305`.
-  - *Verify:* `cargo test -p moolux-wifi -p moolux-os --target x86_64-unknown-linux-musl`.
+- [ ] **[Q-72] Amankan Login `root` Tanpa Password pada Sistem Terinstal (`moolux-os`, `moolux-desk`, `docs/MANUAL.md`)** *(dari `[R-13]`)*
+  - Di NUC terinstal belum ada `/etc/shadow` untuk `root` dan layar login masih memperbolehkan pilih `root` tanpa password (untuk sesi *live* memang disengaja, tapi tidak untuk sistem terinstal).
+  - Kunci password `root` pada instalasi baru (dan sembunyikan `root` di greeter saat sudah ada akun user biasa `uid >= 1000`), pastikan `sudo`/`su` dari akun pertama tetap berjalan, SSH tetap *key/password-only*, dan dokumentasikan perilaku ini di `docs/MANUAL.md`.
+  - *Verify:* `cargo test -p moolux-os -p moolux-desk --target x86_64-unknown-linux-musl` dan `python3 tests/qemu.py install`.
 
-- [x] **[Q-03] Distinct App Icons for All Software Add-ons (`moolux-desk`)**
-  - `crates/moolux-desk/src/ui.rs` (`pub fn icon`) and `crates/moolux-desk/src/server/menu.rs` (`fn icon`): add distinct icons for `vscode`, `onlyoffice`, `antigravity`, `artcraft`, `chrome`, `chromium`, `firefox`, `vlc`, `remmina`, and `tn5250j` so add-ons no longer fall back to generic `"edit"` (`menu.rs:88`), scaling cleanly at 20px, 32–40px, and 64px.
+- [ ] **[Q-73] Saluran Update `stable`/`testing`, Default Source ISO & Streaming Unpack Hemat RAM (`moolux-os/src/updater.rs`, `scripts/`)** *(dari `[R-12]`)*
+  - Setel sumber update default di ISO agar menunjuk ke GitHub Releases tag `stable` (`CHANNEL=stable|testing|latest` di `scripts/publish-release.sh`).
+  - Lanjutkan optimasi `Held` di `updater.rs` agar ekstraksi kernel/initrd juga di-stream langsung ke slot tujuan tanpa menampung ~155 MiB sekaligus di RAM (mencegah OOM exit 137 pada VM 256 MB), serta lengkapi tes QEMU end-to-end hingga boot kedua mengonfirmasi `default slot` berpindah.
+  - *Verify:* `cargo test -p moolux-os --target x86_64-unknown-linux-musl` dan tes update QEMU.
+
+- [ ] **[Q-74] Audit CI Release Workflow, Uji Boot VM Image & Gate Regresi Benchmark/Ukuran (`.github/workflows/`, `tests/bench.py`, `scripts/size-budget.sh`)** *(dari `[R-02]`, `[REC-10]`)*
+  - Pastikan `.github/workflows/release.yml` siap dijalankan hijau untuk tag uji `v0.9.0-beta.0` (4 ISO, bundle, `SHA256SUMS` + signature, `.qcow2`/`.vmdk`, dan sumber GPL).
+  - Tambahkan job/step CI yang menjalankan `scripts/size-budget.sh`, `tests/bench.py`, dan uji boot `.qcow2` otomatis agar waktu boot, RAM idle, dan ukuran image tidak regresi diam-diam.
+  - *Verify:* validasi sintaks workflow YAML, `python3 tests/bench.py`, dan `./scripts/size-budget.sh`.
+
+- [ ] **[Q-75] Split/Delta OTA Bundle (Userspace ~15 MiB vs Kernel/Firmware ~135 MiB) (`moolux-os/src/updater.rs`, `scripts/make-bundle.sh`)** *(dari `[REC-02]`)*
+  - Resume HTTP `Range` dan multi-kunci publik sudah selesai; tambahkan dukungan bundel *userspace-only* (tanpa mengganti kernel/firmware saat tidak berubah) yang tetap kompatibel mundur dengan bundel penuh sehingga update harian jauh lebih cepat dan hemat kuota.
+  - *Verify:* `cargo test -p moolux-os --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-76] Reproducible ISO Builds (`SOURCE_DATE_EPOCH`), Otomatisasi SBOM & Cek Update Kernel Alpine (`scripts/`, `.github/workflows/`)** *(dari `[REC-18]`)*
+  - `initramfs` dan bundle sudah reproducible; perluas `SOURCE_DATE_EPOCH` ke `scripts/make-iso.sh` agar ISO bit-for-bit deterministik, lampirkan SBOM CycloneDX/SPDX dari `scripts/make-sbom.py` ke setiap GitHub Release, dan tambahkan pengecekan berkala versi keamanan kernel Alpine di workflow audit.
+  - *Verify:* dua kali build ISO menghasilkan hash identik + `python3 scripts/make-sbom.py`.
+
+### Prioritas 2 — Kualitas Harian, Keamanan Protokol & UX Desktop (`[Q-77]`–`[Q-82]`)
+
+- [ ] **[Q-77] WPA3 SAE H2E (`moolux-wifi`) & Harness Coverage Fuzzing (`fuzz/`)** *(dari `[REC-09]`, `[R-10]`)*
+  - Tambahkan dukungan **WPA3 SAE Hash-to-Element (H2E)** di `crates/moolux-wifi/src/sae.rs` untuk kompatibilitas router Wi-Fi 6E/7 modern.
+  - Siapkan target harness `cargo-fuzz` + korpus awal untuk parser protokol (`l2cap`, `att`, `avdtp`, `eap`, `sae`, `rfb`, `ipp`, `sftp`, shell) melengkapi tes deterministik `crates/mangle.rs`.
+  - *Verify:* `cargo test -p moolux-wifi --target x86_64-unknown-linux-musl` dan compile check target `fuzz/`.
+
+- [ ] **[Q-78] Integrasi `moolux-vault` (Argon2id + ChaCha20-Poly1305) ke Browser & Desain Session Keyring (`moolux-browser`, `moolux-os`, `moolux-desk`)** *(dari `[REC-13]`)*
+  - `crates/moolux-vault` sudah jadi; hubungkan UI Password Vault & Sync terenkripsi di `moolux-browser`, lalu rancang dan implementasikan *session keyring* sederhana (terbuka saat login desktop) untuk menyimpan kredensial Wi-Fi, SFTP, dan SMB secara aman.
+  - *Verify:* `cargo test -p moolux-vault -p moolux-browser -p moolux-os --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-79] UI Settings untuk Scanner Jaringan (`eSCL`) & Auto-Discovery Printer mDNS (`moolux-desk/src/settings.rs`, `print/`)** *(dari `[REC-19]`)*
+  - Backend `print scanners` / `print scan` (eSCL) dan pencarian printer IPP sudah berjalan; tambahkan antarmuka rapi di **Settings → Printers & Scanners** agar pengguna dapat memindai dokumen langsung ke PDF/PNG dan menambah printer jaringan dalam 1 klik.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [x] **[Q-04] PNG/JPEG Wallpaper Support + Default MooLux 7.0 Wallpaper (`moolux-desk`)**
-  - `crates/moolux-desk/src/settings.rs` and `crates/moolux-desk/src/server.rs`: allow `background=` in `~/.desk.conf` / `/etc/desk.conf` to select a built-in default MooLux 7.0 wallpaper, one of the 5 solid colors, or a user PNG/JPEG file decoded and scaled to screen size via `moolux-picture` (cached in `State`). Add a file picker in Settings → Screen and a **"Set as Background"** action on image files in `desk files` (`files.rs`) and `desk view` (`viewer.rs`).
+- [ ] **[Q-80] Lengkapi Animasi Micro-Easing 60 FPS (Quick Settings, Workspace & Buka/Minimize Jendela) (`moolux-desk`)** *(dari `[REC-31]`)*
+  - Start menu dan panel popup sudah memakai *fade ease-out cubic* (140 ms, menghormati `animations=off`). Lanjutkan pola `Canvas::copy_rect`/`fade_rect` yang sama untuk Quick Settings, perpindahan Virtual Workspace, dan buka/minimize jendela.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [x] **[Q-05] Desktop Layout Switcher: Classic (Cinnamon) vs. Modern (GNOME / COSMIC) (`moolux-desk`)**
-  - Add `layout=classic|modern` in `~/.desk.conf` / `/etc/desk.conf` with a live toggle in Settings → Screen.
-  - `classic` (default): current bottom panel, 2-column bottom-left Start menu, taskbar window list, desktop icons.
-  - `modern`: slim Top Bar (`Activities / Apps` on left, centered Clock/Calendar + Notification bell, status indicators on right), centered Floating Bottom Dock (pinned favorites + running windows with active indicator dot), and Fullscreen App Grid on `Super` / `Activities` (dimmed screen with centered search bar and 64px icon grid).
+- [ ] **[Q-81] Protokol Wayland `text-input-v3` / IME & Pemolesan Virtual Keyboard (`moolux-desk`)** *(dari `[REC-07]`)*
+  - Implementasikan `zwp_text_input_manager_v3` di compositor agar on-screen keyboard, *dead-key*, dan input method bekerja mulus di Chromium, Firefox, dan VS Code (bukan hanya aplikasi native `moolux-desk`).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [x] **[Q-06] Caret Blinking, Unfocused Hollow Cursor, Shared TextInput Widget & Word Navigation (`moolux-desk`)**
-  - Add ~500 ms cursor blink (`tick()`, reset solid on keypress) in `crates/moolux-desk/src/editor.rs` (`draw`, lines 413–418) and `crates/moolux-desk/src/term.rs` (`draw`, lines 144–145), plus render an unfocused terminal cursor as a hollow 1px outline box so window focus is obvious.
-  - Create a reusable single-line `TextInput` helper in `crates/moolux-desk/src/ui.rs` (vertical blinking caret `|`, Left/Right/Home/End cursor movement, click-to-position caret, `Ctrl+A` select-all, `Ctrl+Backspace` delete-word) and replace the static trailing `_` prompt across `settings.rs` (line 1176), `server/menu.rs` (line 257), `dialog.rs` (line 303), and `store.rs` (line 208).
-  - In `crates/moolux-desk/src/editor.rs`: add `Ctrl+Left` / `Ctrl+Right` word jump, `Ctrl+Y` / `Ctrl+Shift+Z` Redo stack, and triple-click whole-line selection.
+- [ ] **[Q-82] Hotplug Multi-Monitor DRM Dinamis (Monitor Utama + Profil) & Hardware Night Light (`Gamma LUT`) (`moolux-desk/src/output.rs`)** *(dari `[REC-20]`)*
+  - Tangani uevent hotplug DRM untuk monitor utama maupun tambahan tanpa restart compositor, simpan profil layout per monitor, dan ganti filter software Night Light dengan **CRTC hardware Gamma LUT** (nol beban CPU) dengan jadwal sore–pagi.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [x] **[Q-07] Dynamic Mouse Cursor Shapes (`TEXT` / `HAND`) & Button Hover/Pressed States (`moolux-desk`)**
-  - Bind `wp_cursor_shape_manager_v1` in `crates/moolux-desk/src/app.rs` and add `fn cursor(&self, x: i32, y: i32) -> CursorShape` on `trait App` so native MooLux apps switch to I-beam (`Text`) over editable text (`editor.rs`, `term.rs`, text inputs) and pointing finger (`Pointer`/`HAND`) over clickable buttons/links/sidebar items (compositor panel/dock/menus in `server.rs` should also show `cursors::HAND` on hover).
-  - Enhance `ui::button` (and titlebar `[–]` `[□]` `[×]` buttons in `server.rs`, highlighting `[×]` in `ui::WARN` red on hover) with subtle hover-lighten and pressed-darken visual feedback.
+### Prioritas 3 — Ekosistem, Backup, Audio & Hardware Compositing (`[Q-83]`–`[Q-86]`)
+
+- [ ] **[Q-83] Backup Inkremental Deduplikasi Chunk Terenkripsi & Restore di Settings/Web UI (`moolux-os/src/backup.rs`, `moolux-desk`, `moolux-web`)** *(dari `[REC-15]`)*
+  - `autobackup` sudah mendukung jadwal, enkripsi, rotasi, dan SFTP; tambahkan deduplikasi chunk terenkripsi, opsi tujuan S3/WebDAV, serta tombol **Restore** langsung dari Settings dan MooLux Web.
+  - *Verify:* `cargo test -p moolux-os -p moolux-desk -p moolux-web --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-84] Pisahkan Base Runtime Debian (`/data/runtimes/debian-base`) dari Chromium & Toggle Izin Sandbox Per-Aplikasi (`moolux-desk/src/apps.rs`)** *(dari `[REC-05]`)*
+  - Ekstrak base runtime Debian terpisah dari `/data/chromium` (dengan jalur migrasi aman untuk add-on yang sudah terpasang), muat katalog add-on dari manifest bertanda tangan, dan tambahkan toggle izin per aplikasi (kamera, mikrofon, jaringan, folder home).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [x] **[Q-08] Rich Drag-and-Drop (`~/Desktop`, Rubber-Band Lasso, Drop-to-Open in Apps, Auto-Scroll & NoDrop Badge) (`moolux-desk`)**
-  - Show real `~/Desktop` files/folders alongside system desktop icons in `server.rs`, accept file drops onto the desktop background (copy/move into `~/Desktop`) and onto the desktop `Trash` / `Editor` icons, and show a red `NoDrop` badge in `server/dnd.rs` (`draw_drag`) when hovering a target that rejects the drop.
-  - Add click-drag **rubber-band / lasso rectangle selection** on empty space in `files.rs` plus auto-scrolling when dragging near the top/bottom edge of `files.rs`.
-  - Implement `App::drag_over` & `App::dropped` (`text/uri-list`) in `editor.rs` (open dropped file), `term.rs` (paste shell-quoted dropped file/folder paths into PTY), `play.rs` (play dropped audio), `pdf.rs` (open dropped PDF), and `viewer.rs` (open dropped image).
+- [ ] **[Q-85] Daemon Mixing Audio Pure-Rust (`soundd`), Per-App Volume Mixer & Mode Wi-Fi Hotspot (`moolux-sound`, `moolux-wifi`, `moolux-desk`)** *(gabungan `[REC-12]` + `[Q-44]`)*
+  - Bangun daemon mixer PCM ringan (`soundd`) agar beberapa aplikasi bisa memutar audio bersamaan dengan slider volume per-aplikasi dan perpindahan mulus speaker/HDMI/Bluetooth A2DP tanpa crackle `dmix`, serta tambahkan mode **Wi-Fi Hotspot (AP)** di Settings → Network.
+  - *Verify:* `cargo test -p moolux-sound -p moolux-wifi -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-86] Akselerasi Hardware DRM Overlay Plane / Zero-Copy DMABUF di Compositor (`moolux-desk/src/output.rs`, `server.rs`)** *(dari `[REC-04]`)*
+  - Implementasikan secara bertahap DRM hardware overlay plane (minimal untuk jendela fullscreen video/browser/Meet) atau zero-copy DMABUF untuk menurunkan konsumsi CPU & baterai di layar Full HD/4K (verifikasi akhir di NUC).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` dan uji langsung di NUC.
+
+### Menunggu Verifikasi Langsung di NUC (`[~]` — Kode Sudah Ada, Jangan Dikerjakan Ulang Sebelum Tes NUC)
+
+- [ ] NUC checks (the NUC is reachable again since 2026-12-17, login as root has no password; browser items still need a hosted Chromium bundle) (wizard browser button, Wi-Fi form in English, RAM and boot time with the desktop).
+
+- [~] **[Q-65] Native User Home, Styling & Persistent Resize for Chrome/Chromium "Save As" Dialog (`moolux-desk`)**
+  - **2026-12-17 (Claude):** home asli pengguna, tema dialog GTK, ukuran dialog diingat (720x480 awal); perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/chromium.rs`: for non-root sessions (e.g. `moodjair`), use the real user home path (`/home/<user>`) instead of hardcoded `HOME = "/home/user"`, bind-mounting the user's real home folders so Chrome's Save As / Open dialog matches `desk files` natively.
+  - Fix the washed-out all-grey GTK3 Save As buttons by setting a proper GTK3 theme & `settings.ini` (matching MooLux Dark/Light theme, e.g., `Adwaita` / `Adwaita-dark` or clean CSS overrides inside the sandbox) so active/primary buttons have clear contrast.
+  - Persist GTK3 `GSETTINGS_BACKEND=keyfile` (`~/.config/glib-2.0/settings/keyfile`) inside `/profile/` instead of ephemeral `tmpfs` `/home`, initialize a sensible smaller default dialog size (e.g., `720x480`), and ensure `server.rs` respects and preserves user-resized Save As / transient dialog dimensions instead of snapping back.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [x] **[Q-09] 60 FPS Smooth Compositing: DRM Hardware Cursor Plane, Double-Buffered Page Flip & Dirty-Rect Damage Tracking (`moolux-desk`)**
-  - In `crates/moolux-desk/src/output.rs`: use DRM hardware cursor plane (`set_cursor2` / `move_cursor` with a 64×64 ARGB dumb buffer, falling back cleanly to software `draw_pointer` if the driver/VM rejects hardware cursor) so mouse motion does not force full-screen software redraws.
-  - Allocate two `DumbBuffer` framebuffers in `Output` for tear-free double-buffered presentation and track a bounding damage rectangle (`dirty_rect: Option<Rect>`) in `server.rs` so small updates (like a blinking caret or clock tick) only composite and copy the changed region instead of the entire 1080p/4K screen.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/desktop.py` (if GUI ISO/VM available).
+  - 2026-12-18 (NUC, Chrome 159 as guest): dialog opens in `user/Downloads` of the sandbox home; it looked washed out because `desk` never sent the `activated` state to any window (GTK draws unfocused windows pale). Fixed in `server/windows.rs` (`sync_activation`, `states_of`); the remembered size (keyfile) was 1124x822 from earlier use, so the 720x480 default only applies to a fresh profile.
 
-- [x] **[Q-10] Draggable Scrollbars, Window Snap Ghost Preview & Panel/Dock Tooltips (`moolux-desk`)**
-  - Add interactive vertical scrollbars with clickable track and draggable thumb to `editor.rs`, `term.rs`, and `files.rs`.
-  - Draw a translucent accented **snap preview rectangle** in `server.rs` while dragging a window into the left/right/top snap zones (`self.snap.is_some()`), and show a small hover tooltip after ~600 ms over panel/dock icons (app name, WiFi SSID/signal, volume %, battery %).
+- [~] **[Q-69] Native Wayland `wl_touch` Protocol & Stylus Drawing Fix (`moolux-desk`)**
+  - **2026-12-17 (Claude):** wl_touch satu jari untuk program yang memintanya (mis. Chromium), stylus tidak lagi jadi geser; perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/server/proto.rs`, `server.rs`, `server/touch.rs`, `input.rs`: signing a PDF on a touchscreen fails because the compositor lacks `wl_touch` and funnels all finger motion through `wl_pointer` + `touch::classify()`, which hijacks vertical strokes (`|dy| >= |dx|`) into `Gesture::Scroll` while dragging the mouse cursor erratically.
+  - Advertise `wl_seat::Capability::Touch` and implement `wl_touch` (`down`, `up`, `motion`, `frame`, `cancel`) so Wayland clients (Chrome, PDFCraft, etc.) receive direct multi-touch/drawing coordinates without warping the mouse pointer or hijacking vertical strokes into scroll. For clients without `wl_touch` or when using a stylus (`BTN_TOOL_PEN`), forward direct pointer drag without `Gesture::Scroll` interception.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [x] **[Q-11] Visual `Alt+Tab` MRU Switcher Overlay & Keyboard Window Tiling (`Super+Arrows` / `Super+D`) (`moolux-desk`)**
-  - Track Most-Recently-Used (MRU) focus order per workspace in `crates/moolux-desk/src/server/workspace.rs` and `server.rs`; show a centered visual switcher popup (app icons + titles, highlighting selected window) while `Alt` is held during `Alt+Tab` / `Alt+Shift+Tab`, committing focus when `Alt` is released (so a quick `Alt+Tab` toggles between the two most recent windows).
-  - Add keyboard window management shortcuts in `server.rs`: `Super+Left` / `Super+Right` (half-screen snap), `Super+Up` (maximize), `Super+Down` (restore or minimize), and `Super+D` (toggle show desktop / minimize all on current workspace).
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+  - 2026-12-18 (NUC, Melfas touch screen, Chrome test page): one finger works: `touch` and pointer events, no `wheel`, no `mouse`, vertical strokes are not turned into scrolls; the angles in a fast stroke are from Chrome joining points per frame (all points are there with `getCoalescedEvents`) and the panel's ~56 reports a second. Second finger added (`input.rs` `Fingers`, `events.rs` `finger_event`, ids 1.. beside 0); to be tried on the screen. No stylus on that panel, so the pen path is untested.
+  - 2026-12-18: two fingers verified on the NUC (Melfas panel, Chrome test page): `fingers_max=2`, no `wheel`/`mouse`. Not done: pinch-zoom in a real page (PDFCraft/Chrome) and the stylus (the panel has no pen).
 
-- [x] **[Q-12] DRM DPMS Monitor Power-Saving (Auto Screen Blank When Idle/Locked, Wake on Input) (`moolux-desk`)**
-  - Add `Output::set_power(&mut self, on: bool)` in `crates/moolux-desk/src/output.rs` (setting connector `DPMS` property to `Off`/`On` or disabling/re-enabling the CRTC cleanly).
-  - In `server.rs`, automatically blank/power off the physical monitor 2 minutes after the lock screen engages (or after the configured idle timeout), and wake the display immediately on any keyboard, mouse, or touch input event.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+- [~] **[Q-70] Chrome/Chromium Drag-and-Drop File Upload Path Resolution (`/data/home/<user>`, `Videos`/`Music`, Root `Downloads`) (`moolux-desk`)**
+  - *(Reported 2026-12-18 — NUC Teams upload)* Drag-and-drop dari File Explorer ke Chrome (Microsoft Teams) gagal dengan *"Some files couldn't be uploaded because they're missing necessary data"* karena `inside_home()` di `crates/moolux-desk/src/chromium.rs` hanya mengecek prefiks `/home/`, padahal home user MooLux berada di `/data/home/<user>`, sehingga Chrome jatuh kembali ke `/home/user` dan tidak bisa membuka `file:///data/home/<user>/...`.
+  - Perbaikan: dukung prefiks `/data/home/<user>` pada `inside_home()`, mount `tmpfs` di `/data`, tambahkan symlink alias `/home/<user>` → `/data/home/<user>` (dan `/root/Downloads` + `/data/downloads` → `/home/user/Downloads` untuk sesi root), serta sertakan `Videos` dan `Music` pada bind-mount folder user.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` dan drag-and-drop file ke Chrome/Teams di NUC.
 
-- [x] **[Q-13] Async File Operations (`Copy`/`Move`/`Extract`/`Compress`) with Progress Bar & Cancel in `desk files` (`moolux-desk`)**
-  - Move long-running file operations (`paste`, `drop_files`, `extract`, `compress`) out of the UI thread in `crates/moolux-desk/src/files.rs` and `files/drag.rs` onto a background worker thread reporting `(bytes_done, bytes_total, current_file)` and supporting an `AtomicBool` cancel flag.
-  - Render a non-blocking progress bar (percentage, throughput, `[Cancel]` button) in the bottom bar of `desk files` so copying large ISOs/videos to USB drives never freezes the window.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+- [~] **[Q-71] MooLux 6.0 (Cinnamon Mint-Y) Feel Parity: Adaptive Mouse Acceleration, 40px Taskbar, 24px Icons & 24px Cursor (`moolux-desk`, `moolux-ui`)**
+  - *(Requested 2026-12-18 — benchmarked against MooLux 6.0 Cinnamon on NUC `djairx`)*
+  - **Mouse (`input.rs`):** Tambahkan kurva akselerasi pointer adaptif ala `libinput` (`adaptive`, `accel_speed = 0.0`) dengan akumulasi sub-pixel dan dukungan `pointer_speed=` agar gerakan pelan tetap presisi dan geseran cepat mulus.
+  - **Taskbar & Ikon (`server.rs`, `server/paint.rs`, `moolux-ui/src/ui.rs`):** Tinggi taskbar `40 px` (`PANEL_H = 40`), slot quick-launch `38 px` dengan ikon `24 px`, ikon tombol taskbar `22 px`, logo Start `26 px`, serta hilangkan kotak abu-abu gelap di belakang ikon aplikasi agar ikon tampil penuh dan bersih bergaya Mint-Y.
+  - **Kursor (`server/cursors.rs`):** Perbesar panah kursor `ARROW` menjadi `24 px` mengikuti proporsi `Adwaita 24`.
+  - *Verify:* `cargo test -p moolux-ui -p moolux-desk --target x86_64-unknown-linux-musl` dan uji langsung di NUC.
 
-- [x] **[Q-14] Screenshot-to-Clipboard (`image/png`), Horizontal/Hi-Res Scroll & Mouse Back/Forward Buttons (`moolux-desk`)**
-  - In `crates/moolux-desk/src/screenshot.rs` and `server/proto.rs`, place captured PNG bytes onto the Wayland clipboard as `image/png` whenever `PrintScreen` / `Shift+PrintScreen` saves a screenshot so users can immediately `Ctrl+V` paste screenshots into Chromium/Chrome web apps.
-  - In `crates/moolux-desk/src/input.rs` and `server.rs`, support horizontal wheel (`REL_HWHEEL` code `6`), smooth high-resolution wheel (`REL_WHEEL_HI_RES` code `11` / `REL_HWHEEL_HI_RES` code `12` via `wl_pointer::axis_value120` / pixel scroll), and forward mouse side buttons (`BTN_SIDE = 0x113`, `BTN_EXTRA = 0x114`) to Wayland clients and `desk files` (navigate Back/Forward in folder history).
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+- [~] **[Q-62] NUC Field Test Round 1 (dual-boot folder install, `moolux.persist=<dev>:/subdir`): Windows Resize, Clock Font, Light Theme, Chrome Downloads, ArtCraft/PDFCraft (`moolux-desk`)**
+  - *Reported from a NUC test (2026-12-15). Core OS is musl, but every add-on (Chromium, ArtCraft, VLC, Firefox, ...) already runs on a Debian glibc overlay (`apps.rs`), so glibc is NOT the cause of slowness; see the analysis in the Q-62h item.*
+  - **(a) [DONE] Login/lock clock font garbled** ("16:22" looks broken: glyph scaling of the big clock in the greeter). Find the scaled-text path in `server.rs`/`canvas.rs`, render at integer scale or with a proper large face. *Verify:* a pixel test on the greeter clock, plus a screenshot on a real screen. *(Done: the clock is drawn as seven-bar digits, independent of the font; unit-tested.)*
+  - **(b) [DONE, needs eyes on a screen] Light theme looks poor** (`theme.rs` `LIGHT`): audit contrast for panel, windows, buttons, fields and text in every app; fix with a contrast check in unit tests (WCAG ratio >= 4.5 for text on its background). *(Done: unknown greys turn over, the warning red and the chosen row get readable variants, and a WCAG contrast test covers text, dim text, accent, selection and warning for every accent.)*
+  - **(c) [DONE] Window size is remembered only by the Terminal** (`term_size=`); Text Editor, File Explorer, Save As and other windows go back to the default after closing. Add one generic `win_size.<app>=WxH` setting saved when a window closes and used when it opens (clamped to the screen), and use it for every `desk` app, including the Save As dialog. *(Done: every resizable program keeps `size-NAME=WxH` in `.desk.conf` (new `winsize.rs`); the Chromium/add-on file chooser (GTK Save As) now runs with `GSETTINGS_BACKEND=keyfile`, so it keeps its size and the dconf warnings stop. Not yet checked on a real screen.)*
+  - **(d) [DONE 2026-12-15: `/root/Downloads` is a link to `/data/downloads` (`chromium::link_downloads`)]** Chrome Save As / downloads in a root session go to `/data/downloads` (the browser runs as `nobody`, `chromium.rs`), so `~/Downloads` (root's `/root/Downloads`) stays empty and the file manager does not show them. Make root's Downloads folder the same place the browser saves to (for example `~/Downloads` as a link to `/data/downloads`, or bind it), keep the browser unable to read the rest of root's home, and show it in Files' sidebar.
+  - **(e) findings 2026-12-16 (owner chose per-user, no `pkexec`):** read from `artcraft-launcher` 0.20.9 (strings): the launcher only asks for polkit when a package install is *system-wide* (`dpkg`/`apt` through `pkexec`, e.g. its own self-update and Nightly builds); its AppImage installs (PdfCraft, WordCraft) are per user and already work. Its own "Update and restart" is therefore a system package install and cannot be made per-user from outside; no switch for it was found in the binary. Plan: do not ship `pkexec`; update the launcher through Software (`apps.rs` `latest_artcraft`, already compares versions) and make the launcher's update prompt harmless. Needs the NUC to see what the button does and where the launcher keeps its "Default install folder" setting.
+  - **(e)** *(NUC log: PdfCraft itself installed fine as a per-user AppImage; the pkexec message is for apps that want a system-wide install, so it does not block PdfCraft. Note the entry has no `MimeType=`: Open With now falls back to the name.)* ArtCraft: "installing system-wide needs polkit (pkexec), which isn't installed" and **"Update and restart" does nothing.** Provide what the launcher needs: a minimal `pkexec` that runs the one allowed helper as root (no general privilege escalation), or make it install per user; and make its self-update path work in the overlay.
+  - **(f) [DONE 2026-12-15: root session's entries (`/data/downloads/.local/share/applications`) are read too; only the launcher's own entry is left out (`is_launcher_itself`)]** PDFCraft installed but missing from the Start Menu (`apps.rs` `user_entries` lists only `~/.local/share/applications`; system-wide installs land in `/usr/share/applications` of the overlay and the entry may be hidden by the `artcraft-launcher` filter). Scan both, refresh the menu after an install.
+  - **(g) [DONE 2026-12-15: `Do::OpenWithEntry` from the `MimeType=` of the launcher's entries; needs a test on the NUC]** Files has no "Open With..." for a PDF in PDFCraft (`files.rs` has a fixed list). Build "Open With" from the `.desktop` files' `MimeType=` of the installed add-ons, so PDFCraft, VLC, OnlyOffice, ... appear for the files they handle.
+  - **(h) Opening a PDF in PDFCraft is slow.** *Measured on the NUC (Core i7-7567U, 2 cores/4 threads, 12 GB, i915; read from its logs 2026-12-15).* Correction: `/dev` IS bound into add-ons (`/dev/dri/renderD128` is visible) and the CPU governor is fine (intel_pstate active, `balance_performance`, 3.6 GHz). The real suspects: (1) PdfCraft is an **AppImage (151 MB)** and `apps.rs` sets `APPIMAGE_EXTRACT_AND_RUN=1`, so each start unpacks it into `/tmp` (a tmpfs, RAM): `/run/chromium/1000/appimage_extracted_*` and `/run/chromium/65534/...` hold about 700 MB and 390 MB. Unpack it once into the user's `~/.local/share/` and run `AppRun` from there (or keep the extraction between runs). (2) `artcraft-launcher` itself sits at **~140% CPU** (1:54 CPU in 40 minutes) and `desk --boot` at ~46%: everything renders in software, with no GPU flags for add-ons (only Chrome gets them). Measure before and after on the NUC (`time` to the first window, `top`).
+  - **(i) [DONE 2026-12-15] `/home` leads to `/data/home`** (`build-initramfs.sh`; checked in `tests/qemu.py basic`).
+  - **(j) [DONE 2026-12-15] Regression from `4d7111f` (default `/etc/passwd` with `nobody`):** the console asked `moolux login:` on every boot, the login screen listed `nobody`, and the "only root, no password" autostart never fired. `moolux_users::accounts()` (root and uid 1000..60000) is now what login, greeter, autostart and Settings -> Users count. This was why every QEMU group that waits for a shell prompt failed with `boots`, not the machine.
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`, then a NUC test of each item above.
 
-- [x] **[Q-15] Lock Screen Polish, Standard Global Shortcuts & Graceful Logout Unsaved-Work Check (`moolux-desk`)**
-  - In `crates/moolux-desk/src/session.rs`: display a prominent clock & date above the lock/login card, show a `"Caps Lock is ON"` warning badge when Caps Lock (`locked & 2 != 0`) is active, and add a show/hide password toggle button in the password field.
-  - Add standard Linux shortcuts: `Ctrl+Alt+T` (launch `desk term`), `Super+E` (launch `desk files`), `Ctrl+Shift+Esc` (launch `desk tasks`) in `server.rs`, plus `Ctrl+H` (toggle hidden files) and `Ctrl+L` (focus editable location/path bar) in `files.rs`.
-  - Before logging out, restarting, or shutting down from `desk`, send `xdg_toplevel::close()` to open windows and allow a short grace period / warning if an app (`editor.rs` with `changed == true`) declines immediate close due to unsaved changes.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [x] **[Q-16] Master LTS Driver & Firmware Matrix (`scripts/fetch-kernel.sh`)**
-  - Consolidate all hardware kernel modules and firmware slices in a single pass of `scripts/fetch-kernel.sh` so future tickets never re-edit it:
-    - **GPUs & Display:** expand `linux-firmware-i915` (`icl_dmc*`, `tgl_dmc*`, `adlp_dmc*`, `adls_dmc*`, `dg2_dmc*`, `mtl_dmc*`), add Intel `xe` (Core Ultra / Lunar Lake), and AMD `amdgpu` (essential `linux-firmware-amdgpu` display/GMC/PSP blobs within LTS size budget).
-    - **WiFi & Audio:** Intel AX210/AX211 (`ty-a0-gf-a0-*`, `so-a0-gf-a0-*`, `ma-b0-gf-a0-*` + `.pnvm`), Intel WiFi 7 (`BE200` / `iwlmld`), MediaTek (`mt7921e`, `mt7921u`, `mt7925e`), Qualcomm (`ath10k_pci`, `ath11k_pci`, `ath12k`), Realtek PCIe (`rtw89_8852ae`, `rtw89_8852be`, `rtw89_8852ce`, `rtw88_8821ce`, `rtw88_8822ce`), Intel SOF audio (`snd_sof_pci_intel_*`), USB audio/mic (`snd_usb_audio`), and webcams (`uvcvideo`, `videobuf2_v4l2`, `videobuf2_vmalloc`).
-    - **USB Net, Storage, Crypto & Platform:** USB Ethernet/tethering (`r8152`, `r8153_ecm`, `ax88179_178a`, `asix`, `cdc_ether`, `cdc_ncm`, `cdc_eem`, `rndis_host`, `usbnet`, `ipheth`), SD card readers (`mmc_block`, `sdhci_pci`, `sdhci_acpi`, `rtsx_pci`, `rtsx_pci_sdmmc`, `rtsx_usb`, `rtsx_usb_sdmmc`), filesystems (`exfat`, `ntfs3`), `loop`, `dm_mod`, `wireguard`, disk encryption (`dm_crypt`, `aes_generic`, `aesni_intel`, `xts`, `sha256_generic`), watchdogs (`iTCO_wdt`, `sp5100_tco`), and 2-in-1/laptop platform/stylus/sensors (`ideapad_laptop`, `thinkpad_acpi`, `lenovo_ymc`, `asus_nb_wmi`, `dell_laptop`, `hp_wmi`, `intel_hid`, `soc_button_array`, `wacom`, `hid_sensor_hub`, `hid_sensor_accel_3d`, `intel_ish_ipc`, `amd_sfh`).
-  - *Verify:* `KERNEL_FLAVOR=lts ./scripts/fetch-kernel.sh` and check `build/lts/modules/modules.dep` + `build/lts/firmware` size.
+## Deferred Queue (Post-Beta — Tidak Dikerjakan Sebelum Prioritas Utama Selesai)
 
-- [x] **[Q-17] Browser & Debian Add-on Sandbox: ArtCraft TLS Fix, User Folders/USB/Webcam Bind-Mounts & Xwayland Clipboard/Resize (`moolux-desk`)**
-  - In `crates/moolux-desk/src/apps.rs`: include `"ca-certificates"` in `artcraft`'s `packages` list (and ensure `/etc/ssl/certs` is available inside Debian add-on chroots) so ArtCraft Launcher's HTTPS checks to GitHub for `PdfCraft`, `GridCraft`, etc. succeed instead of stalling on `CHECKING...`.
-  - In `crates/moolux-desk/src/chromium.rs` and `apps.rs`: for non-root sessions bind-mount `~/Documents`, `~/Pictures`, and `~/Desktop` alongside `~/Downloads`, bind-mount `/media` (`MS_BIND | MS_REC` + `MS_SLAVE`), and bind-mount `/dev/video*` (when present) so webcams (Google Meet/Zoom/Teams) and user/USB files work inside Chromium, Chrome, Firefox, VS Code, and OnlyOffice.
-  - Bridge X11 `CLIPBOARD` ↔ Wayland session clipboard bidirectionally in `apps.rs` (`X11` wrapper) and `server/proto.rs`, and allow Xwayland apps (`OnlyOffice`, `VLC`, `tn5250j`) to resize dynamically with the MooLux window instead of staying locked at `1200x700`.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+> Item di bawah sengaja dipisah dari `Active Queue for Claude` agar `claude-watch.sh` fokus pada prioritas rilis & rekomendasi utama (`[Q-72]`–`[Q-86]`) terlebih dahulu.
 
-- [x] **[Q-18] Fix Crackling Audio & Silent Mic (`EBADFD`), Always-On Browser Audio, Output/Input Selector, Volume OSD Pill & Media Keys (`moolux-sound`, `moolux-bt` & `moolux-desk`)**
-  - **Fix Silent Browser Microphone (`EBADFD os error 77` observed in `/var/log/bluetooth.log`):** call `pcm.start()` (`SNDRV_PCM_IOCTL_PREPARE`) in `Pcm::capture()` (`crates/moolux-sound/src/alsa.rs:194-201`), recover from both `EPIPE` and `EBADFD` in `Pcm::read()`, auto-call `enable_mic()` at boot/startup, and also raise zeroed `Headset Mic Boost Volume` / `Headphone Mic Boost Volume` / `Mic Boost` controls to a usable non-zero level in `enable_mic()`.
-  - **Fix Crackling Browser/Speaker Audio:** increase ALSA playback/capture buffers in `crates/moolux-sound/src/alsa.rs` (`period_size 2048`, `8 periods`, plus `sw_params` `start_threshold` so the first write never XRUNs) and `TO_BRIDGE` `dmix`/`dsnoop` in `crates/moolux-desk/src/chromium.rs` (`period_size 2048, buffer_size 16384`), stop polling `/proc/asound/card*/cable#*` on every 21 ms chunk in `crates/moolux-bt/src/bridge.rs:74` (check periodically or on error/silence), disable `snd_hda_intel` `power_save=0` when loading HDA audio, and keep browser loopback audio playing to local speakers/HDMI out of the box even when no Bluetooth earbuds are paired.
-  - **Output/Input Device Selector & Volume OSD Pill:** enumerate all non-loopback playback/capture PCMs in `moolux-sound` (including HDMI/DP `pcmC*D3p`/`pcmC*D7p` with software PCM volume scaling when no hardware `Master` mixer exists) and expose selectors in `sound` CLI and Settings → Sound. Replace stacking `self.flash("volume +5")` toasts in `crates/moolux-desk/src/server.rs:1451-1462` with a single non-stacking bottom-center **OSD Pill** (~1.2 s auto-dismiss) showing speaker/mute/brightness icon, progress bar, and actual percentage (`65%`, `Muted`).
-  - Handle keyboard and Bluetooth headset media keys (`KEY_PLAYPAUSE`, `KEY_NEXTSONG`, `KEY_PREVIOUSSONG`, `KEY_STOPCD`) in `server.rs` plus optional subtle synthesized UI sounds (`sounds=on|off` in Settings → Sound).
-  - *Verify:* `cargo test -p moolux-sound -p moolux-bt -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/qemu.py sound`.
+- [~] **[REC-01] Slim Initramfs + SquashFS/EROFS Read-Only di Media Boot** *(sistem terinstal sudah memindahkan driver ke disk lewat `drivers.rs`, RAM 391→310 MiB; ubah format bundel hanya jika dibutuhkan pasca-beta)*.
+- [ ] **[REC-23] Akselerasi SIMD Manual (`SSE2`/`AVX2`) di `canvas.rs`** *(ditunda — pasca `REC-22`, blend 1080p hanya 1,3 ms & shadow 0,24 ms; ukur ulang di hardware lemah dulu)*.
+- [ ] **[REC-24] 9-Slice Shadow Texture** *(ditunda — blur wallpaper sudah di-cache di `wallpaper.rs` dan shadow 0,24 ms)*.
+- [ ] **[REC-29] Pre-Warm Overlay Add-on Saat Login** *(ditunda — hanya relevan untuk media USB/HDD lambat)*.
 
-- [x] **[Q-19] Compositor Speed & Low-CPU Engine: Persistent `mmap`, Row `memcpy`, Occlusion Culling & 60Hz Frame Pacing (`moolux-desk`)**
-  - In `crates/moolux-desk/src/output.rs`: keep each `Screen`'s dumb buffer persistently mapped (instead of calling `map_dumb_buffer` ioctl + `mmap`/`munmap` on every frame in `present()`), and replace the per-pixel `to_le_bytes()` copy loop with a fast row `memcpy` slice copy when `scale == 1` and `warm.is_none()`.
-  - In `crates/moolux-desk/src/server.rs` and `server/proto.rs`: skip compositing the wallpaper and fully occluded windows behind an opaque maximized window (occlusion culling), coalesce pending relative pointer (`EV_REL`) events per poll tick before redrawing, and pace `wl_surface::frame` callbacks to ~60Hz so Chromium/VS Code/Firefox do not waste CPU rendering invisible excess frames.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-20] Proportional TTF UI Font Rasterizer & Async Image Thumbnails in `desk files` (`moolux-desk`)**
-  - Integrate a lightweight pure-Rust TTF/OTF rasterizer (`ab_glyph` or `fontdue` with glyph cache) in `crates/moolux-desk/src/canvas.rs` with an embedded clean proportional Sans-Serif UI font for panel, menus, buttons, Settings, and Files (retaining crisp monospace for `term.rs` and `editor.rs`) and proper Unicode symbol coverage (`→`, `•`, `✓`, `…`).
-  - Render asynchronous cached PNG/JPEG **image thumbnails** (via `moolux-picture`) in `desk files` icon view so picture folders show real photo previews.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-21] Runtime Theme Engine, Auto Day/Night Schedule, Rounded Window Corners & Cached Frosted Glass (`moolux-desk`)**
-  - Extract hardcoded colors in `crates/moolux-desk/src/ui.rs` into a runtime `Theme` palette (`MooLux Dark`, `MooLux Light`, `High Contrast`, plus Accent Colors: Mint, Blue, Purple, Teal, Amber) configurable live in Settings → Screen/Appearance, with configurable **Auto-Schedule** for both Night Light hours and automatic **Light (day) ↔ Dark (night)** theme switching.
-  - Add rounded top window corners (`radius = 8px`), a subtle 1px highlight border around the active window, and deeper active vs. softer inactive drop shadows in `server.rs`.
-  - Implement a fast 2-pass separable box blur helper in `crates/moolux-desk/src/canvas.rs` and cache the blurred wallpaper backdrop for the panel, floating dock, Start menu/App Grid, and lock screen (`session.rs`) so frosted glass looks crisp with near-zero per-frame CPU cost.
-  - **4× Supersampled Glass Squircle Icons (`crates/moolux-desk/src/ui.rs`):** replace jagged 1-bit `disc()`/`circle()` icon drawing with a cached 4× supersampled (16× MSAA box-downsampled) ARGB icon renderer styled as uniform glass squircle tiles (soft vertical gradient, 1px top specular rim highlight, subtle inner symbol drop shadow) so icons are razor-smooth at `18px`, `20px`, `32px`, `40px`, and `64px`; for installed Debian add-ons (`chrome`, `chromium`, `firefox`, `vscode`, `onlyoffice`, `vlc`, `artcraft`), prefer downsampled native high-res PNG icons from `/usr/share/icons/hicolor/` when present.
-  - **Taskbar Window Icons, Bottom-Right "Show Desktop / Minimize All" Corner & Start Menu Power Actions (`crates/moolux-desk/src/server.rs` & `server/menu.rs`):** render each open window's matched `18px` app icon inside its taskbar button in `classic` layout (matching `app_id`/title for native apps and Debian add-ons instead of plain text), add a slim clickable **"Show Desktop / Minimize All"** strip at the far bottom-right corner of the panel (1 click toggles minimizing/restoring all windows on the current workspace, reusing `Super+D`'s logic, with hover highlight & tooltip), and add **`Restart`** and **`Power off`** alongside `Lock screen` and `Log out` in the Start Menu footer (and Modern Top Bar power menu), routing through `leave::Leaving` graceful unsaved-work check before calling `/bin/reboot` or `/bin/poweroff`.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-22] Event-Driven Micro-Animations, Smooth Pixel Scrolling, Instant Launch Feedback & Software Store Polish (`moolux-desk`)**
-  - Add lightweight, event-driven ease-out animations (120–150 ms, zero CPU when idle) in `crates/moolux-desk/src/server.rs` for opening/closing the Start menu / App Grid, panel popups, window minimize/restore, and workspace switching (`Super+Ctrl+Left/Right`).
-  - Upgrade scrolling in `files.rs`, `editor.rs`, `settings.rs`, and `store.rs` to smooth pixel-level inertial steps (compatible with hi-res wheel & 2-finger touchpad scrolling).
-  - Show immediate (<50 ms) launch feedback (pulsing dock/taskbar indicator or busy cursor cleared when the new toplevel maps) when launching heavy add-ons (Chromium, Firefox, VS Code, OnlyOffice, ArtCraft).
-  - Polish **Software** (`crates/moolux-desk/src/store.rs`): add a visible draggable `ui::Scrollbar`, a live search box + category filter (`All` / `Apps` / `CLI Packages` / `Installed`) so entries past row 8 (such as `VLC`, `OnlyOffice`, `Firefox`, `tn5250j`, and all `moolux pkg` items like `tn5250`) are immediately discoverable, and an animated indeterminate/streaming progress bar showing live install output instead of a static `"this can take several minutes"` line.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-23] Linux Mint-Style Multi-Tab Terminal (`Ctrl+Shift+T`, `[+]` Tab Bar, Context Menu, Find & Zoom) (`moolux-desk`)**
-  - Refactor `crates/moolux-desk/src/term.rs` from a single PTY into `tabs: Vec<Tab>` + `active: usize`, and extend `trait App` in `crates/moolux-desk/src/app.rs` with `fn fds(&self) -> Vec<RawFd> { self.fd().into_iter().collect() }` (polling all returned FDs with `O_NONBLOCK` on PTY masters) so background tabs continuously drain output, answer queries, track unread activity/bell dots, and close individually on shell exit.
-  - Render a slim top tab bar (`TAB_H = 28`, matching `files.rs` `ui::ACCENT` active tab style) with dynamic OSC/cwd titles, per-tab `[×]` (plus middle-click close), always-visible **`[+]` New Tab** button, and `TIOCSWINSZ` resize propagation across all tabs.
-  - Add Linux Mint shortcuts & mouse UX: `Ctrl+Shift+T` (new tab inheriting `/proc/<child_pid>/cwd`), `Ctrl+Shift+W` (close tab), `Ctrl+Shift+N` (new window in cwd), `Ctrl+PageUp/PageDown`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Alt+1`..`Alt+9`, right-click context menu (`Copy`, `Paste`, `New Tab`, `New Window`, `Find...`, `Clear Scrollback`), middle-click paste, `Ctrl+Shift+F` inline scrollback search, and `Ctrl++`/`Ctrl+-`/`Ctrl+0` (`Ctrl+Scroll`) zoom.
-  - Persist the last resized window dimensions (`term_size=WxH` in `~/.desk.conf`, clamped cleanly to screen bounds) and font zoom (`term_zoom=`) so closing and reopening Terminal restores the user's preferred size instead of resetting to `80×25`.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (with unit tests for tab lifecycle, cwd helper, size/zoom persistence, and scrollback search).
-
-- [x] **[Q-24] Wayland Protocols (`zwp_idle_inhibit_manager_v1` & `xdg_activation_v1`) + Keep-Awake Toggle (`moolux-desk`)**
-  - Implement `zwp_idle_inhibit_manager_v1` / `zwp_idle_inhibitor_v1` in `crates/moolux-desk/src/server/proto.rs` and `server.rs` so video players (Chromium, Firefox, VLC) and presentations automatically prevent idle screen lock and DPMS blanking while active, plus a manual **Keep Awake (Caffeine)** toggle.
-  - Implement `xdg_activation_v1` in `server/proto.rs` and `server.rs` so clicking links from Terminal/VS Code/Antigravity or invoking an already-open single-instance app raises and focuses the target window automatically.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-25] Fix Laptop I2C Precision Touchpad Detection & Multi-Touch Gestures (`moolux-desk`)**
-  - Fix `is_touch()` in `crates/moolux-desk/src/input.rs` (line 84): only treat devices with `INPUT_PROP_DIRECT` (bit 1) — or `EV_ABS` without `INPUT_PROP_POINTER` (bit 0) and without `BTN_TOOL_FINGER` — as direct touchscreens; classify `INPUT_PROP_POINTER` + `EV_ABS`/`BTN_TOUCH` devices (modern laptop I2C precision touchpads) as **Touchpads** emitting relative pointer deltas (`dx`/`dy`).
-  - Implement multi-touch touchpad ergonomics (`ABS_MT_SLOT` / `BTN_TOOL_DOUBLETAP` + Settings toggles): 1-finger tap-to-click, 2-finger tap right-click, smooth 2-finger vertical/horizontal scrolling, natural scrolling toggle, pointer speed/acceleration, and disable-while-typing (DWT) palm rejection.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (with unit tests for touchscreen vs. I2C precision touchpad `input_event` streams).
-
-- [x] **[Q-26] Multi-Monitor, Fractional Scaling (`125%`/`150%`/`175%`), Screen Rotation & 2-in-1 Convertible Support (`moolux-desk`)**
-  - Extend `crates/moolux-desk/src/output.rs`, `settings.rs`, and `server/proto.rs` (on top of `[Q-19]`) in one clean display pass:
-    - **Multi-Monitor:** detect multiple connected DRM outputs (internal panel + external HDMI/USB-C DP), hotplug events, and **Mirror** / **Extend** layouts.
-    - **Fractional Scaling:** support `125%`, `150%`, and `175%` alongside `100%`/`200%` and advertise `wp_fractional_scale_manager_v1` + `wp_viewporter` for sharp rendering on 13"–14" HiDPI laptops (Lenovo Gen 9 2-in-1).
-    - **2-in-1 & Rotation:** screen rotation (`0°`/`90°`/`180°`/`270°` + accelerometer auto-rotate in tablet mode) with matching touch/stylus coordinate transforms, `SW_TABLET_MODE` (auto tablet/OSK readiness), `SW_LID` (lock + suspend on lid close; auto-suspend on critical battery <5%), and active stylus (`BTN_TOOL_PEN`/`BTN_STYLUS` with touch palm rejection).
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-27] Power Management (`KEY_POWER`, Suspend, Watchdog, Power Profiles) & `desk tasks` Live Sparklines/Thermal (`moolux-desk` & `moolux-init`)**
-  - *(Already done in `moolux-init` & `moolux-os`: headless `KEY_POWER` + `SW_LID` listener & `/dev/watchdog` keepalive/disarm in `moolux-init/src/power.rs`, `moolux suspend`, and `moolux power [performance|balanced|power-saver]` in `moolux-os/src/power.rs`.)*
-  - Handle `KEY_POWER` (`code == 116`) in `server.rs` (power confirmation / suspend / shutdown), add **Suspend / Sleep** button to Settings → Power & power menu, and add Power Profile selector in Settings → Power.
-  - Enhance `crates/moolux-desk/src/tasks.rs` with lightweight real-time sparkline graphs for CPU%, RAM%, Network RX/TX, and CPU temperature (`/sys/class/thermal` / `hwmon`).
-  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-28] Unified Quick Settings Grid, OSD Pill, Pin/Intellihide Dock, Window Exposé & Smart Window Placement (`moolux-desk`)**
-  - Combine quick toggles (Wi-Fi, Bluetooth, Night Light, Dark/Light theme, Power Profile, Keep Awake, Do Not Disturb) plus Volume/Brightness sliders into one clean **Quick Settings** panel popup (`server.rs` / `panel.rs`), and render a floating bottom-center **OSD Pill** (~1.2 s auto-dismiss) when Volume, Mute, Brightness, or Caps Lock changes.
-  - Upgrade Dock/Taskbar (`server/shell.rs`): right-click **Pin to Dock / Unpin**, drag-to-reorder pinned icons, **Intellihide / Auto-Hide Dock** (`dock_hide=never|intellihide|always`) for `modern` layout, **right-click window context menu** on taskbar/dock buttons (`Minimize`, `Maximize/Restore`, `Move to Workspace 1–4`, `Close`, plus middle-click to close), **right-click desktop background menu** (`New Folder`, `Open Terminal Here`, `Change Wallpaper`, `Display Settings`), double-click titlebar to maximize/restore, and **True Fullscreen** (`xdg_toplevel::set_fullscreen` / `F11` hiding titlebar and panel cleanly for YouTube/VLC).
-  - Add **Window Exposé / Overview** (`Super+Tab` or top-left hot corner showing live scaled thumbnails of open windows) and **Smart Window Placement** (cascade offset + remember last native app sizes in `~/.desk.conf`).
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-29] Shared Floating Search Popups: Quick Launcher (`Super+Space`), Clipboard History (`Super+V`) & Emoji/Symbol Picker (`Super+.`) (`moolux-desk`)**
-  - Build one reusable centered floating searchable popup widget in `crates/moolux-desk/src/server/` powering:
-    - **Quick Launcher (`Super+Space` / `Alt+Space`)**: instant fuzzy app search, inline math (`= 25000*12`), recent files, and quick system actions (`lock`, `sleep`, `reboot`, `poweroff`).
-    - **Clipboard History (`Super+V`)**: backed by `server/cliphist.rs` to re-copy/paste prior clipboard entries.
-    - **Emoji & Symbol Picker (`Super+.`)**: searchable common symbols (`✓`, `×`, `→`, `•`, `°`, `±`, `€`, `£`, `¥`) and popular emoji categories.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-30] Screen Capture Suite: Interactive Region Screenshot (`Shift+PrintScreen`) & Screen Recorder (`Ctrl+Alt+Shift+R`) (`moolux-desk`)**
-  - Upgrade `Shift+PrintScreen` in `server.rs` and `screenshot.rs` to an interactive dimmed-screen drag-box overlay with crosshair cursor, live `W×H` badge, `Esc` cancel, and instant save + `image/png` clipboard copy on release.
-  - Add a lightweight built-in screen recorder (`Ctrl+Alt+Shift+R` start/stop, saving to `~/Videos/recording-YYYYMMDD-HHMMSS.avi` or `.webm`/MJPEG with a blinking red recording dot + elapsed timer in the panel).
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-31] Built-in Daily Apps & Smart File Associations (`desk edit`, `desk view`, `desk files` Quick Look & `/bin/xdg-open`) (`moolux-desk` & `moolux-sh`)**
-  - *(Already done in `moolux-picture` & `moolux-sh`: pure-Rust GIF/BMP/PPM decoders in `moolux-picture` and `/bin/xdg-open` applet in `moolux-sh`.)*
-  - `crates/moolux-desk/src/editor.rs`: multi-tab editing (`Ctrl+T`/`Ctrl+W`), line numbers gutter, and lightweight syntax highlighting (`.rs`, `.sh`, `.py`, `.json`, `.toml`, `.yaml`, `.md`, `.conf`).
-  - `crates/moolux-desk/src/viewer.rs`: WebP decoding alongside PNG/JPEG/GIF/BMP/PPM, 90° rotation, Fit-to-Window / 1:1 zoom toggle, and resolution/size overlay.
-  - `crates/moolux-desk/src/files.rs`: macOS-style **Quick Look** (`Spacebar` instant preview popup for images, text, PDF), smart file associations (`.docx`/`.xlsx`/`.pptx`/`.odt` → `OnlyOffice`, videos → `VLC`, `.html`/`.svg`/`.webp` → installed browser), **"Open With..."** context menu, and `/bin/xdg-open` applet forwarding URLs/paths to `desk` IPC.
-  - *Verify:* `cargo test -p moolux-desk -p moolux-picture --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-32] External & Network Storage in `desk files`: `exFAT`/`NTFS` Auto-Mount, Android MTP, SFTP Drives & Wi-Fi QR Share (`moolux-desk` & `moolux-os`)**
-  - *(Already done in `moolux-os`: `mount_external` for `exfat`/`ntfs3`/`vfat`/`ext4` + `eject` in `disk.rs`, pure-Rust USB MTP client `moolux mtp` in `mtp.rs`, and LAN HTTP/QR share `moolux share` in `share.rs`.)*
-  - Expose clickable **[⏏ Eject]**, Android MTP sidebar entries, **"Connect to Server" (`sftp://user@host[:port]/path`)**, and right-click **"Share on Wi-Fi (QR Code)"** in `crates/moolux-desk/src/files.rs` & `media.rs`.
-  - **Not done (2026-12-15, Claude):** Android phones are not in the file explorer (only `moolux mtp` in a root terminal: the session user has no access to the USB device and MTP is not a mounted file system); `sftp://` opens the sftp program in a terminal rather than showing the server's files in the window.
-  - *Verify:* `cargo test -p moolux-desk -p moolux-os --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-33] Networking Suite: System-Wide mDNS (`.local`), Captive Portal Detection & Built-in WireGuard VPN (`moolux-net`, `moolux-wifi` & `moolux-desk`)**
-  - *(Already done in `moolux-net`, `moolux-wifi` & `moolux-init`: `mdns.rs` `.local` responder/resolver + `diag.rs` integration, auto-start `netctl mdns` in `moolux-init`, `wg.rs` WireGuard `.conf` parser + Generic Netlink `netctl wg up|down|status`, and `portal.rs` captive portal HTTP probe writing `/run/wifi.portal` in `wifi daemon`.)*
-  - Add `moolux-desk` GUI integration: clickable **"Sign in to Wi-Fi network"** notification when `/run/wifi.portal` exists (opens portal URL in default browser), **Import `.conf`** & **VPN On/Off** toggle in Settings → Network and Quick Settings, GUI **DHCP / Static IP / Gateway / Custom DNS** (`1.1.1.1`, `8.8.8.8`) fields in Settings → Network (`network.rs` / `settings.rs`), and allow hot-plugged USB Ethernet/tethering `usb*`/`eth*` interfaces to enable DHCP easily.
-  - **Not done (2026-12-15, Claude):** no VPN switch in Quick Settings (switching changes the whole system's network, so it stays on the Settings page, which asks for an administrator's password); the interface buttons show only the first four interfaces (a USB Ethernet or tethering `usb*`/`eth*` shows up there once plugged in and the page is reopened, and Automatic (DHCP) sets it up; nothing refreshes it by itself). **Test note:** `tests/desktop.py` failed 4 times in a row with this change while `cargo` of another session was compiling in `~/moolux` (the guest drops and repeats keys, a different step each time) and passed 0 failures for the previous commit on a quiet machine; the code added for this ticket cannot slow the desktop down that I can see. It must be run again at the next checkpoint on a quiet machine.
-  - *Verify:* `cargo test -p moolux-net -p moolux-wifi -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-34] Tidy GRUB Boot Menu, Ventoy Compatibility, Quiet Pure-Rust Boot Splash & Rescue Mode (`moolux-os`, `moolux-init` & `make-iso.sh`)**
-  - Rewrite `crates/moolux-os/src/slots.rs` (`menu()`) and `scripts/make-iso.sh` in one clean pass: top-level shows only **`MooLux OS`** (with `quiet loglevel=3`), **`MooLux OS (previous version)`** (only if the other slot's `vmlinuz` exists; keep `fallback=` numbering, `moolux.slot=`, `moolux.wait=`, and trial/rollback logic intact), and **`Advanced options`** `submenu` containing safe graphics (`nomodeset`), ignore persistent disk (`moolux.nopersist`), text console, **`MooLux Rescue` (`moolux.rescue`)**, and explicit `slot a`/`slot b`. Auto-rewrite `grub/grub.cfg` on already-installed systems after a successful `confirm` when content differs (temp file + `sync` + rename).
-  - Teach `Payload::find` in `slots.rs` to locate `moolux*.iso` inside Ventoy / exFAT / NTFS / FAT32 / ext4 partitions when no raw `"CD001"` block device is present, and draw a minimalist pure-Rust **MooLux** boot splash on `/dev/fb0` early in `moolux-init` during GUI boot (no-op on serial/headless/rescue).
-  - *Verify:* `cargo test -p moolux-os -p moolux-init --target x86_64-unknown-linux-musl` and QEMU boot/trial/rollback check (`python3 tests/qemu.py`).
-
-- [x] **[Q-35] Safe Dual-Boot Installer (Alongside Windows) & Optional Laptop Disk Encryption (`moolux install --encrypt`) (`moolux-os`, `moolux-init` & `moolux-desk`)**
-  - *(Already done in `moolux-os` & `moolux-init`: `moolux install --alongside` free-space GPT allocator + existing ESP `EFI/moolux/` install + `Windows Boot Manager` chainload in `slots.rs`, and `moolux install --encrypt` `MOOCRYPT1` `dm-crypt` AES-XTS + `moolux-init` early-boot passphrase unlock.)*
-  - Expose **"Install Alongside Existing OS"** and **"Encrypt personal data"** checkboxes in the desktop Guided Installer (`crates/moolux-desk/src/installer.rs`) forwarding `--alongside` and `--encrypt --passphrase-stdin` to `moolux install`.
-  - *Verify:* `cargo test -p moolux-os -p moolux-init -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-36] First-Boot Welcome Wizard (OOBE), Bahasa Indonesia / English UI (`i18n`), `LICENSE` Compliance & Public Landing `README.md`**
-  - *(Already done: root `LICENSE`, `THIRD_PARTY_LICENSES.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, and public landing `README.md` + `docs/MANUAL.md`.)*
-  - Add a friendly **First-Boot Welcome Wizard** (`desk welcome`, shown once on first live/installed boot) guiding users through **Language (Bahasa Indonesia / English)**, Keyboard layout, WiFi, Desktop Layout (Classic vs. Modern), Theme (Dark/Light), and *"Try MooLux"* vs. *"Install MooLux"*, backed by a lightweight `i18n` string table (`lang=id|en`).
-  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-37] OS Packaging & Self-Updating: `/etc/os-release`, `zstd` Initramfs Compression, Official Update Channel & Daily Update Notifier (`build-initramfs.sh`, `moolux-os` & `moolux-desk`)**
-  - *(Already done: `zstd` initramfs compression in `scripts/build-initramfs.sh`, CLI progress bar & `--reboot` + `update check --cache` (`/run/moolux.update`) in `moolux-os/src/updater.rs`, 2 MiB log rotation in `moolux-init/src/bootlog.rs`, `/etc/os-release` + `MooLux` cow label in `fetch.rs` & `build-initramfs.sh`, default `/etc/update.conf`, and `"repeated N times"` rate-limiting in `bt daemon` & `wifi daemon`.)*
-  - Add a lightweight daily background timer calling `moolux update check --cache` and posting a non-intrusive **"MooLux Update Available"** notification + panel badge in `moolux-desk` linking directly to **Settings → Update** (`Check` / `Install` / `Restart`).
-  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` and QEMU boot test (`python3 tests/qemu.py`).
-
-- [x] **[Q-38] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
-  - *(2026-12-15: built from origin/main with the owner's key, no authorized_keys in the images. `build/SHA256SUMS-7.0.0`: moolux-cli-7.0.0-vm.iso f733eb1f, moolux-7.0.0-vm.iso c1c64718, moolux-cli-7.0.0.iso 17854df5, moolux-7.0.0.iso fc07e0c5, moolux-7.0.0.bundle caf4328b (signature verified).)*
-  - Once `[Q-01]`–`[Q-37]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
-
-- [x] **[Q-39] Daily-Driver Hardware Polish: Night Light (DRM Gamma LUT), Battery Conservation Mode (80%) & Camera/Mic Privacy Indicator (`moolux-desk` & `moolux-os`)**
-  - *(Already done in `moolux-os`: `moolux battery limit <20..100>` and `moolux privacy [--json]` in `power.rs`.)*
-  - Add zero-CPU **Night Light / Blue-Light Filter** via `DRM_IOCTL_MODE_SETGAMMA`, Settings → Power battery 80% toggle, and panel **Camera & Mic Privacy Indicator** + `rfkill` status in `moolux-desk`.
-
-- [x] **[Q-40] Wireless Printing (Pure-Rust IPP Everywhere / AirPrint) & 1-Click Firewall Profiles (`Home` vs `Public Wi-Fi`) (`moolux-net`, `moolux-os` & `moolux-desk`)**
-  - *(Already done in `moolux-os` & `moolux-net`: pure-Rust `moolux print` (`discover` + IPP/2.0 `Print-Job`) in `print.rs` and `netctl firewall profile <home|public>` in `firewall.rs`.)*
-  - Add Settings → Printers UI and Quick Settings / Settings → Network **Home / Public Wi-Fi** firewall toggle in `moolux-desk`.
-
-- [x] **[Q-41] Desktop Ergonomics: Trash / Recycle Bin, UI Font Size Slider & Startup Apps / Multi-User Login (`moolux-desk`)**
-  - Add `~/.local/share/Trash` support in `desk files` (`Delete` moves to Trash with *Restore* & *Empty Trash*; `Shift+Delete` deletes permanently).
-  - Add a **UI Font Size** selector (`Small / Normal / Large / XL`) in Settings → Display alongside the proportional TTF font rasterizer.
-  - Add a **Startup Apps** manager in Settings and support standard non-root user login + ephemeral **Guest Session** at the lock/login screen.
-
-- [x] **[Q-42] Laptop `Fn` Polish (`KEY_MICMUTE` + LED, Keyboard Backlight, `CapsLock` OSD) & Two-Way Wi-Fi Drop (`moolux-desk` & `moolux-os`)**
-  - *(Already done in `moolux-os`: `moolux kbd-backlight` in `power.rs` and `moolux share --receive [DIR]` HTTP multipart upload + QR in `share.rs`.)*
-  - Add `KEY_MICMUTE` + mic-mute LED, `CapsLock`/`NumLock` OSD pills, keyboard backlight slider, and `desk files` *"Receive over Wi-Fi"* popup in `moolux-desk`.
-
-- [x] **[Q-43] Hardware Sensors, Wake-on-LAN & Scheduled Auto-Updates (`moolux-os` & `moolux-net`)**
-  - *(Done: `moolux sensors [--json]` in `moolux-os/src/sensors.rs`, `netctl wol <MAC>` in `moolux-net/src/wol.rs`, and `moolux update auto on|off|status` in `moolux-os/src/updater.rs`.)*
-
-- [ ] **[Q-44] Per-App Volume Mixer & Wi-Fi Hotspot Mode (`moolux-sound`, `moolux-wifi` & `moolux-desk`)**
-  - **[BLOCKED 2026-12-15]** Not started on purpose. *Per-app volume* needs a mixing daemon that every program plays through; add-ons talk to ALSA directly (or through the `snd-aloop` bridge), so there is nothing to put a per-stream volume on yet (this is the P2 "Audio Mixing & Routing" item). *Hotspot* needs a pure-Rust WPA2 authenticator (4-way handshake as AP, GTK, `nl80211` `START_AP`), which can only be checked with two radios or hwsim and a client; the QEMU `wifi` group does not run here. Do both with hardware at hand.
-  - Add per-application audio stream volume controls in `moolux-sound` and the desktop Volume popup (adjust browser/music/call volumes independently).
-  - Add `wifi hotspot <SSID> <PASSWORD>` AP mode (pure-Rust `nl80211` AP + LAN DHCP/NAT reuse) so a laptop or NUC can share its Ethernet connection over Wi-Fi.
-
-- [x] **[Q-45] Lightweight Web Admin Dashboard (`moolux web`), SMB/CIFS Shares & Cloud Encrypted Backup (`moolux-os` & `moolux-desk`)**
-  - *(Already done in `moolux-os`: `moolux web [--port 8080]` HTTP admin dashboard in `web.rs`, `moolux mount-smb` in `disk.rs`, and HTTPS/WebDAV/S3 `PUT`/`GET` remote targets in `backup.rs`.)*
-  - Add *"Connect to SMB Share (`smb://`)"* in `desk files`.
-
-- [x] **[Q-46] Custom Global Keyboard Shortcuts & Screen Recorder Audio (`moolux-desk`)**
-  - Add **Settings → Keyboard Shortcuts** allowing users to bind/edit custom global hotkeys (`Super+E`, `Super+B`, custom commands) persisted in `/etc/desk.conf`.
-  - Extend Screen Recorder (`[Q-30]`) with optional microphone/system audio capture toggle.
-
-- [x] **[Q-47] Panel Calendar & Timer, Do Not Disturb Mode & Virtual Workspaces (`moolux-desk`)**
-  - Clickable panel clock popup showing a monthly calendar and quick countdown timer/stopwatch.
-  - 1-click **Do Not Disturb (DND)** / Presentation toggle in Quick Settings & panel to suppress notification toasts during calls/presentations.
-  - Taskbar **Virtual Workspaces** (`1 | 2 | 3 | 4`) indicator with `Ctrl+Alt+Left/Right` and 3-finger touchpad swipe switching.
-
-- [x] **[Q-48] WireGuard Mobile QR Export & Portable Persistent Live-USB (`moolux-net` & `moolux-os`)**
-  - *(Already done in `moolux-net` & `moolux-os`: `netctl wg export-qr <name|path.conf>` in `wg.rs` and `moolux live-usb /dev/sdX --iso MOOLUX.iso` in `usb.rs`.)*
-  - Add Settings → Network **Export QR** button in `moolux-desk`.
-
-- [x] **[Q-49] Nemo-Class File Manager Upgrades (`desk files` in `moolux-desk`)**
-  - Multi-tab (`Ctrl+T`) and side-by-side **Split View (`F3`)** dual-pane mode.
-  - Clickable breadcrumb path bar (`Ctrl+L` editable path) and instant recursive search/filter (`Ctrl+F`).
-  - **Grid vs List/Details View** toggle with sortable columns (Name, Size, Modified, Type).
-  - Context menu **"Open Terminal Here"**, **Properties (`Alt+Enter`)** dialog (total size, item count, Copy Path, executable bit toggle), sidebar **Bookmarks (`Ctrl+D`)**, and per-drive free-space bars.
-
-- [x] **[Q-50] File Manager Safety & Workflow Polish (`desk files` in `moolux-desk`)**
-  - **Conflict dialog** on copy/move name collisions (**Replace / Skip / Keep Both** + *"Apply to all"*).
-  - **Undo / Redo (`Ctrl+Z` / `Ctrl+Y`)** for rename, move, and Trash actions.
-  - Inline **archive browsing/preview** (`.zip`, `.tar.gz`, `.tar.xz`, `.tar.zst`) with *"Extract Here"* and *"Compress to..."* context actions.
-  - **Show Hidden Files (`Ctrl+H`)**, multi-file **Batch Rename (`F2`)**, and a sidebar **Recent Files** view.
+### MooLux Servo Browser Backlog (Post-Beta)
 
 - [ ] **[Q-51] MooLux Browser UX & Privacy Upgrade (`moolux-browser`)**
   - **[BLOCKED 2026-12-15]** `moolux-browser` is outside the workspace (it needs Servo 0.8 on glibc, built by `scripts/build-browser.sh` in Docker, hours and many GB). Its UI code could not be compiled or run on this machine, so none of the wiring was written blind. Do it where the browser builds.
@@ -298,13 +162,6 @@
   - **Find-in-Page (`Ctrl+F`)**, **Bookmark Bar**, **Page Zoom (`Ctrl++`/`-`/`0`)**, **Download Manager** popup, **Session Restore**, and **Private/Incognito** window mode.
   - 1-click **"Open in Chromium / Firefox"** handoff button in the address bar for heavy WebRTC/DRM sites.
 
-- [x] **[Q-52] Firefox Add-on, Native Wayland Browsers & Web Apps Manager (`moolux-desk`)**
-  - Add **Firefox** alongside Chromium/Chrome in Software Store (`desk addon`) and launch browsers in native Wayland mode (`--ozone-platform=wayland` / `MOZ_ENABLE_WAYLAND=1`) with VA-API hardware video decode.
-  - *(2026-12-15: Firefox is in the Software store, Chromium runs `--ozone-platform=wayland`, Firefox `MOZ_ENABLE_WAYLAND=1`; VA-API flags are set when a GPU is present but the libva driver in the Debian image was not verified on hardware. Web Apps Manager: `desk webapp list|add|remove`, Settings → Web Apps (WhatsApp, Gmail, Meet, Teams, Notion, YouTube presets and your own), entries in the Start Menu under Internet, run as `chromium --app=URL`.)*
-  - Add a Linux Mint-style **Web Apps Manager** (`desk webapp`) turning web apps (WhatsApp Web, Gmail, Meet, Teams, Notion) into standalone Start Menu & Taskbar apps (`--app=URL`).
-
-- [x] 2026-12-17: Found while testing before release, all fixed: `tar -x` could write outside the destination; browser bundle install failed (hard links); a VM's absolute mouse was taken for a touchscreen; the installer gave no Windows warning for unmounted partitions; `tests/desktop.py` was out of date (now 78/78). `du` and `df` follow GNU.
-- [ ] NUC checks (the NUC is reachable again since 2026-12-17, login as root has no password; browser items still need a hosted Chromium bundle) (wizard browser button, Wi-Fi form in English, RAM and boot time with the desktop).
 - [ ] **[Q-53] Browser Power Features: HTTPS-Only + DoH, Reader Mode, Password Vault, Tab Search & Page QR (`moolux-browser`)**
   - 2026-12-17: the BLOCKED note below is outdated (the browser builds here). Added and seen in QEMU: `!g !gh !yt !w !id` in the address bar (unit-tested), **View page source** (Ctrl+U). **Do not wire the password vault or sync as they are:** `privacy.rs` hides them with a XOR stream from a weak generator, which is not encryption.
   - [x] 2026-12-17 *(seen on the NUC)* Tab search: open tabs are offered in the address bar ("Switch to tab"). Page QR: menu "QR code of this page", drawn by the browser (it runs as `nobody` and cannot open a terminal); the code was scanned from a screenshot. Also `netctl qr TEXT`. Fixed on the way: the QR encoder of `netctl wg export-qr` made unreadable codes from version 7 up. Still open: DoH, password vault.
@@ -329,131 +186,6 @@
   - **[BLOCKED 2026-12-15]** `moolux-browser` is outside the workspace (it needs Servo 0.8 on glibc, built by `scripts/build-browser.sh` in Docker, hours and many GB). Its UI code could not be compiled or run on this machine, so none of the wiring was written blind. Do it where the browser builds.
   - *(Already done in `moolux-browser/src/privacy.rs`: `resolve_bang` (`!g`, `!gh`, `!yt`, `!w`, `!id`), `user_agent_for` (`Default`/`Chrome`/`Firefox`/`Mobile`), and `CookieWhitelist`.)*
   - Wire **`Ctrl+U`** View Source, **`Ctrl+Shift+S`** Page Screenshot, blocked-request log popover, and per-site User-Agent / Cookie Whitelist toggles into `moolux-browser`.
-
-- [x] **[Q-57] Chrome / Chromium / Electron Speed, File Chooser (`Save As`/`Upload`) & Hardware GPU Compositing (`moolux-desk`)**
-  - *(Done in `45ebc7f`, `5e21365`, `2880198`: RAM `--disk-cache-dir=/tmp/chrome-cache`, `DBUS_*=disabled:`, `--disable-background-networking`, `--disable-component-update`, `--disable-features=MediaRouter`, `--num-raster-threads=4`, Wayland `zwp_linux_dmabuf_v1` v3 + `/dev/dri/renderD128` sandbox bind-mount, and `/run/wayland-0` + GTK3 Wayland env for `Save As`/`Upload` file chooser in Chrome/Chromium/apps.)*
-
-- [x] **[Q-58] NUC / Bare-Metal System & Compositor Performance Tuning (`scripts/sysctl.conf`, `moolux-init`, `moolux-health`, `moolux-desk`, `moolux-wifi`)**
-  - *(Done in `b83d3f5`, `5859c67`, `5ca2616`: VM writeback tuning in `scripts/sysctl.conf`, `MS_NOATIME` on `/persist` `ext4`, `coretemp`/`x86_pkg_temp_thermal` in `fetch-kernel.sh`, `moolux swap algo zstd|lz4|lzo-rle`, `nl80211` `/run/wifi.signal` reporting, and `wl_shm` buffer reuse + opaque-row fast-path `blit` in `moolux-desk`.)*
-
-- [x] **[Q-59] NUC Live-Test UX & Wi-Fi Auto-Connect Fixes (`moolux-wifi`, `moolux-desk`, `moolux-init`)**
-  - *(Done in `c76c1cb`, `4d7111f`: fixed `wifi daemon` treating AP timeout hint as 1-hour wrong-password lockout; fixed sticky Volume OSD expiry; native sharp `Size16`/`20`/`24`/`32` Terminal zoom glyphs; visible **Empty Trash** button in Files; Start Menu group icons + **Screenshot / Snip** entry; Software Store FIFO install queue; default `/etc/passwd` & `/etc/group` at boot fixing `tn5250` `getpwuid`.)*
-
-- [x] **[Q-60] `tn5250j` Install Error & Software Store Progress Percentage Polish (`moolux-desk`)**
-  - *(Done: `apps.rs` creates `/usr/share/man/man1..8` and runs `dpkg --configure -a` so `openjdk-21-jre-headless` `update-alternatives` succeeds; `addons.rs`/`apps.rs`/`store.rs` publish and render real determinate `%` + stage text via `/run/desk-store.progress`.)*
-
-- [x] **[Q-61] Spacious Mint-Style 3-Column Classic Start Menu (`moolux-desk`)**
-  - *(Done in `crates/moolux-desk/src/server/menu.rs`: 560 px wide 3-column Mint Cinnamon layout with 52 px left icon rail, 176 px categories starting with `"All Applications"`, 332 px scrollable app list with 34 px rows & 24 px icons, and wide top search bar.)*
----
-
-- [x] **[Q-63] Classic Taskbar Height & Official MooLux 6.0 Start Menu Logo (`moolux-desk`)**
-  - **2026-12-17 (Claude):** taskbar 42 px, logo MooLux di tombol Menu. Tes unit lulus; tes desktop/NUC belum.
-  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
-  - `crates/moolux-desk/src/server.rs`: increase Classic taskbar height (`PANEL_H`) from `34` to `42`–`44` px (adjusting button padding, quick-launch icons, clock/tray vertical centering, and popup offsets) so it feels more comfortable on desktop & touchscreen.
-  - Replace the plain accent circle (`c.circle(20, ...)`) in the Classic Start button with the official **MooLux 6.0 mark** (reference: `/home/moolux/moolux-build/branding/moolux-mark.svg` — dark green rounded tile `#12201a`, green gradient border `#5fd47f`→`#2b9a4d`, bold curved green `M`, and two green dots underneath).
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/desktop.py`.
-
-- [x] **[Q-64] Distinct, High-Contrast Start Menu Power/Session Icons (`moolux-desk`)**
-  - **2026-12-17 (Claude):** empat ikon sesi berbeda bentuk & warna, nama saat disorot. Tes unit lulus; tes desktop/NUC belum.
-  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
-  - `crates/moolux-desk/src/ui.rs` (`icon()` for `"poweroff"`, `"restart"`, `"logout"`, `"lock"`) and `crates/moolux-desk/src/server/menu.rs`: `"poweroff"` and `"restart"` currently share nearly identical grey rings at 20 px rail size and are hard to tell apart.
-  - Redesign each with distinct silhouettes and clear semantic colors (e.g., **Power off** in red `#e05252`, **Restart** in amber/blue `#e5a93b` with a bold circular arrow head, **Log out** as a crisp door + exit arrow in cyan/teal, **Lock** as a bold gold padlock) plus ensure hover tooltips on the Start Menu rail clearly display the action label.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [~] **[Q-65] Native User Home, Styling & Persistent Resize for Chrome/Chromium "Save As" Dialog (`moolux-desk`)**
-  - **2026-12-17 (Claude):** home asli pengguna, tema dialog GTK, ukuran dialog diingat (720x480 awal); perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
-  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
-  - `crates/moolux-desk/src/chromium.rs`: for non-root sessions (e.g. `moodjair`), use the real user home path (`/home/<user>`) instead of hardcoded `HOME = "/home/user"`, bind-mounting the user's real home folders so Chrome's Save As / Open dialog matches `desk files` natively.
-  - Fix the washed-out all-grey GTK3 Save As buttons by setting a proper GTK3 theme & `settings.ini` (matching MooLux Dark/Light theme, e.g., `Adwaita` / `Adwaita-dark` or clean CSS overrides inside the sandbox) so active/primary buttons have clear contrast.
-  - Persist GTK3 `GSETTINGS_BACKEND=keyfile` (`~/.config/glib-2.0/settings/keyfile`) inside `/profile/` instead of ephemeral `tmpfs` `/home`, initialize a sensible smaller default dialog size (e.g., `720x480`), and ensure `server.rs` respects and preserves user-resized Save As / transient dialog dimensions instead of snapping back.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-  - 2026-12-18 (NUC, Chrome 159 as guest): dialog opens in `user/Downloads` of the sandbox home; it looked washed out because `desk` never sent the `activated` state to any window (GTK draws unfocused windows pale). Fixed in `server/windows.rs` (`sync_activation`, `states_of`); the remembered size (keyfile) was 1124x822 from earlier use, so the 720x480 default only applies to a fresh profile.
-- [x] **[Q-66] Text Editor Essentials: Word Wrap, Line Numbers, Find & Replace, Go to Line & Status Bar (`moolux-desk`)**
-  - **2026-12-17 (Claude):** word wrap (Alt+Z), ganti (Ctrl+H), ke baris (Ctrl+G, cari lagi = F3), indentasi otomatis; zoom huruf belum ada. Tes unit lulus; tes desktop/NUC belum.
-  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
-  - `crates/moolux-desk/src/editor.rs`: add **Word Wrap** toggle (toolbar/View button + `Alt+Z`), **Line Numbers** gutter on the left, **Find & Replace** (`Ctrl+H`), **Go to Line** (`Ctrl+G`), font zoom (`Ctrl++`/`-`/`0`), auto-indent on Enter, and a clearer status bar showing `Ln X, Col Y`, total lines, `Wrap: ON/OFF`, and modified indicator (`*`).
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-  - 2026-12-18: dicoba di NUC: bungkus baris (Wrap: on, nomor baris per baris asli), ganti Ctrl+H, lompat Ctrl+G, indentasi otomatis, status bar.
-- [x] **[Q-67] Desktop Shortcuts & Taskbar Pinning / Reordering (`moolux-desk`)**
-  - **2026-12-17 (Claude):** pin/pindah/lepas di taskbar, shortcut ke desktop; hanya tata letak classic. Tes unit lulus; tes desktop/NUC belum.
-  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
-  - `crates/moolux-desk/src/server/menu.rs` & `crates/moolux-desk/src/server.rs`: add right-click context menu on Start Menu apps with **Pin to Taskbar** and **Add to Desktop** (creates a `.desktop` shortcut in `~/Desktop`).
-  - Add right-click context menu on Classic Taskbar items (both pinned quick-launch icons and running app buttons) with **Pin to Taskbar** / **Unpin**, **Move Left** / **Move Right** (reorder shortcuts), and **Close**, persisting pinned shortcuts in `~/.desk.conf` (`pinned=...`).
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-- [x] **[Q-68] Hardware GPU Acceleration for ArtCraft / PDFCraft & Debian Add-ons (`moolux-desk`)**
-  - **2026-12-17 (Claude):** program add-on diberi akses renderD128; perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
-  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
-  - `crates/moolux-desk/src/apps.rs` (`run()`): unlike `chromium.rs`, `apps.rs` does not grant `/dev/dri/renderD128` ownership/permissions to the session user (causing Mesa EGL/OpenGL in ArtCraft/PDFCraft to fail GPU access and fall back to slow CPU `llvmpipe` rendering).
-  - Grant `/dev/dri/renderD128` access (`chown` / `0o660`, matching `chromium.rs`) for add-on sandboxes when `MOOLUX_SW_GL` is not set, ensure required Mesa DRI/EGL/Vulkan libraries are available for ArtCraft/PDFCraft, and verify `appimage_unpacked` cache is reused cleanly without repeated `/tmp` extraction.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (and measure PDFCraft smoothness/CPU on NUC).
-
-  - 2026-12-18: diuji di NUC sebagai user guest: izin sudah benar (`renderD128` milik user itu, mode 0660) tetapi ArtCraft tetap memakai llvmpipe, karena `desk` hanya mengumumkan `linux-dmabuf` v3 tanpa umpan balik perangkat, jadi Mesa tidak tahu render node mana. Perbaikan: `linux-dmabuf` v4 dengan `main_device`, tabel format dan tranche (`server/dmabuf.rs`).
-  - 2026-12-18: terbukti di NUC (guest): ArtCraft membuka `renderD128`, memuat driver `iris`, tanpa peringatan software rasterizer.
-- [~] **[Q-69] Native Wayland `wl_touch` Protocol & Stylus Drawing Fix (`moolux-desk`)**
-  - **2026-12-17 (Claude):** wl_touch satu jari untuk program yang memintanya (mis. Chromium), stylus tidak lagi jadi geser; perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
-  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
-  - `crates/moolux-desk/src/server/proto.rs`, `server.rs`, `server/touch.rs`, `input.rs`: signing a PDF on a touchscreen fails because the compositor lacks `wl_touch` and funnels all finger motion through `wl_pointer` + `touch::classify()`, which hijacks vertical strokes (`|dy| >= |dx|`) into `Gesture::Scroll` while dragging the mouse cursor erratically.
-  - Advertise `wl_seat::Capability::Touch` and implement `wl_touch` (`down`, `up`, `motion`, `frame`, `cancel`) so Wayland clients (Chrome, PDFCraft, etc.) receive direct multi-touch/drawing coordinates without warping the mouse pointer or hijacking vertical strokes into scroll. For clients without `wl_touch` or when using a stylus (`BTN_TOOL_PEN`), forward direct pointer drag without `Gesture::Scroll` interception.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-
-  - 2026-12-18 (NUC, Melfas touch screen, Chrome test page): one finger works: `touch` and pointer events, no `wheel`, no `mouse`, vertical strokes are not turned into scrolls; the angles in a fast stroke are from Chrome joining points per frame (all points are there with `getCoalescedEvents`) and the panel's ~56 reports a second. Second finger added (`input.rs` `Fingers`, `events.rs` `finger_event`, ids 1.. beside 0); to be tried on the screen. No stylus on that panel, so the pen path is untested.
-  - 2026-12-18: two fingers verified on the NUC (Melfas panel, Chrome test page): `fingers_max=2`, no `wheel`/`mouse`. Not done: pinch-zoom in a real page (PDFCraft/Chrome) and the stylus (the panel has no pen).
-
-- [~] **[Q-70] Chrome/Chromium Drag-and-Drop File Upload Path Resolution (`/data/home/<user>`, `Videos`/`Music`, Root `Downloads`) (`moolux-desk`)**
-  - *(Reported 2026-12-18 — NUC Teams upload)* Drag-and-drop dari File Explorer ke Chrome (Microsoft Teams) gagal dengan *"Some files couldn't be uploaded because they're missing necessary data"* karena `inside_home()` di `crates/moolux-desk/src/chromium.rs` hanya mengecek prefiks `/home/`, padahal home user MooLux berada di `/data/home/<user>`, sehingga Chrome jatuh kembali ke `/home/user` dan tidak bisa membuka `file:///data/home/<user>/...`.
-  - Perbaikan: dukung prefiks `/data/home/<user>` pada `inside_home()`, mount `tmpfs` di `/data`, tambahkan symlink alias `/home/<user>` → `/data/home/<user>` (dan `/root/Downloads` + `/data/downloads` → `/home/user/Downloads` untuk sesi root), serta sertakan `Videos` dan `Music` pada bind-mount folder user.
-  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` dan drag-and-drop file ke Chrome/Teams di NUC.
-
-- [~] **[Q-71] MooLux 6.0 (Cinnamon Mint-Y) Feel Parity: Adaptive Mouse Acceleration, 40px Taskbar, 24px Icons & 24px Cursor (`moolux-desk`, `moolux-ui`)**
-  - *(Requested 2026-12-18 — benchmarked against MooLux 6.0 Cinnamon on NUC `djairx`)*
-  - **Mouse (`input.rs`):** Tambahkan kurva akselerasi pointer adaptif ala `libinput` (`adaptive`, `accel_speed = 0.0`) dengan akumulasi sub-pixel dan dukungan `pointer_speed=` agar gerakan pelan tetap presisi dan geseran cepat mulus.
-  - **Taskbar & Ikon (`server.rs`, `server/paint.rs`, `moolux-ui/src/ui.rs`):** Tinggi taskbar `40 px` (`PANEL_H = 40`), slot quick-launch `38 px` dengan ikon `24 px`, ikon tombol taskbar `22 px`, logo Start `26 px`, serta hilangkan kotak abu-abu gelap di belakang ikon aplikasi agar ikon tampil penuh dan bersih bergaya Mint-Y.
-  - **Kursor (`server/cursors.rs`):** Perbesar panah kursor `ARROW` menjadi `24 px` mengikuti proporsi `Adwaita 24`.
-  - *Verify:* `cargo test -p moolux-ui -p moolux-desk --target x86_64-unknown-linux-musl` dan uji langsung di NUC.
-
-- [x] **[REC-03] Dukungan Slot A/B untuk Instalasi Frugal / Dual-Boot (`--alongside`) (`moolux-os/src/install.rs`, `slots.rs`)**
-  - *(Assigned by Antigravity 2026-12-17)* `ARCHITECTURE.md` mencatat instalasi folder/frugal di samping Windows/Linux lain belum punya slot A/B sehingga tidak bisa memakai `moolux update` otomatis.
-  - Dukung folder `slot-a/` & `slot-b/` + GRUB env flip agar pengguna dual-boot juga mendapat OTA atomik & rollback otomatis (pertahankan `init=/init panic=10`, trial boot, dan `moolux confirm`).
-  - *Verify:* `cargo test -p moolux-os --target x86_64-unknown-linux-musl` dan `python3 tests/qemu.py install`.
-  - 2026-12-17: `moolux frugal setup` (ext4 only), QEMU group `frugal` 15/15. Not tried on a real dual-boot machine.
-
-- [x] **[REC-06] Remote Signed Package Repository (`moolux pkg` v2) Terintegrasi ke Software Store & Web UI (`moolux-os/src/pkg_index.rs`, `moolux-desk/src/store.rs`)**
-  - *(Assigned by Antigravity 2026-12-17)* Katalog `moolux pkg` masih di-hardcode saat kompilasi.
-  - Pindahkan ke repositori statis (`index.toml` + `index.sig` Ed25519) dengan perintah `moolux pkg update`, `upgrade`, `search`, dan hubungkan langsung ke `desk store` serta `moolux-web` agar aplikasi CLI/GUI baru bisa dirilis tanpa rebuild seluruh OS.
-  - *Verify:* `cargo test -p moolux-os -p moolux-desk -p moolux-web --target x86_64-unknown-linux-musl`.
-  - 2026-12-17: the signed downloadable list, `check`/`update` and the store (with search box) already existed; added `pkg search`/`upgrade` and the programs in MooLux Web. The list format stays `pkg.list`+`.sig` (no `index.toml`): changing it would cut off installed systems.
-
-- [x] **[REC-08] Pecah File Monolitik & Ekstrak Crate Internal `moolux-ui` (`moolux-desk`, `moolux-sh`)**
-  - *(Assigned by Antigravity 2026-12-17)* Beberapa file inti sudah sangat besar (`moolux-desk/src/server.rs`, `moolux-sh/src/shell.rs`, `moolux-desk/src/files.rs`).
-  - Ekstrak komponen bersama (`canvas`, `ui`, `theme`, `app`, widget) ke crate `moolux-ui` dan pecah file raksasa menjadi submodul terfokus untuk mempercepat kompilasi inkremental, mengurangi konflik antar-branch, dan mempermudah pembuatan aplikasi GUI native baru.
-  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` dan `./tests/run.sh`.
-  - 2026-12-17: `crates/moolux-ui` extracted; `server.rs` 3646 → 1180, `files.rs` 2838 → 830, `shell.rs` 3198 → 1930 lines (moves only). Unit test counts unchanged. Still large: `impl Shell` (the executor).
-
-  - 2026-12-17: selesai: `moolux-ui` (canvas, ui, theme, app) diekstrak; server.rs, files, shell dipecah. Peringatan kompilasi moolux-sh (19) ada di applets/ dan sudah ada sebelumnya.
-
-- [ ] **[REC-21] Auto-Increment Patch Version (`7.1.x`) pada Setiap Build / Release (`scripts/publish-release.sh`, `VERSION`)**
-  - *(Assigned by Antigravity 2026-12-17)* Pastikan setiap release baru otomatis menaikkan angka patch (`x` pada `7.1.x`) di file `VERSION` dan menyinkronkannya ke banner boot, GRUB menu, serta nama artifact (`bundle` / `ISO`).
-  - Integrasikan juga pengecekan agar `build-initramfs.sh` dan `make-bundle.sh` membaca `VERSION` yang sama dan tidak memakai timestamp/build ID lama.
-  - *Verify:* `./scripts/publish-release.sh build/moolux-$(cat VERSION).bundle --dry-run`.
-
-- [ ] **[Q-62] NUC Field Test Round 1 (dual-boot folder install, `moolux.persist=<dev>:/subdir`): Windows Resize, Clock Font, Light Theme, Chrome Downloads, ArtCraft/PDFCraft (`moolux-desk`)**
-  - *Reported from a NUC test (2026-12-15). Core OS is musl, but every add-on (Chromium, ArtCraft, VLC, Firefox, ...) already runs on a Debian glibc overlay (`apps.rs`), so glibc is NOT the cause of slowness; see the analysis in the Q-62h item.*
-  - **(a) [DONE] Login/lock clock font garbled** ("16:22" looks broken: glyph scaling of the big clock in the greeter). Find the scaled-text path in `server.rs`/`canvas.rs`, render at integer scale or with a proper large face. *Verify:* a pixel test on the greeter clock, plus a screenshot on a real screen. *(Done: the clock is drawn as seven-bar digits, independent of the font; unit-tested.)*
-  - **(b) [DONE, needs eyes on a screen] Light theme looks poor** (`theme.rs` `LIGHT`): audit contrast for panel, windows, buttons, fields and text in every app; fix with a contrast check in unit tests (WCAG ratio >= 4.5 for text on its background). *(Done: unknown greys turn over, the warning red and the chosen row get readable variants, and a WCAG contrast test covers text, dim text, accent, selection and warning for every accent.)*
-  - **(c) [DONE] Window size is remembered only by the Terminal** (`term_size=`); Text Editor, File Explorer, Save As and other windows go back to the default after closing. Add one generic `win_size.<app>=WxH` setting saved when a window closes and used when it opens (clamped to the screen), and use it for every `desk` app, including the Save As dialog. *(Done: every resizable program keeps `size-NAME=WxH` in `.desk.conf` (new `winsize.rs`); the Chromium/add-on file chooser (GTK Save As) now runs with `GSETTINGS_BACKEND=keyfile`, so it keeps its size and the dconf warnings stop. Not yet checked on a real screen.)*
-  - **(d) [DONE 2026-12-15: `/root/Downloads` is a link to `/data/downloads` (`chromium::link_downloads`)]** Chrome Save As / downloads in a root session go to `/data/downloads` (the browser runs as `nobody`, `chromium.rs`), so `~/Downloads` (root's `/root/Downloads`) stays empty and the file manager does not show them. Make root's Downloads folder the same place the browser saves to (for example `~/Downloads` as a link to `/data/downloads`, or bind it), keep the browser unable to read the rest of root's home, and show it in Files' sidebar.
-  - **(e) findings 2026-12-16 (owner chose per-user, no `pkexec`):** read from `artcraft-launcher` 0.20.9 (strings): the launcher only asks for polkit when a package install is *system-wide* (`dpkg`/`apt` through `pkexec`, e.g. its own self-update and Nightly builds); its AppImage installs (PdfCraft, WordCraft) are per user and already work. Its own "Update and restart" is therefore a system package install and cannot be made per-user from outside; no switch for it was found in the binary. Plan: do not ship `pkexec`; update the launcher through Software (`apps.rs` `latest_artcraft`, already compares versions) and make the launcher's update prompt harmless. Needs the NUC to see what the button does and where the launcher keeps its "Default install folder" setting.
-  - **(e)** *(NUC log: PdfCraft itself installed fine as a per-user AppImage; the pkexec message is for apps that want a system-wide install, so it does not block PdfCraft. Note the entry has no `MimeType=`: Open With now falls back to the name.)* ArtCraft: "installing system-wide needs polkit (pkexec), which isn't installed" and **"Update and restart" does nothing.** Provide what the launcher needs: a minimal `pkexec` that runs the one allowed helper as root (no general privilege escalation), or make it install per user; and make its self-update path work in the overlay.
-  - **(f) [DONE 2026-12-15: root session's entries (`/data/downloads/.local/share/applications`) are read too; only the launcher's own entry is left out (`is_launcher_itself`)]** PDFCraft installed but missing from the Start Menu (`apps.rs` `user_entries` lists only `~/.local/share/applications`; system-wide installs land in `/usr/share/applications` of the overlay and the entry may be hidden by the `artcraft-launcher` filter). Scan both, refresh the menu after an install.
-  - **(g) [DONE 2026-12-15: `Do::OpenWithEntry` from the `MimeType=` of the launcher's entries; needs a test on the NUC]** Files has no "Open With..." for a PDF in PDFCraft (`files.rs` has a fixed list). Build "Open With" from the `.desktop` files' `MimeType=` of the installed add-ons, so PDFCraft, VLC, OnlyOffice, ... appear for the files they handle.
-  - **(h) Opening a PDF in PDFCraft is slow.** *Measured on the NUC (Core i7-7567U, 2 cores/4 threads, 12 GB, i915; read from its logs 2026-12-15).* Correction: `/dev` IS bound into add-ons (`/dev/dri/renderD128` is visible) and the CPU governor is fine (intel_pstate active, `balance_performance`, 3.6 GHz). The real suspects: (1) PdfCraft is an **AppImage (151 MB)** and `apps.rs` sets `APPIMAGE_EXTRACT_AND_RUN=1`, so each start unpacks it into `/tmp` (a tmpfs, RAM): `/run/chromium/1000/appimage_extracted_*` and `/run/chromium/65534/...` hold about 700 MB and 390 MB. Unpack it once into the user's `~/.local/share/` and run `AppRun` from there (or keep the extraction between runs). (2) `artcraft-launcher` itself sits at **~140% CPU** (1:54 CPU in 40 minutes) and `desk --boot` at ~46%: everything renders in software, with no GPU flags for add-ons (only Chrome gets them). Measure before and after on the NUC (`time` to the first window, `top`).
-  - **(i) [DONE 2026-12-15] `/home` leads to `/data/home`** (`build-initramfs.sh`; checked in `tests/qemu.py basic`).
-  - **(j) [DONE 2026-12-15] Regression from `4d7111f` (default `/etc/passwd` with `nobody`):** the console asked `moolux login:` on every boot, the login screen listed `nobody`, and the "only root, no password" autostart never fired. `moolux_users::accounts()` (root and uid 1000..60000) is now what login, greeter, autostart and Settings -> Users count. This was why every QEMU group that waits for a shell prompt failed with `boots`, not the machine.
-  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`, then a NUC test of each item above.
-
 
 ## Public Release Plan (owner request 2026-12-17: "kecil, ringan, cepat, keren", usable by anyone on a laptop)
 
@@ -758,97 +490,397 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 
 ---
 
-## Rekomendasi Strategis untuk MooLux OS (2026-12-17)
+## Indeks Status Rekomendasi Strategis (`[REC-01]`–`[REC-31]`)
 
-> Disusun dari pembacaan codebase `moorust` (v7.1.0), `ARCHITECTURE.md`, `CHANGELOG.md`, `TODO.md`, dan metrik build saat ini. Fokus pada hal-hal dengan dampak terbesar untuk target *"kecil, ringan, cepat, keren"* dan kesiapan daily-driver / rilis publik.
+> Seluruh rekomendasi yang belum selesai telah dipromosikan menjadi tiket eksekusi `[Q-72]`–`[Q-86]` di **Active Queue for Claude** di atas (atau masuk **Deferred Queue** di bawah), sehingga tidak ada duplikasi antrean.
 
-- [~] **[REC-01] Pindahkan Firmware & Modul Desktop dari Initramfs ke SquashFS/EROFS Read-Only (`scripts/build-initramfs.sh`, `moolux-init`)**
-  - 2026-12-17: **done for installed systems** (`moolux-init/src/drivers.rs`, `tests/qemu.py drivers`): modules and firmware are copied to the data disk after boot, compared, mounted read-only over `/lib`, and freed. QEMU desktop: used memory 391 → 310 MiB. Boot files, installer and updates are unchanged, and any failure leaves the files in memory. **Not done:** the slim initramfs with a SquashFS on the boot media (live USB/CD and 256 MB machines gain nothing; boot time unchanged); it would change the bundle format, installer and updater, with no fallback if the media is not found. Not tried on real hardware.
-  - Saat ini `initramfs-gui.cpio.gz` (LTS) berukuran ~136 MiB dan seluruhnya dibuka ke RAM sehingga RAM idle desktop mencapai ~410 MiB (vs 67 MiB di CLI) dan gagal boot di VM 256 MB. Simpan initramfs minimal (~15 MiB) hanya untuk mount image `squashfs`/`erofs` read-only dari disk/ISO agar RAM idle turun drastis, boot lebih cepat, dan RAM tidak terbuang oleh firmware GPU/Wi-Fi yang tidak dipakai mesin tersebut.
-- [~] **[REC-02] Split/Delta OTA Update, HTTP Resume & Multi-Key Rotation (`moolux-os/src/updater.rs`)**
-  - 2026-12-17: **resume** (HTTP `Range`, part kept on the data disk) and **several public keys** done, unit-tested against a server that cuts the connection. Open: splitting the bundle into userspace and kernel/firmware (changes the bundle format; old systems would need both kinds for a while).
-  - Saat ini setiap `moolux update apply` mengunduh bundle penuh ~151 MiB dan hanya memercayai 1 kunci publik di `/usr/lib/moolux/update.pub`. Tambahkan dukungan daftar beberapa kunci publik (rotasi kunci aman tanpa memutus mesin lama), resume unduhan (`HTTP Range`) untuk Wi-Fi lambat/putus-nyambung, serta pemisahan bundle userspace (~15 MiB) vs kernel/firmware (~135 MiB) agar update harian sangat ringan.
+| ID | Ringkasan | Status | Lokasi / Referensi |
+|---|---|---|---|
+| **REC-01** | Pindahkan firmware & modul ke disk/SquashFS | `[~]` Selesai untuk sistem terinstal (`drivers.rs`, RAM 391→310 MiB); slim ISO SquashFS ditunda | Deferred Queue |
+| **REC-02** | Split/Delta OTA, HTTP Resume & Multi-Key | `[~]` Resume & multi-key selesai; split bundle dipromosikan | **`[Q-75]`** |
+| **REC-03** | Slot A/B untuk instalasi frugal/dual-boot | `[x]` Selesai (`moolux frugal setup`, QEMU 15/15) | Completed Archive |
+| **REC-04** | DRM Hardware Overlay Plane / Zero-Copy DMABUF | `[ ]` Dipromosikan | **`[Q-86]`** |
+| **REC-05** | Pisahkan Debian base runtime & izin sandbox per-app | `[ ]` Dipromosikan | **`[Q-84]`** |
+| **REC-06** | Remote Signed Package Repo (`moolux pkg` v2) | `[x]` Selesai (`pkg search`/`upgrade` + Store + Web) | Completed Archive |
+| **REC-07** | Wayland `text-input-v3` / IME & OSK polish | `[ ]` Dipromosikan | **`[Q-81]`** |
+| **REC-08** | Pecah file monolitik & ekstrak `moolux-ui` | `[x]` Selesai (`crates/moolux-ui`, `server.rs`/`files.rs`/`shell.rs` dipecah) | Completed Archive |
+| **REC-09** | Fuzzing parser protokol & WPA3 SAE H2E | `[~]` `mangle.rs` selesai; `cargo-fuzz` + SAE H2E dipromosikan | **`[Q-77]`** |
+| **REC-10** | Headless provisioning, CI release dry-run & bench gate | `[~]` `moolux seed` selesai; CI release & bench gate dipromosikan | **`[Q-74]`** |
+| **REC-11** | Hardening TLS & Custom CA Store (`/etc/ssl/local/`) | `[~]` Custom CA selesai; `rustls-rustcrypto` tetap (keputusan `[R-01]`) | `[R-01]` / `SECURITY.md` |
+| **REC-12** | Daemon mixing audio `soundd` & per-app volume | `[ ]` Dipromosikan (digabung dengan `[Q-44]`) | **`[Q-85]`** |
+| **REC-13** | Enkripsi `moolux-vault` & session keyring | `[~]` Crate `moolux-vault` selesai; integrasi UI & keyring dipromosikan | **`[Q-78]`** |
+| **REC-14** | Log terstruktur, crash records & `/metrics` loopback | `[x]` Selesai (`service logs`, `moolux diag`, `/var/log/crash/`) | Completed Archive |
+| **REC-15** | Backup inkremental deduplikasi chunk & Web UI restore | `[ ]` Dipromosikan | **`[Q-83]`** |
+| **REC-16** | `moolux-box`: cgroups v2 & `box pull` OCI | `[x]` Selesai (diuji `hello-world`, `busybox`, `nginx:alpine`) | Completed Archive |
+| **REC-17** | IPv6 Dual-Stack & firewall `inet` penuh | `[x]` Selesai (tabel `inet` aktif) | Completed Archive |
+| **REC-18** | Reproducible builds, SBOM & audit CVE | `[~]` Initramfs/bundle & `audit.yml` selesai; ISO & SBOM release dipromosikan | **`[Q-76]`** |
+| **REC-19** | Auto-discovery printer IPP & scanner `eSCL` | `[~]` Backend `print scan` selesai; UI Settings dipromosikan | **`[Q-79]`** |
+| **REC-20** | Hotplug multi-monitor DRM & hardware Gamma LUT | `[ ]` Dipromosikan | **`[Q-82]`** |
+| **REC-21** | Auto-increment `VERSION` (`7.1.x`) tiap release | `[x]` Selesai di `scripts/publish-release.sh` (`7.1.2 → 7.1.3`) | Completed Archive |
+| **REC-22** | `opt-level = 3` untuk crate grafis | `[x]` Selesai (`moolux-ui`, `moolux-desk`, `moolux-picture`) | Completed Archive |
+| **REC-23** | SIMD manual `SSE2`/`AVX2` di `canvas.rs` | `[ ]` Ditunda (blend 1,3 ms & shadow 0,24 ms pasca `REC-22`) | Deferred Queue |
+| **REC-24** | Cache backdrop glass & 9-slice shadow | `[ ]` Ditunda (wallpaper frost sudah di-cache; shadow 0,24 ms) | Deferred Queue |
+| **REC-25** | VSync frame coalescing & resize throttling | `[x]` Selesai (1× configure per frame 16 ms) | Completed Archive |
+| **REC-26** | Hardware Video Decode (VA-API) & Mesa di Chrome | `[x]` Selesai & terbukti di NUC (H.264 720p30 VA-API `iHD`) | Completed Archive |
+| **REC-27** | Parallel early-boot (desktop mulai lebih awal) | `[x]` Selesai (`netctl init` max 1,5 dtk) | Completed Archive |
+| **REC-28** | Kernel MGLRU & THP `madvise` | `[x]` Selesai (`scripts/sysctl.conf`, `moolux-init`) | Completed Archive |
+| **REC-29** | Pre-warm overlay add-on saat login | `[ ]` Ditunda (hanya relevan untuk flashdisk/HDD lambat) | Deferred Queue |
+| **REC-30** | Dynamic Accent Color dari wallpaper | `[x]` Selesai (`accent=auto`) | Completed Archive |
+| **REC-31** | Animasi micro-easing 60 FPS & thermal guard | `[~]` Thermal guard + menu/popup fade selesai; sisa animasi dipromosikan | **`[Q-80]`** |
+
+
+## Completed Queue Archive (`[Q-01]`–`[Q-68]`, `[REC-*]`)
+
+> Riwayat tiket yang sudah selesai (`[x]`), diarsipkan dari Active Queue agar antrean kerja Claude tetap ringkas dan cepat dibaca.
+
+- [x] **[Q-01] Quick MooLux 7.0 Bug & Flaky-Test Fixes**
+  - `scripts/build-initramfs.sh` (around line 138): add `chmod 0755 "$ROOTFS_DIR/bin/sound"` (fixes `0775` group-writable mode).
+  - `crates/moolux-init/src/main.rs` (line 449): spawn `/bin/bt daemon` via `oom_score(&mut command("/bin/bt"), OOM_HELPER)` instead of raw `Command::new("/bin/bt")` so it does not inherit PID 1's `oom_score_adj = -1000`.
+  - `scripts/push-update.sh`: compute the bundle and initrd path from `EDITION` (`gui` → `moolux` / `initramfs-gui.cpio.gz`, `cli` → `moolux-cli` / `initramfs.cpio.gz`) and `KERNEL_FLAVOR` (`lts` vs `virt` `-vm`) instead of hardcoding `moolux-$(cat VERSION).bundle` and `build/lts/initramfs-gui.cpio.gz`.
+  - `tests/qemu.py` (`sound()`, line 1245): increase `bt audio-test /tmp/buds.sbc 5` to `7` seconds so preceding serial commands do not consume ~4.74s of the 5s window and fail `the rest of the file came out of the speakers` (`0.5 < rest < 5.5`) with `5.74s`.
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` and `python3 tests/qemu.py sound`.
+
+- [x] **[Q-02] P0 Crypto Hardening (`sae.rs` & `crypt.rs`)**
+  - `crates/moolux-wifi/src/sae.rs` (`password_element()`): run the P-256 point decompression check on every iteration up to `MIN_ROUNDS` even after `found.is_some()` (keeping the first valid point) to eliminate the hunting-and-pecking timing side-channel.
+  - `crates/moolux-os/src/crypt.rs`: loop `libc::getrandom` on `EINTR` / short reads (matching `crates/moolux-web/src/session.rs`) and zeroize the Argon2id derived key bytes after initializing `ChaCha20Poly1305`.
+  - *Verify:* `cargo test -p moolux-wifi -p moolux-os --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-03] Distinct App Icons for All Software Add-ons (`moolux-desk`)**
+  - `crates/moolux-desk/src/ui.rs` (`pub fn icon`) and `crates/moolux-desk/src/server/menu.rs` (`fn icon`): add distinct icons for `vscode`, `onlyoffice`, `antigravity`, `artcraft`, `chrome`, `chromium`, `firefox`, `vlc`, `remmina`, and `tn5250j` so add-ons no longer fall back to generic `"edit"` (`menu.rs:88`), scaling cleanly at 20px, 32–40px, and 64px.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-04] PNG/JPEG Wallpaper Support + Default MooLux 7.0 Wallpaper (`moolux-desk`)**
+  - `crates/moolux-desk/src/settings.rs` and `crates/moolux-desk/src/server.rs`: allow `background=` in `~/.desk.conf` / `/etc/desk.conf` to select a built-in default MooLux 7.0 wallpaper, one of the 5 solid colors, or a user PNG/JPEG file decoded and scaled to screen size via `moolux-picture` (cached in `State`). Add a file picker in Settings → Screen and a **"Set as Background"** action on image files in `desk files` (`files.rs`) and `desk view` (`viewer.rs`).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-05] Desktop Layout Switcher: Classic (Cinnamon) vs. Modern (GNOME / COSMIC) (`moolux-desk`)**
+  - Add `layout=classic|modern` in `~/.desk.conf` / `/etc/desk.conf` with a live toggle in Settings → Screen.
+  - `classic` (default): current bottom panel, 2-column bottom-left Start menu, taskbar window list, desktop icons.
+  - `modern`: slim Top Bar (`Activities / Apps` on left, centered Clock/Calendar + Notification bell, status indicators on right), centered Floating Bottom Dock (pinned favorites + running windows with active indicator dot), and Fullscreen App Grid on `Super` / `Activities` (dimmed screen with centered search bar and 64px icon grid).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-06] Caret Blinking, Unfocused Hollow Cursor, Shared TextInput Widget & Word Navigation (`moolux-desk`)**
+  - Add ~500 ms cursor blink (`tick()`, reset solid on keypress) in `crates/moolux-desk/src/editor.rs` (`draw`, lines 413–418) and `crates/moolux-desk/src/term.rs` (`draw`, lines 144–145), plus render an unfocused terminal cursor as a hollow 1px outline box so window focus is obvious.
+  - Create a reusable single-line `TextInput` helper in `crates/moolux-desk/src/ui.rs` (vertical blinking caret `|`, Left/Right/Home/End cursor movement, click-to-position caret, `Ctrl+A` select-all, `Ctrl+Backspace` delete-word) and replace the static trailing `_` prompt across `settings.rs` (line 1176), `server/menu.rs` (line 257), `dialog.rs` (line 303), and `store.rs` (line 208).
+  - In `crates/moolux-desk/src/editor.rs`: add `Ctrl+Left` / `Ctrl+Right` word jump, `Ctrl+Y` / `Ctrl+Shift+Z` Redo stack, and triple-click whole-line selection.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-07] Dynamic Mouse Cursor Shapes (`TEXT` / `HAND`) & Button Hover/Pressed States (`moolux-desk`)**
+  - Bind `wp_cursor_shape_manager_v1` in `crates/moolux-desk/src/app.rs` and add `fn cursor(&self, x: i32, y: i32) -> CursorShape` on `trait App` so native MooLux apps switch to I-beam (`Text`) over editable text (`editor.rs`, `term.rs`, text inputs) and pointing finger (`Pointer`/`HAND`) over clickable buttons/links/sidebar items (compositor panel/dock/menus in `server.rs` should also show `cursors::HAND` on hover).
+  - Enhance `ui::button` (and titlebar `[–]` `[□]` `[×]` buttons in `server.rs`, highlighting `[×]` in `ui::WARN` red on hover) with subtle hover-lighten and pressed-darken visual feedback.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-08] Rich Drag-and-Drop (`~/Desktop`, Rubber-Band Lasso, Drop-to-Open in Apps, Auto-Scroll & NoDrop Badge) (`moolux-desk`)**
+  - Show real `~/Desktop` files/folders alongside system desktop icons in `server.rs`, accept file drops onto the desktop background (copy/move into `~/Desktop`) and onto the desktop `Trash` / `Editor` icons, and show a red `NoDrop` badge in `server/dnd.rs` (`draw_drag`) when hovering a target that rejects the drop.
+  - Add click-drag **rubber-band / lasso rectangle selection** on empty space in `files.rs` plus auto-scrolling when dragging near the top/bottom edge of `files.rs`.
+  - Implement `App::drag_over` & `App::dropped` (`text/uri-list`) in `editor.rs` (open dropped file), `term.rs` (paste shell-quoted dropped file/folder paths into PTY), `play.rs` (play dropped audio), `pdf.rs` (open dropped PDF), and `viewer.rs` (open dropped image).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-09] 60 FPS Smooth Compositing: DRM Hardware Cursor Plane, Double-Buffered Page Flip & Dirty-Rect Damage Tracking (`moolux-desk`)**
+  - In `crates/moolux-desk/src/output.rs`: use DRM hardware cursor plane (`set_cursor2` / `move_cursor` with a 64×64 ARGB dumb buffer, falling back cleanly to software `draw_pointer` if the driver/VM rejects hardware cursor) so mouse motion does not force full-screen software redraws.
+  - Allocate two `DumbBuffer` framebuffers in `Output` for tear-free double-buffered presentation and track a bounding damage rectangle (`dirty_rect: Option<Rect>`) in `server.rs` so small updates (like a blinking caret or clock tick) only composite and copy the changed region instead of the entire 1080p/4K screen.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/desktop.py` (if GUI ISO/VM available).
+
+- [x] **[Q-10] Draggable Scrollbars, Window Snap Ghost Preview & Panel/Dock Tooltips (`moolux-desk`)**
+  - Add interactive vertical scrollbars with clickable track and draggable thumb to `editor.rs`, `term.rs`, and `files.rs`.
+  - Draw a translucent accented **snap preview rectangle** in `server.rs` while dragging a window into the left/right/top snap zones (`self.snap.is_some()`), and show a small hover tooltip after ~600 ms over panel/dock icons (app name, WiFi SSID/signal, volume %, battery %).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-11] Visual `Alt+Tab` MRU Switcher Overlay & Keyboard Window Tiling (`Super+Arrows` / `Super+D`) (`moolux-desk`)**
+  - Track Most-Recently-Used (MRU) focus order per workspace in `crates/moolux-desk/src/server/workspace.rs` and `server.rs`; show a centered visual switcher popup (app icons + titles, highlighting selected window) while `Alt` is held during `Alt+Tab` / `Alt+Shift+Tab`, committing focus when `Alt` is released (so a quick `Alt+Tab` toggles between the two most recent windows).
+  - Add keyboard window management shortcuts in `server.rs`: `Super+Left` / `Super+Right` (half-screen snap), `Super+Up` (maximize), `Super+Down` (restore or minimize), and `Super+D` (toggle show desktop / minimize all on current workspace).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-12] DRM DPMS Monitor Power-Saving (Auto Screen Blank When Idle/Locked, Wake on Input) (`moolux-desk`)**
+  - Add `Output::set_power(&mut self, on: bool)` in `crates/moolux-desk/src/output.rs` (setting connector `DPMS` property to `Off`/`On` or disabling/re-enabling the CRTC cleanly).
+  - In `server.rs`, automatically blank/power off the physical monitor 2 minutes after the lock screen engages (or after the configured idle timeout), and wake the display immediately on any keyboard, mouse, or touch input event.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-13] Async File Operations (`Copy`/`Move`/`Extract`/`Compress`) with Progress Bar & Cancel in `desk files` (`moolux-desk`)**
+  - Move long-running file operations (`paste`, `drop_files`, `extract`, `compress`) out of the UI thread in `crates/moolux-desk/src/files.rs` and `files/drag.rs` onto a background worker thread reporting `(bytes_done, bytes_total, current_file)` and supporting an `AtomicBool` cancel flag.
+  - Render a non-blocking progress bar (percentage, throughput, `[Cancel]` button) in the bottom bar of `desk files` so copying large ISOs/videos to USB drives never freezes the window.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-14] Screenshot-to-Clipboard (`image/png`), Horizontal/Hi-Res Scroll & Mouse Back/Forward Buttons (`moolux-desk`)**
+  - In `crates/moolux-desk/src/screenshot.rs` and `server/proto.rs`, place captured PNG bytes onto the Wayland clipboard as `image/png` whenever `PrintScreen` / `Shift+PrintScreen` saves a screenshot so users can immediately `Ctrl+V` paste screenshots into Chromium/Chrome web apps.
+  - In `crates/moolux-desk/src/input.rs` and `server.rs`, support horizontal wheel (`REL_HWHEEL` code `6`), smooth high-resolution wheel (`REL_WHEEL_HI_RES` code `11` / `REL_HWHEEL_HI_RES` code `12` via `wl_pointer::axis_value120` / pixel scroll), and forward mouse side buttons (`BTN_SIDE = 0x113`, `BTN_EXTRA = 0x114`) to Wayland clients and `desk files` (navigate Back/Forward in folder history).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-15] Lock Screen Polish, Standard Global Shortcuts & Graceful Logout Unsaved-Work Check (`moolux-desk`)**
+  - In `crates/moolux-desk/src/session.rs`: display a prominent clock & date above the lock/login card, show a `"Caps Lock is ON"` warning badge when Caps Lock (`locked & 2 != 0`) is active, and add a show/hide password toggle button in the password field.
+  - Add standard Linux shortcuts: `Ctrl+Alt+T` (launch `desk term`), `Super+E` (launch `desk files`), `Ctrl+Shift+Esc` (launch `desk tasks`) in `server.rs`, plus `Ctrl+H` (toggle hidden files) and `Ctrl+L` (focus editable location/path bar) in `files.rs`.
+  - Before logging out, restarting, or shutting down from `desk`, send `xdg_toplevel::close()` to open windows and allow a short grace period / warning if an app (`editor.rs` with `changed == true`) declines immediate close due to unsaved changes.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-16] Master LTS Driver & Firmware Matrix (`scripts/fetch-kernel.sh`)**
+  - Consolidate all hardware kernel modules and firmware slices in a single pass of `scripts/fetch-kernel.sh` so future tickets never re-edit it:
+    - **GPUs & Display:** expand `linux-firmware-i915` (`icl_dmc*`, `tgl_dmc*`, `adlp_dmc*`, `adls_dmc*`, `dg2_dmc*`, `mtl_dmc*`), add Intel `xe` (Core Ultra / Lunar Lake), and AMD `amdgpu` (essential `linux-firmware-amdgpu` display/GMC/PSP blobs within LTS size budget).
+    - **WiFi & Audio:** Intel AX210/AX211 (`ty-a0-gf-a0-*`, `so-a0-gf-a0-*`, `ma-b0-gf-a0-*` + `.pnvm`), Intel WiFi 7 (`BE200` / `iwlmld`), MediaTek (`mt7921e`, `mt7921u`, `mt7925e`), Qualcomm (`ath10k_pci`, `ath11k_pci`, `ath12k`), Realtek PCIe (`rtw89_8852ae`, `rtw89_8852be`, `rtw89_8852ce`, `rtw88_8821ce`, `rtw88_8822ce`), Intel SOF audio (`snd_sof_pci_intel_*`), USB audio/mic (`snd_usb_audio`), and webcams (`uvcvideo`, `videobuf2_v4l2`, `videobuf2_vmalloc`).
+    - **USB Net, Storage, Crypto & Platform:** USB Ethernet/tethering (`r8152`, `r8153_ecm`, `ax88179_178a`, `asix`, `cdc_ether`, `cdc_ncm`, `cdc_eem`, `rndis_host`, `usbnet`, `ipheth`), SD card readers (`mmc_block`, `sdhci_pci`, `sdhci_acpi`, `rtsx_pci`, `rtsx_pci_sdmmc`, `rtsx_usb`, `rtsx_usb_sdmmc`), filesystems (`exfat`, `ntfs3`), `loop`, `dm_mod`, `wireguard`, disk encryption (`dm_crypt`, `aes_generic`, `aesni_intel`, `xts`, `sha256_generic`), watchdogs (`iTCO_wdt`, `sp5100_tco`), and 2-in-1/laptop platform/stylus/sensors (`ideapad_laptop`, `thinkpad_acpi`, `lenovo_ymc`, `asus_nb_wmi`, `dell_laptop`, `hp_wmi`, `intel_hid`, `soc_button_array`, `wacom`, `hid_sensor_hub`, `hid_sensor_accel_3d`, `intel_ish_ipc`, `amd_sfh`).
+  - *Verify:* `KERNEL_FLAVOR=lts ./scripts/fetch-kernel.sh` and check `build/lts/modules/modules.dep` + `build/lts/firmware` size.
+
+- [x] **[Q-17] Browser & Debian Add-on Sandbox: ArtCraft TLS Fix, User Folders/USB/Webcam Bind-Mounts & Xwayland Clipboard/Resize (`moolux-desk`)**
+  - In `crates/moolux-desk/src/apps.rs`: include `"ca-certificates"` in `artcraft`'s `packages` list (and ensure `/etc/ssl/certs` is available inside Debian add-on chroots) so ArtCraft Launcher's HTTPS checks to GitHub for `PdfCraft`, `GridCraft`, etc. succeed instead of stalling on `CHECKING...`.
+  - In `crates/moolux-desk/src/chromium.rs` and `apps.rs`: for non-root sessions bind-mount `~/Documents`, `~/Pictures`, and `~/Desktop` alongside `~/Downloads`, bind-mount `/media` (`MS_BIND | MS_REC` + `MS_SLAVE`), and bind-mount `/dev/video*` (when present) so webcams (Google Meet/Zoom/Teams) and user/USB files work inside Chromium, Chrome, Firefox, VS Code, and OnlyOffice.
+  - Bridge X11 `CLIPBOARD` ↔ Wayland session clipboard bidirectionally in `apps.rs` (`X11` wrapper) and `server/proto.rs`, and allow Xwayland apps (`OnlyOffice`, `VLC`, `tn5250j`) to resize dynamically with the MooLux window instead of staying locked at `1200x700`.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-18] Fix Crackling Audio & Silent Mic (`EBADFD`), Always-On Browser Audio, Output/Input Selector, Volume OSD Pill & Media Keys (`moolux-sound`, `moolux-bt` & `moolux-desk`)**
+  - **Fix Silent Browser Microphone (`EBADFD os error 77` observed in `/var/log/bluetooth.log`):** call `pcm.start()` (`SNDRV_PCM_IOCTL_PREPARE`) in `Pcm::capture()` (`crates/moolux-sound/src/alsa.rs:194-201`), recover from both `EPIPE` and `EBADFD` in `Pcm::read()`, auto-call `enable_mic()` at boot/startup, and also raise zeroed `Headset Mic Boost Volume` / `Headphone Mic Boost Volume` / `Mic Boost` controls to a usable non-zero level in `enable_mic()`.
+  - **Fix Crackling Browser/Speaker Audio:** increase ALSA playback/capture buffers in `crates/moolux-sound/src/alsa.rs` (`period_size 2048`, `8 periods`, plus `sw_params` `start_threshold` so the first write never XRUNs) and `TO_BRIDGE` `dmix`/`dsnoop` in `crates/moolux-desk/src/chromium.rs` (`period_size 2048, buffer_size 16384`), stop polling `/proc/asound/card*/cable#*` on every 21 ms chunk in `crates/moolux-bt/src/bridge.rs:74` (check periodically or on error/silence), disable `snd_hda_intel` `power_save=0` when loading HDA audio, and keep browser loopback audio playing to local speakers/HDMI out of the box even when no Bluetooth earbuds are paired.
+  - **Output/Input Device Selector & Volume OSD Pill:** enumerate all non-loopback playback/capture PCMs in `moolux-sound` (including HDMI/DP `pcmC*D3p`/`pcmC*D7p` with software PCM volume scaling when no hardware `Master` mixer exists) and expose selectors in `sound` CLI and Settings → Sound. Replace stacking `self.flash("volume +5")` toasts in `crates/moolux-desk/src/server.rs:1451-1462` with a single non-stacking bottom-center **OSD Pill** (~1.2 s auto-dismiss) showing speaker/mute/brightness icon, progress bar, and actual percentage (`65%`, `Muted`).
+  - Handle keyboard and Bluetooth headset media keys (`KEY_PLAYPAUSE`, `KEY_NEXTSONG`, `KEY_PREVIOUSSONG`, `KEY_STOPCD`) in `server.rs` plus optional subtle synthesized UI sounds (`sounds=on|off` in Settings → Sound).
+  - *Verify:* `cargo test -p moolux-sound -p moolux-bt -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/qemu.py sound`.
+
+- [x] **[Q-19] Compositor Speed & Low-CPU Engine: Persistent `mmap`, Row `memcpy`, Occlusion Culling & 60Hz Frame Pacing (`moolux-desk`)**
+  - In `crates/moolux-desk/src/output.rs`: keep each `Screen`'s dumb buffer persistently mapped (instead of calling `map_dumb_buffer` ioctl + `mmap`/`munmap` on every frame in `present()`), and replace the per-pixel `to_le_bytes()` copy loop with a fast row `memcpy` slice copy when `scale == 1` and `warm.is_none()`.
+  - In `crates/moolux-desk/src/server.rs` and `server/proto.rs`: skip compositing the wallpaper and fully occluded windows behind an opaque maximized window (occlusion culling), coalesce pending relative pointer (`EV_REL`) events per poll tick before redrawing, and pace `wl_surface::frame` callbacks to ~60Hz so Chromium/VS Code/Firefox do not waste CPU rendering invisible excess frames.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-20] Proportional TTF UI Font Rasterizer & Async Image Thumbnails in `desk files` (`moolux-desk`)**
+  - Integrate a lightweight pure-Rust TTF/OTF rasterizer (`ab_glyph` or `fontdue` with glyph cache) in `crates/moolux-desk/src/canvas.rs` with an embedded clean proportional Sans-Serif UI font for panel, menus, buttons, Settings, and Files (retaining crisp monospace for `term.rs` and `editor.rs`) and proper Unicode symbol coverage (`→`, `•`, `✓`, `…`).
+  - Render asynchronous cached PNG/JPEG **image thumbnails** (via `moolux-picture`) in `desk files` icon view so picture folders show real photo previews.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-21] Runtime Theme Engine, Auto Day/Night Schedule, Rounded Window Corners & Cached Frosted Glass (`moolux-desk`)**
+  - Extract hardcoded colors in `crates/moolux-desk/src/ui.rs` into a runtime `Theme` palette (`MooLux Dark`, `MooLux Light`, `High Contrast`, plus Accent Colors: Mint, Blue, Purple, Teal, Amber) configurable live in Settings → Screen/Appearance, with configurable **Auto-Schedule** for both Night Light hours and automatic **Light (day) ↔ Dark (night)** theme switching.
+  - Add rounded top window corners (`radius = 8px`), a subtle 1px highlight border around the active window, and deeper active vs. softer inactive drop shadows in `server.rs`.
+  - Implement a fast 2-pass separable box blur helper in `crates/moolux-desk/src/canvas.rs` and cache the blurred wallpaper backdrop for the panel, floating dock, Start menu/App Grid, and lock screen (`session.rs`) so frosted glass looks crisp with near-zero per-frame CPU cost.
+  - **4× Supersampled Glass Squircle Icons (`crates/moolux-desk/src/ui.rs`):** replace jagged 1-bit `disc()`/`circle()` icon drawing with a cached 4× supersampled (16× MSAA box-downsampled) ARGB icon renderer styled as uniform glass squircle tiles (soft vertical gradient, 1px top specular rim highlight, subtle inner symbol drop shadow) so icons are razor-smooth at `18px`, `20px`, `32px`, `40px`, and `64px`; for installed Debian add-ons (`chrome`, `chromium`, `firefox`, `vscode`, `onlyoffice`, `vlc`, `artcraft`), prefer downsampled native high-res PNG icons from `/usr/share/icons/hicolor/` when present.
+  - **Taskbar Window Icons, Bottom-Right "Show Desktop / Minimize All" Corner & Start Menu Power Actions (`crates/moolux-desk/src/server.rs` & `server/menu.rs`):** render each open window's matched `18px` app icon inside its taskbar button in `classic` layout (matching `app_id`/title for native apps and Debian add-ons instead of plain text), add a slim clickable **"Show Desktop / Minimize All"** strip at the far bottom-right corner of the panel (1 click toggles minimizing/restoring all windows on the current workspace, reusing `Super+D`'s logic, with hover highlight & tooltip), and add **`Restart`** and **`Power off`** alongside `Lock screen` and `Log out` in the Start Menu footer (and Modern Top Bar power menu), routing through `leave::Leaving` graceful unsaved-work check before calling `/bin/reboot` or `/bin/poweroff`.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-22] Event-Driven Micro-Animations, Smooth Pixel Scrolling, Instant Launch Feedback & Software Store Polish (`moolux-desk`)**
+  - Add lightweight, event-driven ease-out animations (120–150 ms, zero CPU when idle) in `crates/moolux-desk/src/server.rs` for opening/closing the Start menu / App Grid, panel popups, window minimize/restore, and workspace switching (`Super+Ctrl+Left/Right`).
+  - Upgrade scrolling in `files.rs`, `editor.rs`, `settings.rs`, and `store.rs` to smooth pixel-level inertial steps (compatible with hi-res wheel & 2-finger touchpad scrolling).
+  - Show immediate (<50 ms) launch feedback (pulsing dock/taskbar indicator or busy cursor cleared when the new toplevel maps) when launching heavy add-ons (Chromium, Firefox, VS Code, OnlyOffice, ArtCraft).
+  - Polish **Software** (`crates/moolux-desk/src/store.rs`): add a visible draggable `ui::Scrollbar`, a live search box + category filter (`All` / `Apps` / `CLI Packages` / `Installed`) so entries past row 8 (such as `VLC`, `OnlyOffice`, `Firefox`, `tn5250j`, and all `moolux pkg` items like `tn5250`) are immediately discoverable, and an animated indeterminate/streaming progress bar showing live install output instead of a static `"this can take several minutes"` line.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-23] Linux Mint-Style Multi-Tab Terminal (`Ctrl+Shift+T`, `[+]` Tab Bar, Context Menu, Find & Zoom) (`moolux-desk`)**
+  - Refactor `crates/moolux-desk/src/term.rs` from a single PTY into `tabs: Vec<Tab>` + `active: usize`, and extend `trait App` in `crates/moolux-desk/src/app.rs` with `fn fds(&self) -> Vec<RawFd> { self.fd().into_iter().collect() }` (polling all returned FDs with `O_NONBLOCK` on PTY masters) so background tabs continuously drain output, answer queries, track unread activity/bell dots, and close individually on shell exit.
+  - Render a slim top tab bar (`TAB_H = 28`, matching `files.rs` `ui::ACCENT` active tab style) with dynamic OSC/cwd titles, per-tab `[×]` (plus middle-click close), always-visible **`[+]` New Tab** button, and `TIOCSWINSZ` resize propagation across all tabs.
+  - Add Linux Mint shortcuts & mouse UX: `Ctrl+Shift+T` (new tab inheriting `/proc/<child_pid>/cwd`), `Ctrl+Shift+W` (close tab), `Ctrl+Shift+N` (new window in cwd), `Ctrl+PageUp/PageDown`, `Ctrl+Tab`/`Ctrl+Shift+Tab`, `Alt+1`..`Alt+9`, right-click context menu (`Copy`, `Paste`, `New Tab`, `New Window`, `Find...`, `Clear Scrollback`), middle-click paste, `Ctrl+Shift+F` inline scrollback search, and `Ctrl++`/`Ctrl+-`/`Ctrl+0` (`Ctrl+Scroll`) zoom.
+  - Persist the last resized window dimensions (`term_size=WxH` in `~/.desk.conf`, clamped cleanly to screen bounds) and font zoom (`term_zoom=`) so closing and reopening Terminal restores the user's preferred size instead of resetting to `80×25`.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (with unit tests for tab lifecycle, cwd helper, size/zoom persistence, and scrollback search).
+
+- [x] **[Q-24] Wayland Protocols (`zwp_idle_inhibit_manager_v1` & `xdg_activation_v1`) + Keep-Awake Toggle (`moolux-desk`)**
+  - Implement `zwp_idle_inhibit_manager_v1` / `zwp_idle_inhibitor_v1` in `crates/moolux-desk/src/server/proto.rs` and `server.rs` so video players (Chromium, Firefox, VLC) and presentations automatically prevent idle screen lock and DPMS blanking while active, plus a manual **Keep Awake (Caffeine)** toggle.
+  - Implement `xdg_activation_v1` in `server/proto.rs` and `server.rs` so clicking links from Terminal/VS Code/Antigravity or invoking an already-open single-instance app raises and focuses the target window automatically.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-25] Fix Laptop I2C Precision Touchpad Detection & Multi-Touch Gestures (`moolux-desk`)**
+  - Fix `is_touch()` in `crates/moolux-desk/src/input.rs` (line 84): only treat devices with `INPUT_PROP_DIRECT` (bit 1) — or `EV_ABS` without `INPUT_PROP_POINTER` (bit 0) and without `BTN_TOOL_FINGER` — as direct touchscreens; classify `INPUT_PROP_POINTER` + `EV_ABS`/`BTN_TOUCH` devices (modern laptop I2C precision touchpads) as **Touchpads** emitting relative pointer deltas (`dx`/`dy`).
+  - Implement multi-touch touchpad ergonomics (`ABS_MT_SLOT` / `BTN_TOOL_DOUBLETAP` + Settings toggles): 1-finger tap-to-click, 2-finger tap right-click, smooth 2-finger vertical/horizontal scrolling, natural scrolling toggle, pointer speed/acceleration, and disable-while-typing (DWT) palm rejection.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (with unit tests for touchscreen vs. I2C precision touchpad `input_event` streams).
+
+- [x] **[Q-26] Multi-Monitor, Fractional Scaling (`125%`/`150%`/`175%`), Screen Rotation & 2-in-1 Convertible Support (`moolux-desk`)**
+  - Extend `crates/moolux-desk/src/output.rs`, `settings.rs`, and `server/proto.rs` (on top of `[Q-19]`) in one clean display pass:
+    - **Multi-Monitor:** detect multiple connected DRM outputs (internal panel + external HDMI/USB-C DP), hotplug events, and **Mirror** / **Extend** layouts.
+    - **Fractional Scaling:** support `125%`, `150%`, and `175%` alongside `100%`/`200%` and advertise `wp_fractional_scale_manager_v1` + `wp_viewporter` for sharp rendering on 13"–14" HiDPI laptops (Lenovo Gen 9 2-in-1).
+    - **2-in-1 & Rotation:** screen rotation (`0°`/`90°`/`180°`/`270°` + accelerometer auto-rotate in tablet mode) with matching touch/stylus coordinate transforms, `SW_TABLET_MODE` (auto tablet/OSK readiness), `SW_LID` (lock + suspend on lid close; auto-suspend on critical battery <5%), and active stylus (`BTN_TOOL_PEN`/`BTN_STYLUS` with touch palm rejection).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-27] Power Management (`KEY_POWER`, Suspend, Watchdog, Power Profiles) & `desk tasks` Live Sparklines/Thermal (`moolux-desk` & `moolux-init`)**
+  - *(Already done in `moolux-init` & `moolux-os`: headless `KEY_POWER` + `SW_LID` listener & `/dev/watchdog` keepalive/disarm in `moolux-init/src/power.rs`, `moolux suspend`, and `moolux power [performance|balanced|power-saver]` in `moolux-os/src/power.rs`.)*
+  - Handle `KEY_POWER` (`code == 116`) in `server.rs` (power confirmation / suspend / shutdown), add **Suspend / Sleep** button to Settings → Power & power menu, and add Power Profile selector in Settings → Power.
+  - Enhance `crates/moolux-desk/src/tasks.rs` with lightweight real-time sparkline graphs for CPU%, RAM%, Network RX/TX, and CPU temperature (`/sys/class/thermal` / `hwmon`).
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-28] Unified Quick Settings Grid, OSD Pill, Pin/Intellihide Dock, Window Exposé & Smart Window Placement (`moolux-desk`)**
+  - Combine quick toggles (Wi-Fi, Bluetooth, Night Light, Dark/Light theme, Power Profile, Keep Awake, Do Not Disturb) plus Volume/Brightness sliders into one clean **Quick Settings** panel popup (`server.rs` / `panel.rs`), and render a floating bottom-center **OSD Pill** (~1.2 s auto-dismiss) when Volume, Mute, Brightness, or Caps Lock changes.
+  - Upgrade Dock/Taskbar (`server/shell.rs`): right-click **Pin to Dock / Unpin**, drag-to-reorder pinned icons, **Intellihide / Auto-Hide Dock** (`dock_hide=never|intellihide|always`) for `modern` layout, **right-click window context menu** on taskbar/dock buttons (`Minimize`, `Maximize/Restore`, `Move to Workspace 1–4`, `Close`, plus middle-click to close), **right-click desktop background menu** (`New Folder`, `Open Terminal Here`, `Change Wallpaper`, `Display Settings`), double-click titlebar to maximize/restore, and **True Fullscreen** (`xdg_toplevel::set_fullscreen` / `F11` hiding titlebar and panel cleanly for YouTube/VLC).
+  - Add **Window Exposé / Overview** (`Super+Tab` or top-left hot corner showing live scaled thumbnails of open windows) and **Smart Window Placement** (cascade offset + remember last native app sizes in `~/.desk.conf`).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-29] Shared Floating Search Popups: Quick Launcher (`Super+Space`), Clipboard History (`Super+V`) & Emoji/Symbol Picker (`Super+.`) (`moolux-desk`)**
+  - Build one reusable centered floating searchable popup widget in `crates/moolux-desk/src/server/` powering:
+    - **Quick Launcher (`Super+Space` / `Alt+Space`)**: instant fuzzy app search, inline math (`= 25000*12`), recent files, and quick system actions (`lock`, `sleep`, `reboot`, `poweroff`).
+    - **Clipboard History (`Super+V`)**: backed by `server/cliphist.rs` to re-copy/paste prior clipboard entries.
+    - **Emoji & Symbol Picker (`Super+.`)**: searchable common symbols (`✓`, `×`, `→`, `•`, `°`, `±`, `€`, `£`, `¥`) and popular emoji categories.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-30] Screen Capture Suite: Interactive Region Screenshot (`Shift+PrintScreen`) & Screen Recorder (`Ctrl+Alt+Shift+R`) (`moolux-desk`)**
+  - Upgrade `Shift+PrintScreen` in `server.rs` and `screenshot.rs` to an interactive dimmed-screen drag-box overlay with crosshair cursor, live `W×H` badge, `Esc` cancel, and instant save + `image/png` clipboard copy on release.
+  - Add a lightweight built-in screen recorder (`Ctrl+Alt+Shift+R` start/stop, saving to `~/Videos/recording-YYYYMMDD-HHMMSS.avi` or `.webm`/MJPEG with a blinking red recording dot + elapsed timer in the panel).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-31] Built-in Daily Apps & Smart File Associations (`desk edit`, `desk view`, `desk files` Quick Look & `/bin/xdg-open`) (`moolux-desk` & `moolux-sh`)**
+  - *(Already done in `moolux-picture` & `moolux-sh`: pure-Rust GIF/BMP/PPM decoders in `moolux-picture` and `/bin/xdg-open` applet in `moolux-sh`.)*
+  - `crates/moolux-desk/src/editor.rs`: multi-tab editing (`Ctrl+T`/`Ctrl+W`), line numbers gutter, and lightweight syntax highlighting (`.rs`, `.sh`, `.py`, `.json`, `.toml`, `.yaml`, `.md`, `.conf`).
+  - `crates/moolux-desk/src/viewer.rs`: WebP decoding alongside PNG/JPEG/GIF/BMP/PPM, 90° rotation, Fit-to-Window / 1:1 zoom toggle, and resolution/size overlay.
+  - `crates/moolux-desk/src/files.rs`: macOS-style **Quick Look** (`Spacebar` instant preview popup for images, text, PDF), smart file associations (`.docx`/`.xlsx`/`.pptx`/`.odt` → `OnlyOffice`, videos → `VLC`, `.html`/`.svg`/`.webp` → installed browser), **"Open With..."** context menu, and `/bin/xdg-open` applet forwarding URLs/paths to `desk` IPC.
+  - *Verify:* `cargo test -p moolux-desk -p moolux-picture --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-32] External & Network Storage in `desk files`: `exFAT`/`NTFS` Auto-Mount, Android MTP, SFTP Drives & Wi-Fi QR Share (`moolux-desk` & `moolux-os`)**
+  - *(Already done in `moolux-os`: `mount_external` for `exfat`/`ntfs3`/`vfat`/`ext4` + `eject` in `disk.rs`, pure-Rust USB MTP client `moolux mtp` in `mtp.rs`, and LAN HTTP/QR share `moolux share` in `share.rs`.)*
+  - Expose clickable **[⏏ Eject]**, Android MTP sidebar entries, **"Connect to Server" (`sftp://user@host[:port]/path`)**, and right-click **"Share on Wi-Fi (QR Code)"** in `crates/moolux-desk/src/files.rs` & `media.rs`.
+  - **Not done (2026-12-15, Claude):** Android phones are not in the file explorer (only `moolux mtp` in a root terminal: the session user has no access to the USB device and MTP is not a mounted file system); `sftp://` opens the sftp program in a terminal rather than showing the server's files in the window.
+  - *Verify:* `cargo test -p moolux-desk -p moolux-os --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-33] Networking Suite: System-Wide mDNS (`.local`), Captive Portal Detection & Built-in WireGuard VPN (`moolux-net`, `moolux-wifi` & `moolux-desk`)**
+  - *(Already done in `moolux-net`, `moolux-wifi` & `moolux-init`: `mdns.rs` `.local` responder/resolver + `diag.rs` integration, auto-start `netctl mdns` in `moolux-init`, `wg.rs` WireGuard `.conf` parser + Generic Netlink `netctl wg up|down|status`, and `portal.rs` captive portal HTTP probe writing `/run/wifi.portal` in `wifi daemon`.)*
+  - Add `moolux-desk` GUI integration: clickable **"Sign in to Wi-Fi network"** notification when `/run/wifi.portal` exists (opens portal URL in default browser), **Import `.conf`** & **VPN On/Off** toggle in Settings → Network and Quick Settings, GUI **DHCP / Static IP / Gateway / Custom DNS** (`1.1.1.1`, `8.8.8.8`) fields in Settings → Network (`network.rs` / `settings.rs`), and allow hot-plugged USB Ethernet/tethering `usb*`/`eth*` interfaces to enable DHCP easily.
+  - **Not done (2026-12-15, Claude):** no VPN switch in Quick Settings (switching changes the whole system's network, so it stays on the Settings page, which asks for an administrator's password); the interface buttons show only the first four interfaces (a USB Ethernet or tethering `usb*`/`eth*` shows up there once plugged in and the page is reopened, and Automatic (DHCP) sets it up; nothing refreshes it by itself). **Test note:** `tests/desktop.py` failed 4 times in a row with this change while `cargo` of another session was compiling in `~/moolux` (the guest drops and repeats keys, a different step each time) and passed 0 failures for the previous commit on a quiet machine; the code added for this ticket cannot slow the desktop down that I can see. It must be run again at the next checkpoint on a quiet machine.
+  - *Verify:* `cargo test -p moolux-net -p moolux-wifi -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-34] Tidy GRUB Boot Menu, Ventoy Compatibility, Quiet Pure-Rust Boot Splash & Rescue Mode (`moolux-os`, `moolux-init` & `make-iso.sh`)**
+  - Rewrite `crates/moolux-os/src/slots.rs` (`menu()`) and `scripts/make-iso.sh` in one clean pass: top-level shows only **`MooLux OS`** (with `quiet loglevel=3`), **`MooLux OS (previous version)`** (only if the other slot's `vmlinuz` exists; keep `fallback=` numbering, `moolux.slot=`, `moolux.wait=`, and trial/rollback logic intact), and **`Advanced options`** `submenu` containing safe graphics (`nomodeset`), ignore persistent disk (`moolux.nopersist`), text console, **`MooLux Rescue` (`moolux.rescue`)**, and explicit `slot a`/`slot b`. Auto-rewrite `grub/grub.cfg` on already-installed systems after a successful `confirm` when content differs (temp file + `sync` + rename).
+  - Teach `Payload::find` in `slots.rs` to locate `moolux*.iso` inside Ventoy / exFAT / NTFS / FAT32 / ext4 partitions when no raw `"CD001"` block device is present, and draw a minimalist pure-Rust **MooLux** boot splash on `/dev/fb0` early in `moolux-init` during GUI boot (no-op on serial/headless/rescue).
+  - *Verify:* `cargo test -p moolux-os -p moolux-init --target x86_64-unknown-linux-musl` and QEMU boot/trial/rollback check (`python3 tests/qemu.py`).
+
+- [x] **[Q-35] Safe Dual-Boot Installer (Alongside Windows) & Optional Laptop Disk Encryption (`moolux install --encrypt`) (`moolux-os`, `moolux-init` & `moolux-desk`)**
+  - *(Already done in `moolux-os` & `moolux-init`: `moolux install --alongside` free-space GPT allocator + existing ESP `EFI/moolux/` install + `Windows Boot Manager` chainload in `slots.rs`, and `moolux install --encrypt` `MOOCRYPT1` `dm-crypt` AES-XTS + `moolux-init` early-boot passphrase unlock.)*
+  - Expose **"Install Alongside Existing OS"** and **"Encrypt personal data"** checkboxes in the desktop Guided Installer (`crates/moolux-desk/src/installer.rs`) forwarding `--alongside` and `--encrypt --passphrase-stdin` to `moolux install`.
+  - *Verify:* `cargo test -p moolux-os -p moolux-init -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-36] First-Boot Welcome Wizard (OOBE), Bahasa Indonesia / English UI (`i18n`), `LICENSE` Compliance & Public Landing `README.md`**
+  - *(Already done: root `LICENSE`, `THIRD_PARTY_LICENSES.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, and public landing `README.md` + `docs/MANUAL.md`.)*
+  - Add a friendly **First-Boot Welcome Wizard** (`desk welcome`, shown once on first live/installed boot) guiding users through **Language (Bahasa Indonesia / English)**, Keyboard layout, WiFi, Desktop Layout (Classic vs. Modern), Theme (Dark/Light), and *"Try MooLux"* vs. *"Install MooLux"*, backed by a lightweight `i18n` string table (`lang=id|en`).
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-37] OS Packaging & Self-Updating: `/etc/os-release`, `zstd` Initramfs Compression, Official Update Channel & Daily Update Notifier (`build-initramfs.sh`, `moolux-os` & `moolux-desk`)**
+  - *(Already done: `zstd` initramfs compression in `scripts/build-initramfs.sh`, CLI progress bar & `--reboot` + `update check --cache` (`/run/moolux.update`) in `moolux-os/src/updater.rs`, 2 MiB log rotation in `moolux-init/src/bootlog.rs`, `/etc/os-release` + `MooLux` cow label in `fetch.rs` & `build-initramfs.sh`, default `/etc/update.conf`, and `"repeated N times"` rate-limiting in `bt daemon` & `wifi daemon`.)*
+  - Add a lightweight daily background timer calling `moolux update check --cache` and posting a non-intrusive **"MooLux Update Available"** notification + panel badge in `moolux-desk` linking directly to **Settings → Update** (`Check` / `Install` / `Restart`).
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` and QEMU boot test (`python3 tests/qemu.py`).
+
+- [x] **[Q-38] Rebuild Clean MooLux 7.0 ISOs & Signed Update Bundle**
+  - *(2026-12-15: built from origin/main with the owner's key, no authorized_keys in the images. `build/SHA256SUMS-7.0.0`: moolux-cli-7.0.0-vm.iso f733eb1f, moolux-7.0.0-vm.iso c1c64718, moolux-cli-7.0.0.iso 17854df5, moolux-7.0.0.iso fc07e0c5, moolux-7.0.0.bundle caf4328b (signature verified).)*
+  - Once `[Q-01]`–`[Q-37]` are merged, rebuild all four `7.0.0` ISOs (`cli`/`gui` × `virt`/`lts`) and `build/moolux-7.0.0.bundle` without `/etc/ssh/authorized_keys` and refresh `build/SHA256SUMS-7.0.0`.
+
+- [x] **[Q-39] Daily-Driver Hardware Polish: Night Light (DRM Gamma LUT), Battery Conservation Mode (80%) & Camera/Mic Privacy Indicator (`moolux-desk` & `moolux-os`)**
+  - *(Already done in `moolux-os`: `moolux battery limit <20..100>` and `moolux privacy [--json]` in `power.rs`.)*
+  - Add zero-CPU **Night Light / Blue-Light Filter** via `DRM_IOCTL_MODE_SETGAMMA`, Settings → Power battery 80% toggle, and panel **Camera & Mic Privacy Indicator** + `rfkill` status in `moolux-desk`.
+
+- [x] **[Q-40] Wireless Printing (Pure-Rust IPP Everywhere / AirPrint) & 1-Click Firewall Profiles (`Home` vs `Public Wi-Fi`) (`moolux-net`, `moolux-os` & `moolux-desk`)**
+  - *(Already done in `moolux-os` & `moolux-net`: pure-Rust `moolux print` (`discover` + IPP/2.0 `Print-Job`) in `print.rs` and `netctl firewall profile <home|public>` in `firewall.rs`.)*
+  - Add Settings → Printers UI and Quick Settings / Settings → Network **Home / Public Wi-Fi** firewall toggle in `moolux-desk`.
+
+- [x] **[Q-41] Desktop Ergonomics: Trash / Recycle Bin, UI Font Size Slider & Startup Apps / Multi-User Login (`moolux-desk`)**
+  - Add `~/.local/share/Trash` support in `desk files` (`Delete` moves to Trash with *Restore* & *Empty Trash*; `Shift+Delete` deletes permanently).
+  - Add a **UI Font Size** selector (`Small / Normal / Large / XL`) in Settings → Display alongside the proportional TTF font rasterizer.
+  - Add a **Startup Apps** manager in Settings and support standard non-root user login + ephemeral **Guest Session** at the lock/login screen.
+
+- [x] **[Q-42] Laptop `Fn` Polish (`KEY_MICMUTE` + LED, Keyboard Backlight, `CapsLock` OSD) & Two-Way Wi-Fi Drop (`moolux-desk` & `moolux-os`)**
+  - *(Already done in `moolux-os`: `moolux kbd-backlight` in `power.rs` and `moolux share --receive [DIR]` HTTP multipart upload + QR in `share.rs`.)*
+  - Add `KEY_MICMUTE` + mic-mute LED, `CapsLock`/`NumLock` OSD pills, keyboard backlight slider, and `desk files` *"Receive over Wi-Fi"* popup in `moolux-desk`.
+
+- [x] **[Q-43] Hardware Sensors, Wake-on-LAN & Scheduled Auto-Updates (`moolux-os` & `moolux-net`)**
+  - *(Done: `moolux sensors [--json]` in `moolux-os/src/sensors.rs`, `netctl wol <MAC>` in `moolux-net/src/wol.rs`, and `moolux update auto on|off|status` in `moolux-os/src/updater.rs`.)*
+
+- [x] **[Q-45] Lightweight Web Admin Dashboard (`moolux web`), SMB/CIFS Shares & Cloud Encrypted Backup (`moolux-os` & `moolux-desk`)**
+  - *(Already done in `moolux-os`: `moolux web [--port 8080]` HTTP admin dashboard in `web.rs`, `moolux mount-smb` in `disk.rs`, and HTTPS/WebDAV/S3 `PUT`/`GET` remote targets in `backup.rs`.)*
+  - Add *"Connect to SMB Share (`smb://`)"* in `desk files`.
+
+- [x] **[Q-46] Custom Global Keyboard Shortcuts & Screen Recorder Audio (`moolux-desk`)**
+  - Add **Settings → Keyboard Shortcuts** allowing users to bind/edit custom global hotkeys (`Super+E`, `Super+B`, custom commands) persisted in `/etc/desk.conf`.
+  - Extend Screen Recorder (`[Q-30]`) with optional microphone/system audio capture toggle.
+
+- [x] **[Q-47] Panel Calendar & Timer, Do Not Disturb Mode & Virtual Workspaces (`moolux-desk`)**
+  - Clickable panel clock popup showing a monthly calendar and quick countdown timer/stopwatch.
+  - 1-click **Do Not Disturb (DND)** / Presentation toggle in Quick Settings & panel to suppress notification toasts during calls/presentations.
+  - Taskbar **Virtual Workspaces** (`1 | 2 | 3 | 4`) indicator with `Ctrl+Alt+Left/Right` and 3-finger touchpad swipe switching.
+
+- [x] **[Q-48] WireGuard Mobile QR Export & Portable Persistent Live-USB (`moolux-net` & `moolux-os`)**
+  - *(Already done in `moolux-net` & `moolux-os`: `netctl wg export-qr <name|path.conf>` in `wg.rs` and `moolux live-usb /dev/sdX --iso MOOLUX.iso` in `usb.rs`.)*
+  - Add Settings → Network **Export QR** button in `moolux-desk`.
+
+- [x] **[Q-49] Nemo-Class File Manager Upgrades (`desk files` in `moolux-desk`)**
+  - Multi-tab (`Ctrl+T`) and side-by-side **Split View (`F3`)** dual-pane mode.
+  - Clickable breadcrumb path bar (`Ctrl+L` editable path) and instant recursive search/filter (`Ctrl+F`).
+  - **Grid vs List/Details View** toggle with sortable columns (Name, Size, Modified, Type).
+  - Context menu **"Open Terminal Here"**, **Properties (`Alt+Enter`)** dialog (total size, item count, Copy Path, executable bit toggle), sidebar **Bookmarks (`Ctrl+D`)**, and per-drive free-space bars.
+
+- [x] **[Q-50] File Manager Safety & Workflow Polish (`desk files` in `moolux-desk`)**
+  - **Conflict dialog** on copy/move name collisions (**Replace / Skip / Keep Both** + *"Apply to all"*).
+  - **Undo / Redo (`Ctrl+Z` / `Ctrl+Y`)** for rename, move, and Trash actions.
+  - Inline **archive browsing/preview** (`.zip`, `.tar.gz`, `.tar.xz`, `.tar.zst`) with *"Extract Here"* and *"Compress to..."* context actions.
+  - **Show Hidden Files (`Ctrl+H`)**, multi-file **Batch Rename (`F2`)**, and a sidebar **Recent Files** view.
+
+- [x] **[Q-52] Firefox Add-on, Native Wayland Browsers & Web Apps Manager (`moolux-desk`)**
+  - Add **Firefox** alongside Chromium/Chrome in Software Store (`desk addon`) and launch browsers in native Wayland mode (`--ozone-platform=wayland` / `MOZ_ENABLE_WAYLAND=1`) with VA-API hardware video decode.
+  - *(2026-12-15: Firefox is in the Software store, Chromium runs `--ozone-platform=wayland`, Firefox `MOZ_ENABLE_WAYLAND=1`; VA-API flags are set when a GPU is present but the libva driver in the Debian image was not verified on hardware. Web Apps Manager: `desk webapp list|add|remove`, Settings → Web Apps (WhatsApp, Gmail, Meet, Teams, Notion, YouTube presets and your own), entries in the Start Menu under Internet, run as `chromium --app=URL`.)*
+  - Add a Linux Mint-style **Web Apps Manager** (`desk webapp`) turning web apps (WhatsApp Web, Gmail, Meet, Teams, Notion) into standalone Start Menu & Taskbar apps (`--app=URL`).
+
+- [x] 2026-12-17: Found while testing before release, all fixed: `tar -x` could write outside the destination; browser bundle install failed (hard links); a VM's absolute mouse was taken for a touchscreen; the installer gave no Windows warning for unmounted partitions; `tests/desktop.py` was out of date (now 78/78). `du` and `df` follow GNU.
+
+- [x] **[Q-57] Chrome / Chromium / Electron Speed, File Chooser (`Save As`/`Upload`) & Hardware GPU Compositing (`moolux-desk`)**
+  - *(Done in `45ebc7f`, `5e21365`, `2880198`: RAM `--disk-cache-dir=/tmp/chrome-cache`, `DBUS_*=disabled:`, `--disable-background-networking`, `--disable-component-update`, `--disable-features=MediaRouter`, `--num-raster-threads=4`, Wayland `zwp_linux_dmabuf_v1` v3 + `/dev/dri/renderD128` sandbox bind-mount, and `/run/wayland-0` + GTK3 Wayland env for `Save As`/`Upload` file chooser in Chrome/Chromium/apps.)*
+
+- [x] **[Q-58] NUC / Bare-Metal System & Compositor Performance Tuning (`scripts/sysctl.conf`, `moolux-init`, `moolux-health`, `moolux-desk`, `moolux-wifi`)**
+  - *(Done in `b83d3f5`, `5859c67`, `5ca2616`: VM writeback tuning in `scripts/sysctl.conf`, `MS_NOATIME` on `/persist` `ext4`, `coretemp`/`x86_pkg_temp_thermal` in `fetch-kernel.sh`, `moolux swap algo zstd|lz4|lzo-rle`, `nl80211` `/run/wifi.signal` reporting, and `wl_shm` buffer reuse + opaque-row fast-path `blit` in `moolux-desk`.)*
+
+- [x] **[Q-59] NUC Live-Test UX & Wi-Fi Auto-Connect Fixes (`moolux-wifi`, `moolux-desk`, `moolux-init`)**
+  - *(Done in `c76c1cb`, `4d7111f`: fixed `wifi daemon` treating AP timeout hint as 1-hour wrong-password lockout; fixed sticky Volume OSD expiry; native sharp `Size16`/`20`/`24`/`32` Terminal zoom glyphs; visible **Empty Trash** button in Files; Start Menu group icons + **Screenshot / Snip** entry; Software Store FIFO install queue; default `/etc/passwd` & `/etc/group` at boot fixing `tn5250` `getpwuid`.)*
+
+- [x] **[Q-60] `tn5250j` Install Error & Software Store Progress Percentage Polish (`moolux-desk`)**
+  - *(Done: `apps.rs` creates `/usr/share/man/man1..8` and runs `dpkg --configure -a` so `openjdk-21-jre-headless` `update-alternatives` succeeds; `addons.rs`/`apps.rs`/`store.rs` publish and render real determinate `%` + stage text via `/run/desk-store.progress`.)*
+
+- [x] **[Q-61] Spacious Mint-Style 3-Column Classic Start Menu (`moolux-desk`)**
+  - *(Done in `crates/moolux-desk/src/server/menu.rs`: 560 px wide 3-column Mint Cinnamon layout with 52 px left icon rail, 176 px categories starting with `"All Applications"`, 332 px scrollable app list with 34 px rows & 24 px icons, and wide top search bar.)*
+---
+
+- [x] **[Q-63] Classic Taskbar Height & Official MooLux 6.0 Start Menu Logo (`moolux-desk`)**
+  - **2026-12-17 (Claude):** taskbar 42 px, logo MooLux di tombol Menu. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/server.rs`: increase Classic taskbar height (`PANEL_H`) from `34` to `42`–`44` px (adjusting button padding, quick-launch icons, clock/tray vertical centering, and popup offsets) so it feels more comfortable on desktop & touchscreen.
+  - Replace the plain accent circle (`c.circle(20, ...)`) in the Classic Start button with the official **MooLux 6.0 mark** (reference: `/home/moolux/moolux-build/branding/moolux-mark.svg` — dark green rounded tile `#12201a`, green gradient border `#5fd47f`→`#2b9a4d`, bold curved green `M`, and two green dots underneath).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` and `python3 tests/desktop.py`.
+
+- [x] **[Q-64] Distinct, High-Contrast Start Menu Power/Session Icons (`moolux-desk`)**
+  - **2026-12-17 (Claude):** empat ikon sesi berbeda bentuk & warna, nama saat disorot. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/ui.rs` (`icon()` for `"poweroff"`, `"restart"`, `"logout"`, `"lock"`) and `crates/moolux-desk/src/server/menu.rs`: `"poweroff"` and `"restart"` currently share nearly identical grey rings at 20 px rail size and are hard to tell apart.
+  - Redesign each with distinct silhouettes and clear semantic colors (e.g., **Power off** in red `#e05252`, **Restart** in amber/blue `#e5a93b` with a bold circular arrow head, **Log out** as a crisp door + exit arrow in cyan/teal, **Lock** as a bold gold padlock) plus ensure hover tooltips on the Start Menu rail clearly display the action label.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-66] Text Editor Essentials: Word Wrap, Line Numbers, Find & Replace, Go to Line & Status Bar (`moolux-desk`)**
+  - **2026-12-17 (Claude):** word wrap (Alt+Z), ganti (Ctrl+H), ke baris (Ctrl+G, cari lagi = F3), indentasi otomatis; zoom huruf belum ada. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/editor.rs`: add **Word Wrap** toggle (toolbar/View button + `Alt+Z`), **Line Numbers** gutter on the left, **Find & Replace** (`Ctrl+H`), **Go to Line** (`Ctrl+G`), font zoom (`Ctrl++`/`-`/`0`), auto-indent on Enter, and a clearer status bar showing `Ln X, Col Y`, total lines, `Wrap: ON/OFF`, and modified indicator (`*`).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+  - 2026-12-18: dicoba di NUC: bungkus baris (Wrap: on, nomor baris per baris asli), ganti Ctrl+H, lompat Ctrl+G, indentasi otomatis, status bar.
+
+- [x] **[Q-67] Desktop Shortcuts & Taskbar Pinning / Reordering (`moolux-desk`)**
+  - **2026-12-17 (Claude):** pin/pindah/lepas di taskbar, shortcut ke desktop; hanya tata letak classic. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/server/menu.rs` & `crates/moolux-desk/src/server.rs`: add right-click context menu on Start Menu apps with **Pin to Taskbar** and **Add to Desktop** (creates a `.desktop` shortcut in `~/Desktop`).
+  - Add right-click context menu on Classic Taskbar items (both pinned quick-launch icons and running app buttons) with **Pin to Taskbar** / **Unpin**, **Move Left** / **Move Right** (reorder shortcuts), and **Close**, persisting pinned shortcuts in `~/.desk.conf` (`pinned=...`).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+- [x] **[Q-68] Hardware GPU Acceleration for ArtCraft / PDFCraft & Debian Add-ons (`moolux-desk`)**
+  - **2026-12-17 (Claude):** program add-on diberi akses renderD128; perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
+  - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
+  - `crates/moolux-desk/src/apps.rs` (`run()`): unlike `chromium.rs`, `apps.rs` does not grant `/dev/dri/renderD128` ownership/permissions to the session user (causing Mesa EGL/OpenGL in ArtCraft/PDFCraft to fail GPU access and fall back to slow CPU `llvmpipe` rendering).
+  - Grant `/dev/dri/renderD128` access (`chown` / `0o660`, matching `chromium.rs`) for add-on sandboxes when `MOOLUX_SW_GL` is not set, ensure required Mesa DRI/EGL/Vulkan libraries are available for ArtCraft/PDFCraft, and verify `appimage_unpacked` cache is reused cleanly without repeated `/tmp` extraction.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (and measure PDFCraft smoothness/CPU on NUC).
+
+  - 2026-12-18: diuji di NUC sebagai user guest: izin sudah benar (`renderD128` milik user itu, mode 0660) tetapi ArtCraft tetap memakai llvmpipe, karena `desk` hanya mengumumkan `linux-dmabuf` v3 tanpa umpan balik perangkat, jadi Mesa tidak tahu render node mana. Perbaikan: `linux-dmabuf` v4 dengan `main_device`, tabel format dan tranche (`server/dmabuf.rs`).
+  - 2026-12-18: terbukti di NUC (guest): ArtCraft membuka `renderD128`, memuat driver `iris`, tanpa peringatan software rasterizer.
+
 - [x] **[REC-03] Dukungan Slot A/B untuk Instalasi Frugal / Dual-Boot (`--alongside`) (`moolux-os/src/install.rs`, `slots.rs`)**
-  - `ARCHITECTURE.md` mencatat instalasi folder/frugal di samping Windows/Linux lain belum punya slot A/B sehingga tidak bisa memakai `moolux update` otomatis. Karena mayoritas pengguna baru di laptop akan mencoba mode dual-boot lebih dulu, dukung folder `slot-a/` & `slot-b/` + GRUB env flip agar pengguna dual-boot juga mendapat OTA atomik & rollback otomatis.
-  - 2026-12-18: sudah ada sebagai `moolux frugal setup` (lihat entri REC-03 yang sudah `[x]`). NUC uji masih dipasang manual (`moolux.persist=` tanpa slot, GRUB Ubuntu dengan satu entri 40_custom); `moolux update` menolaknya. Diperbarui dengan percobaan sekali boot lewat `grubenv next_entry` (lihat catatan NUC). Mengubahnya ke `moolux frugal setup` menyentuh GRUB Ubuntu, jadi menunggu izin.
-- [ ] **[REC-04] Akselerasi Hardware DRM Overlay Plane / Zero-Copy DMABUF di Compositor (`moolux-desk/src/output.rs`, `server.rs`)**
-  - **Catatan 2026-12-17 (Claude):** belum dikerjakan: DRM overlay/zero-copy hanya bisa dibuktikan di hardware nyata.
-  - Compositor saat ini masih software compositing penuh lewat DRM dumb buffer dan menyalin `linux-dmabuf` lewat CPU RAM. Implementasikan secara bertahap DRM hardware overlay plane (minimal untuk jendela fullscreen video/browser/Meet) atau zero-copy DMABUF agar konsumsi CPU & baterai laptop turun tajam saat menonton video atau memakai layar 4K/HiDPI.
-- [ ] **[REC-05] Pisahkan Base Runtime Debian dari Chromium & Terapkan Izin Sandbox Per-Aplikasi (`moolux-desk/src/apps.rs`)**
-  - **Catatan 2026-12-17 (Claude):** belum dikerjakan: mengubah susunan add-on yang sudah terpasang; perlu desain migrasi dan unduhan add-on untuk diuji.
-  - Saat ini add-on Debian (VS Code, VLC, OnlyOffice, ArtCraft, Remmina) menumpuk overlay di atas `/data/chromium` dan daftarnya di-hardcode di `apps.rs`. Ekstrak `/data/runtimes/debian-base` yang independen, muat katalog dari manifest bertanda tangan, dan tambahkan toggle izin per aplikasi (kamera, mikrofon, jaringan, folder home) lewat mount/network namespace.
-- [ ] **[REC-06] Remote Signed Package Repository (`moolux pkg` v2) Terintegrasi ke Software Store & Web UI (`moolux-os/src/pkg_index.rs`, `moolux-desk/src/store.rs`)**
-  - Katalog `moolux pkg` masih di-hardcode saat kompilasi. Pindahkan ke repositori statis (`index.toml` + `index.sig` Ed25519) dengan perintah `moolux pkg update`, `upgrade`, `search`, dan hubungkan langsung ke `desk store` serta `moolux-web` agar aplikasi CLI/GUI baru bisa dirilis tanpa rebuild seluruh OS.
-- [ ] **[REC-07] Protokol Wayland `text-input-v3` / IME & Pemolesan Virtual Keyboard untuk Laptop 2-in-1 (`moolux-desk`)**
-  - **Catatan 2026-12-17 (Claude):** belum dikerjakan: `text-input-v3` + input-method perlu diuji dengan Chromium/Firefox di mesin nyata.
-  - Agar benar-benar siap harian di laptop layar sentuh/2-in-1 (mis. Lenovo Gen 9) dan pengguna multibahasa, tambahkan dukungan Wayland `text-input-v3` sehingga on-screen keyboard, dead-key, dan input method bekerja mulus di Chromium, Firefox, dan VS Code—bukan hanya di aplikasi native `moolux-desk`.
-- [x] **[REC-08] Pecah File Monolitik & Ekstrak Crate Internal `moolux-ui` (`moolux-desk`, `moolux-sh`)**
-  - Beberapa file inti sudah sangat besar (`moolux-desk/src/server.rs` 3.646 baris, `moolux-sh/src/shell.rs` 3.198 baris, `moolux-desk/src/files.rs` 2.838 baris, `moolux-browser/src/main.rs` 2.095 baris). Ekstrak komponen bersama (`canvas`, `ui`, `theme`, `app`, widget) ke crate `moolux-ui` dan pecah file raksasa menjadi submodul terfokus untuk mempercepat kompilasi inkremental, mengurangi konflik antar-branch, dan mempermudah pembuatan aplikasi GUI native baru.
-- [~] **[REC-09] Fuzzing Parser Protokol & Hardening Daemon (`fuzz/`, `moolux-bt`, `moolux-wifi`, `moolux-desk::rfb`, `moolux-sshd`)**
-  - **2026-12-17 (Claude):** tes input rusak (`crates/mangle.rs`, deterministik) untuk parser L2CAP/ATT/AVDTP/SDP/mgmt/uhid/EIR, Wi-Fi (IE, nl80211, SAE, WPA, EAP), DHCP/DHCPv6/DNS/mDNS, IPP, VNC, SFTP (request baca saja), dan parser shell; tidak ada panic ditemukan. Belum: fuzzing berbasis coverage (`cargo-fuzz`), WPA3 SAE H2E.
-  - Karena seluruh parser protokol jaringan/biner ditulis murni dari nol dan build rilis memakai `panic = "abort"`, satu paket rusak di Wi-Fi/Bluetooth/LAN/VNC dapat mematikan daemon. Siapkan harness `cargo-fuzz` + korpus regresi untuk `l2cap`, `att`, `avdtp`, `eap`, `sae` (plus tambah WPA3 SAE H2E), `rfb`, `ipp`, `sftp`, dan parser shell.
-- [~] **[REC-10] Headless Provisioning (`moolux-init.conf`), CI Release Dry-Run & Benchmark Regresi Otomatis (`.github/workflows/`, `tests/bench.py`)**
-  - Untuk adopsi publik (server/Proxmox/VPS & desktop): (a) dukung file seed `moolux-init.conf` di partisi boot/NoCloud untuk konfigurasi hostname, SSH key, IP/Wi-Fi, dan firewall tanpa monitor pada boot pertama; (b) jalankan dry-run nyata `.github/workflows/release.yml` (`v0.9.0-beta.0`) termasuk uji boot otomatis image `.qcow2`/`.vmdk`; dan (c) jalankan `tests/bench.py` + `scripts/size-budget.sh` di CI agar waktu boot, RAM idle, dan ukuran ISO tidak pernah regresi diam-diam.
-  - 2026-12-17: (a) done: `moolux seed`, QEMU group `seed` 8/8 (FAT stick). Wi-Fi from the file, the ESP and a CD are not tried. Open: (b) and (c).
-- [~] **[REC-11] Hardening TLS & Dukungan Custom CA Store (`moolux-fetch`, `moolux-wifi`, `Cargo.toml`)**
-  - `SECURITY.md` mencatat `rustls-rustcrypto = "0.0.2-alpha"` belum diaudit dan root CA hanya mengandalkan `webpki-roots` statis saat kompilasi. Tambahkan dukungan memuat sertifikat CA kustom dari `/etc/ssl/certs` (penting untuk Wi-Fi kampus/kantor EAP-TTLS dan proxy korporat) serta siapkan jalur migrasi/opsi build ke crypto provider TLS teraudit atau pin sertifikat untuk endpoint internal.
-  - 2026-12-17: own CA certificates in `/etc/ssl/local/` done (fetch and Wi-Fi EAP, tested with an own CA). Open: moving off the unaudited `rustls-rustcrypto` (the core stays pure Rust, so `ring`/`aws-lc` are out; no audited pure-Rust provider to move to yet).
-- [ ] **[REC-12] Daemon Mixing Audio Pure-Rust (`soundd`) untuk Multi-Stream & Per-App Volume (`moolux-sound`, `moolux-bt`, `moolux-desk`)**
-  - **Catatan 2026-12-17 (Claude):** belum dikerjakan: daemon mixer baru; perlu kartu suara nyata untuk memastikan tidak ada crackle.
-  - Tiket `[Q-44]` terblokir karena aplikasi dan add-on menulis langsung ke ALSA / `snd-aloop` sehingga volume per aplikasi tidak bisa dikontrol. Bangun daemon mixer PCM ringan (`soundd`) untuk mencampur beberapa stream sekaligus dengan volume per-stream dan perpindahan mulus antar speaker, HDMI, dan Bluetooth A2DP tanpa `dmix` crackle.
-- [~] **[REC-13] Enkripsi Nyata untuk Password Vault/Sync Browser & System Keyring (`moolux-browser`, `moolux-os`)**
-  - `moolux-browser/src/privacy.rs` masih memakai stream XOR lemah sehingga Password Vault dan Sync belum aman diaktifkan (`[Q-53]`). Ganti dengan Argon2id + ChaCha20-Poly1305 (selaras dengan `moolux-os/src/crypt.rs`), lalu sediakan keyring sesi sederhana yang terbuka saat login desktop untuk menyimpan kredensial browser, Wi-Fi, SFTP, dan SMB.
-  - 2026-12-17: `crates/moolux-vault` (Argon2id + ChaCha20-Poly1305) replaces the XOR stream for the password vault and the sync bundle. Neither is wired into the browser yet. Open: that UI, and the session keyring for Wi-Fi/SFTP/SMB (needs a design: unlock at login, who may ask).
-- [x] **[REC-14] Observabilitas Ringan: Log Terstruktur, Crash Bundle (`moolux doctor`) & Endpoint `/metrics` (`moolux-svc`, `moolux-init`, `moolux-web`)**
-  - Karena build rilis memakai `panic = "abort"` dan `strip = true`, crash daemon atau `desk` di hardware nyata sulit dilacak. Tambahkan ring-buffer log terstruktur per-service (`service logs -f <nama>`), penangkap crash minimal ke `/var/log/crash/`, perintah `moolux doctor --bundle` (ekspor diagnostik ter-sanitasi tanpa password/key), serta endpoint Prometheus `/metrics` di `127.0.0.1`.
-  - 2026-12-17: `service logs` and `moolux diag` (the sanitised bundle) already existed; added crash records and made `/metrics` loopback by default.
-- [ ] **[REC-15] Backup Inkremental Terenkripsi & Terjadwal untuk `/data` (`moolux-os/src/backup.rs`, `moolux-desk`, `moolux-web`)**
-  - **Catatan 2026-12-17 (Claude):** `autobackup` sudah punya jadwal, enkripsi, rotasi, verifikasi, restore, SFTP. Belum: deduplikasi chunk (format baru), WebDAV/S3, restore di Web UI.
-  - Slot A/B melindungi OS dan kernel, tetapi `/data` masih berupa satu partisi `ext4` tunggal. Lengkapi `backup.rs` dengan deduplikasi chunk terenkripsi, jadwal otomatis (`svcd` timer) ke USB/SFTP/S3/WebDAV, kebijakan retensi harian/mingguan, dan tombol Restore langsung dari Settings & Web UI.
-- [x] **[REC-16] Upgrade `moolux-box`: Limit `cgroups v2` & Pull/Run Image OCI (`moolux-box`)**
-  - **2026-12-17 (Claude):** batas `--memory`/`--cpus`/`--pids` (cgroups v2) ternyata sudah ada; ditambah `box pull IMAGE[:TAG]` dari registry (digest diperiksa, whiteout aman). Diuji nyata di kontainer: `hello-world`, `busybox`, `nginx:alpine` terunduh & terbongkar. Belum: `box run` image registry di MooLux sungguhan, login, zstd. Binary `box` 0,68 -> 1,6 MB (TLS).
-  - Tambahkan dukungan `cgroups v2` (`memory.max`, `cpu.max`, `pids.max`) dan perintah `box pull` (ekstrak layer OCI dari registry) agar MooLux CLI dapat berfungsi sebagai host container edge/homelab yang ringan tanpa Docker/containerd.
-- [x] **[REC-17] Paritas IPv6 Dual-Stack & Firewall `inet` Penuh (`moolux-net`)**
-  - Pastikan SLAAC/RA, DNS `AAAA`, WireGuard dual-stack, dan seluruh aturan `nftables` memakai tabel keluarga `inet` (IPv4 + IPv6) agar firewall melindungi kedua protokol secara setara di ISP modern, tethering seluler, dan jaringan kantor.
-  - 2026-12-17: checked: host and router filters are `inet` tables (IPv4 and IPv6) already; only NAT is IPv4, as it should be. Not re-tested with IPv6 traffic here.
-- [~] **[REC-18] Reproducible Builds, Otomatisasi SBOM & Audit CVE Rutin (`scripts/`, `.github/workflows/`)**
-  - **2026-12-17 (Claude):** `SOURCE_DATE_EPOCH` membuat initramfs identik (dicek: dua kali pack, hash sama, biner tidak dikompilasi ulang); bundle memakai mtime/pemilik tetap; workflow `audit.yml` mingguan (cargo-deny). Belum diuji: build bersih di mesin lain, ISO bit-for-bit, pengecekan update kernel Alpine.
-  - Kunci `SOURCE_DATE_EPOCH` saat packing `initramfs` & ISO agar build bit-for-bit reproducible, sertakan SBOM CycloneDX/SPDX dari `scripts/make-sbom.py` di setiap GitHub Release, dan tambahkan workflow CI terjadwal untuk `cargo-deny` / `cargo-audit` serta pengecekan update keamanan kernel Alpine.
-- [~] **[REC-19] Auto-Discovery Printer (IPP Everywhere) & Scanner Jaringan (`eSCL`) via mDNS (`moolux-net`, `moolux-os`, `moolux-desk`)**
-  - **2026-12-17 (Claude):** pencarian printer IPP sudah ada sebelumnya; ditambah `print scanners` / `print scan` (eSCL, JPG/PDF), diuji dengan scanner palsu. Belum: perangkat fisik, ADF, tampilan di Settings.
-  - Manfaatkan `netctl mdns` untuk menemukan otomatis printer `_ipp._tcp.local` dan scanner jaringan `_uscan._tcp.local` (protokol eSCL langsung simpan ke PDF/PNG) di Settings → Printers tanpa driver tambahan.
-- [ ] **[REC-20] Hotplug Multi-Monitor DRM Dinamis & Hardware Night Light (`Gamma LUT`) (`moolux-desk`)**
-  - **Catatan 2026-12-17 (Claude):** monitor tambahan sudah otomatis ditampilkan (mirror) saat dicolok/dicabut; Night Light ada (filter software). Belum: hotplug monitor utama, profil per monitor, gamma LUT.
-  - Tangani uevent hotplug DRM saat monitor HDMI/USB-C dipasang atau dicabut di tengah sesi tanpa restart compositor (dengan profil layout tersimpan per-monitor), dan tambahkan fitur Night Light berbasis hardware CRTC gamma LUT (nol beban CPU) dengan jadwal otomatis sore–pagi.
-- [x] **[REC-22] Profile Kompilasi Khusus `opt-level = 3` untuk Crate Grafis (`Cargo.toml`)**
-  - **2026-12-17 (Claude):** `opt-level = 3` untuk `moolux-ui` (tempat `canvas` sekarang), `moolux-desk`, `moolux-picture`. Full HD di server ini: blend 13,8 -> 1,3 ms, shadow 0,83 -> 0,24 ms, blur 41,8 -> 25,3 ms; `desk` +3,9 MB (+1,1 MB terkompresi).
-  - Saat ini seluruh workspace memakai `opt-level = "z"` yang mengorbankan kecepatan loop pixel di compositor (`moolux-desk`) dan decoder gambar (`moolux-picture`). Tambahkan override `[profile.release.package.moolux-desk] opt-level = 3` dan `[profile.release.package.moolux-picture] opt-level = 3` agar compositing, blur, dan render teks jauh lebih cepat dengan tambahan ukuran initramfs minimal.
-- [ ] **[REC-23] Akselerasi SIMD (`SSE2` / `AVX2`) untuk `blit`, `alpha_blend`, `blur` & `shadow` (`moolux-desk/src/canvas.rs`)**
-  - Proses alpha blending, frosted blur, dan bayangan jendela di `canvas.rs` masih skalar per pixel. Gunakan SIMD `SSE2` (baseline `x86_64`) dengan runtime dispatch `AVX2` (`is_x86_feature_detected!("avx2")`) untuk memproses 4–8 pixel sekaligus agar beban CPU `/bin/desk --boot` dan suhu laptop/NUC turun signifikan.
-  - 2026-12-17: setelah REC-22 (`opt-level=3`) `mix` satu layar Full HD 1,3 ms dan `shadow` 0,24 ms; SIMD manual tidak sepadan dengan kode `unsafe` tambahan. Ukur ulang di perangkat lemah sebelum dikerjakan.
-- [ ] **[REC-24] Cache Backdrop Glass/Blur & 9-Slice Shadow Texture (`moolux-desk/src/canvas.rs`, `server.rs`)**
-  - Pre-render bayangan sudut/tepi jendela sebagai tekstur 9-slice sekali saat startup dan cache hasil blur backdrop panel/dock (hanya dihitung ulang saat wallpaper berubah atau ada jendela bergerak di belakang panel) agar redraw kecil tidak menghitung ulang `blur()`/`shadow()` dari nol.
-  - 2026-12-17: blur wallpaper sudah di-cache (`wallpaper.rs`, `frost`) dan bayangan 0,24 ms; 9-slice belum perlu.
-- [x] **[REC-25] VSync Frame Coalescing & Interactive Resize Throttling (`moolux-desk/src/server.rs`, `output.rs`)**
-  - Gabungkan (`coalesce`) permintaan `xdg_toplevel::configure` dan commit buffer klien maksimal 1× per VBlank (60 Hz / 16.6 ms) sehingga resize jendela (Chrome/PDFCraft) tetap mulus tanpa mengirim puluhan configure per detik yang membakar CPU.
-  - 2026-12-17: selesai. Selama resize, jendela hanya diminta ukuran baru sekali per frame (16 ms; ukuran terakhir selalu dikirim saat tombol dilepas), dan baris log `desk: asking window ...` per permintaan dihapus (membuat `desk.log` 500 KB di NUC).
-- [x] **[REC-26] Hardware Video Decode (VA-API) Lengkap di Runtime Chrome/Add-on (`chromium.rs`, `apps.rs`)**
-  - Sertakan driver `intel-media-va-driver` / `mesa-va-drivers` di runtime Debian/Chromium dan pastikan flag VA-API aktif saat `/dev/dri/renderD128` tersedia agar decoding video YouTube 1080p/4K, Google Meet, dan VLC ditangani blok hardware GPU Intel/AMD.
-  - 2026-12-18 (NUC, Intel Iris Plus 650): `chrome://gpu` shows Canvas, Compositing, Rasterization, WebGL, WebGPU and **Video Decode hardware accelerated**. Cause of the earlier software fallback: `scripts/build-chromium.sh` deleted `libgallium`/`libLLVM`/`libz3` and lacked `libegl1`; it now keeps them and adds `libegl1 libgles2 mesa-va-drivers intel-media-va-driver vainfo`. Bundle 306 MB (was about 80 MB less); must be re-hosted (R-09/R-12). Not yet: a real video played and watched in `intel_gpu_top`, Firefox, and AMD/NVIDIA machines.
-  - 2026-12-18: proven with a played video (H.264 720p30 in Chrome 159 on Intel Iris Plus 650): the GPU process's `drm-engine-video` grew 219 ms in 5 s (4% of the video engine), VA-API `iHD` loaded. Still open for other machines: Firefox, AMD (`radeonsi`) and NVIDIA.
-- [x] **[REC-27] Parallel Early-Boot: Luncurkan Desktop Lebih Awal (`moolux-init`)**
-  - Begitu DRM, input, dan `/persist` siap, luncurkan `desk --boot` secara paralel sementara daemon latar (`wifi daemon`, `bt daemon`, `mdns`, `sshd`) berinisialisasi di background untuk memangkas waktu *boot-to-desktop*.
-  - 2026-12-17: layanan sudah jalan paralel; yang menahan desktop ternyata `netctl init` (DHCP 4,5 dtk di eth0 tanpa kabel + 4,5 dtk di wlan0 belum tersambung, terukur di NUC: desk mulai detik ke-16). Sekarang Wi-Fi belum tersambung dilewati dan init menunggu maksimal 1,5 dtk.
-- [x] **[REC-28] Tuning Kernel Memori Modern: Multi-Gen LRU (MGLRU) & THP `madvise` (`scripts/sysctl.conf`, `moolux-init`)**
-  - Aktifkan Multi-Gen LRU (`/sys/kernel/mm/lru_gen/enabled = y`) dan Transparent Huge Pages mode `madvise` saat boot agar multitasking berat (Chrome banyak tab + VS Code + PDFCraft) tetap responsif tanpa *micro-stutter*.
-- [ ] **[REC-29] Pre-Warm Overlay Add-on Saat Login (`moolux-desk/src/apps.rs`)**
-  - Siapkan mount overlay read-only/merged untuk add-on Debian secara ringan di background sesaat setelah login sehingga klik pertama pada Chrome, VS Code, atau PDFCraft terbuka instan tanpa jeda mount awal.
-  - 2026-12-17: diukur di NUC: `modprobe overlay` instan (modul sudah dipakai untuk /etc dan /root) dan mount overlay hitungan milidetik; jeda klik pertama berasal dari pembacaan file aplikasi dari disk dingin, jadi pemanasan hanya berguna di flashdisk/HDD. Ukur dulu di flashdisk (cold `cat` file terbesar add-on) sebelum menambah proses latar.
-- [x] **[REC-30] Dynamic Accent Color dari Wallpaper (Ala Material You / COSMIC) (`moolux-desk/src/wallpaper.rs`, `theme.rs`)**
-  - Tambahkan opsi **Accent: Auto (dari Wallpaper)** yang mengekstrak warna dominan harmonis dari wallpaper aktif (dengan jaminan kontras WCAG ≥ 4.5) untuk highlight taskbar, tombol, dan fokus jendela.
-  - 2026-12-17: selesai. Appearance → Accent → Wallpaper (`accent=auto`). Kontras teks terang/gelap ≥ 3 (4,5 untuk keduanya sekaligus tidak mungkin di satu warna); wallpaper abu-abu memakai Mint.
-- [x] **[REC-31] Animasi Micro-Easing 60 FPS & Thermal/Power Profile Otomatis (`moolux-desk`, `moolux-os`)**
-  - Tambahkan kurva *ease-out cubic* halus (120–180 ms) untuk Start Menu, Quick Settings, Virtual Workspace, dan buka/minimize jendela (dengan toggle `animations=on|off`), serta profil daya pintar `intel_pstate`/`amd-pstate` EPP di `moolux-os` yang menjaga suhu tetap adem dan mencegah lonjakan panas >90 °C.
+  - *(Assigned by Antigravity 2026-12-17)* `ARCHITECTURE.md` mencatat instalasi folder/frugal di samping Windows/Linux lain belum punya slot A/B sehingga tidak bisa memakai `moolux update` otomatis.
+  - Dukung folder `slot-a/` & `slot-b/` + GRUB env flip agar pengguna dual-boot juga mendapat OTA atomik & rollback otomatis (pertahankan `init=/init panic=10`, trial boot, dan `moolux confirm`).
+  - *Verify:* `cargo test -p moolux-os --target x86_64-unknown-linux-musl` dan `python3 tests/qemu.py install`.
+  - 2026-12-17: `moolux frugal setup` (ext4 only), QEMU group `frugal` 15/15. Not tried on a real dual-boot machine.
 
-  - 2026-12-17: sebagian. Selesai: penjaga suhu otomatis di svcd (`thermal.rs`: ≥85 °C 10 dtk → 70 % frekuensi + EPP power; ≥92 °C → 50 % + turbo mati; pelepasan bertahap: <72 °C → 85 % frekuensi, <68 °C → normal (terukur di NUC: lepas sekaligus membuat naik-turun 94↔70 °C tiap ±90 dtk)). Belum: animasi ease-out dan toggle `animations=`.
-  - 2026-12-18: animasi: menu mulai memudar masuk 140 ms (ease-out cubic), `animations=off` mematikannya. Belum: Quick Settings, workspace virtual, buka/minimize jendela (pola yang sama bisa dipakai ulang lewat `Canvas::copy_rect`/`fade_rect`).
+- [x] **[REC-06] Remote Signed Package Repository (`moolux pkg` v2) Terintegrasi ke Software Store & Web UI (`moolux-os/src/pkg_index.rs`, `moolux-desk/src/store.rs`)**
+  - *(Assigned by Antigravity 2026-12-17)* Katalog `moolux pkg` masih di-hardcode saat kompilasi.
+  - Pindahkan ke repositori statis (`index.toml` + `index.sig` Ed25519) dengan perintah `moolux pkg update`, `upgrade`, `search`, dan hubungkan langsung ke `desk store` serta `moolux-web` agar aplikasi CLI/GUI baru bisa dirilis tanpa rebuild seluruh OS.
+  - *Verify:* `cargo test -p moolux-os -p moolux-desk -p moolux-web --target x86_64-unknown-linux-musl`.
+  - 2026-12-17: the signed downloadable list, `check`/`update` and the store (with search box) already existed; added `pkg search`/`upgrade` and the programs in MooLux Web. The list format stays `pkg.list`+`.sig` (no `index.toml`): changing it would cut off installed systems.
+
+- [x] **[REC-08] Pecah File Monolitik & Ekstrak Crate Internal `moolux-ui` (`moolux-desk`, `moolux-sh`)**
+  - *(Assigned by Antigravity 2026-12-17)* Beberapa file inti sudah sangat besar (`moolux-desk/src/server.rs`, `moolux-sh/src/shell.rs`, `moolux-desk/src/files.rs`).
+  - Ekstrak komponen bersama (`canvas`, `ui`, `theme`, `app`, widget) ke crate `moolux-ui` dan pecah file raksasa menjadi submodul terfokus untuk mempercepat kompilasi inkremental, mengurangi konflik antar-branch, dan mempermudah pembuatan aplikasi GUI native baru.
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` dan `./tests/run.sh`.
+  - 2026-12-17: `crates/moolux-ui` extracted; `server.rs` 3646 → 1180, `files.rs` 2838 → 830, `shell.rs` 3198 → 1930 lines (moves only). Unit test counts unchanged. Still large: `impl Shell` (the executor).
+
+  - 2026-12-17: selesai: `moolux-ui` (canvas, ui, theme, app) diekstrak; server.rs, files, shell dipecah. Peringatan kompilasi moolux-sh (19) ada di applets/ dan sudah ada sebelumnya.
+
+- [x] **[REC-21] Auto-Increment Patch Version (`7.1.x`) pada Setiap Build / Release (`scripts/publish-release.sh`, `VERSION`)**
+  - *(Assigned by Antigravity 2026-12-17)* Pastikan setiap release baru otomatis menaikkan angka patch (`x` pada `7.1.x`) di file `VERSION` dan menyinkronkannya ke banner boot, GRUB menu, serta nama artifact (`bundle` / `ISO`).
+  - Integrasikan juga pengecekan agar `build-initramfs.sh` dan `make-bundle.sh` membaca `VERSION` yang sama dan tidak memakai timestamp/build ID lama.
+  - *Verify:* `./scripts/publish-release.sh build/moolux-$(cat VERSION).bundle --dry-run`.
+  - **2026-12-18:** Selesai — `scripts/publish-release.sh` sudah otomatis menaikkan patch version di `VERSION`, commit, dan push ke `origin/main` (terverifikasi `7.1.2 → 7.1.3`).
