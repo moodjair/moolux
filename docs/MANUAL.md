@@ -480,7 +480,7 @@ The clock is set automatically by SNTP (`ntp status`, `ntp sync`; `ntpdate [-q] 
 The three are one small setuid-root program (`crates/moolux-su`); the caller's environment is discarded.
 
 ## Desktop: `desk` (GUI edition)
-The GUI edition boots straight into the desktop. When there is only root without a password there is no login screen; otherwise a login screen appears (pick an account, password; Restart, Shut down, Text console). The GRUB entry "text console, no desktop" (`moolux.text`) skips it. You can also type `desk` on the root console.
+The GUI edition boots straight into the desktop. When there is only root without a password (the live session, a fresh system) there is no login screen. As soon as there is an account of its own (an installed system) root without a password is **locked**: the login screen, the console and `su` skip it, and nobody can enter it without a password; set one with `passwd root` from an administrator account if you want it back. A login screen appears (pick an account, password; Restart, Shut down, Text console). The GRUB entry "text console, no desktop" (`moolux.text`) skips it. You can also type `desk` on the root console.
 
 MooLux has its own Wayland compositor (`crates/moolux-desk`, Rust, no libwayland/xkbcommon, CPU rendering through DRM). The compositor runs as root; **applications run as the user who is signed in** (the browser in a root session runs as `nobody`).
 

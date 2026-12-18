@@ -879,7 +879,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
     };
     // Typed at the console, it is the console's root. At boot, ask who is there, unless
     // there is only an open root account.
-    let alone = moolux_users::accounts().len() == 1 && !moolux_users::has_password("root");
+    let alone = moolux_users::root_is_open() && moolux_users::accounts().len() == 1;
     if !boot || alone {
         if let Some(root) = moolux_users::lookup("root") {
             state.log_in(root);

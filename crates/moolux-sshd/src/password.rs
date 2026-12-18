@@ -114,7 +114,7 @@ pub fn run_login() -> i32 {
         let stored = fs::read_to_string(moolux_users::password_path(&name));
         match stored {
             // Root without a password is the open console; other accounts always need one.
-            Err(_) if user.uid == 0 => break user,
+            Err(_) if user.uid == 0 && moolux_users::root_is_open() => break user,
             Ok(stored) => match read_hidden(&format!("Password for {}: ", name)) {
                 Ok(p) if matches(&p, &stored) => break user,
                 Ok(_) => {}

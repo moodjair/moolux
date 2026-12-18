@@ -122,7 +122,7 @@ impl State {
         self.ext.clips.clear();
         (self.menu, self.drag, self.resize, self.held, self.dirty) = (false, None, None, false, true);
         // With only an open root account there is nothing to log in to.
-        let alone = moolux_users::accounts().len() == 1 && !moolux_users::has_password("root");
+        let alone = moolux_users::root_is_open() && moolux_users::accounts().len() == 1;
         if !self.boot || alone {
             self.quit = true;
         }

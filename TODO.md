@@ -23,11 +23,12 @@
 
 ### Prioritas 1 — Keamanan Rilis, OTA & CI (`[Q-72]`–`[Q-76]`)
 
-- [ ] **[Q-72] Amankan Login `root` Tanpa Password pada Sistem Terinstal (`moolux-os`, `moolux-desk`, `docs/MANUAL.md`)** *(dari `[R-13]`)*
+- [x] **[Q-72] Amankan Login `root` Tanpa Password pada Sistem Terinstal (`moolux-os`, `moolux-desk`, `docs/MANUAL.md`)** *(dari `[R-13]`)*
   - Di NUC terinstal belum ada `/etc/shadow` untuk `root` dan layar login masih memperbolehkan pilih `root` tanpa password (untuk sesi *live* memang disengaja, tapi tidak untuk sistem terinstal).
   - Kunci password `root` pada instalasi baru (dan sembunyikan `root` di greeter saat sudah ada akun user biasa `uid >= 1000`), pastikan `sudo`/`su` dari akun pertama tetap berjalan, SSH tetap *key/password-only*, dan dokumentasikan perilaku ini di `docs/MANUAL.md`.
   - *Verify:* `cargo test -p moolux-os -p moolux-desk --target x86_64-unknown-linux-musl` dan `python3 tests/qemu.py install`.
 
+  - 2026-12-18 (Claude): `moolux_users::root_open_in`/`root_is_open`/`login_accounts`: root without a password is open only while it is the one account (live or fresh system); with an account of its own (`uid >= 1000`) the greeter, the console `login`, the lock screen and the auto-login skip/refuse it. `su` already refused accounts without a password; SSH was already password/key-only. Tests: unit (`root_without_a_password_is_open_only_while_it_is_alone`), `docs/MANUAL.md`, and a new check in `tests/qemu.py install` (root has no password file beside the first account), which runs at the R-checkpoint with a fresh ISO. Note for the NUC (frugal, accounts guest/moodjair): root will no longer log in without a password after this build; set one with `passwd root` if wanted.
 - [ ] **[Q-73] Saluran Update `stable`/`testing`, Default Source ISO & Streaming Unpack Hemat RAM (`moolux-os/src/updater.rs`, `scripts/`)** *(dari `[R-12]`)*
   - Setel sumber update default di ISO agar menunjuk ke GitHub Releases tag `stable` (`CHANNEL=stable|testing|latest` di `scripts/publish-release.sh`).
   - Lanjutkan optimasi `Held` di `updater.rs` agar ekstraksi kernel/initrd juga di-stream langsung ke slot tujuan tanpa menampung ~155 MiB sekaligus di RAM (mencegah OOM exit 137 pada VM 256 MB), serta lengkapi tes QEMU end-to-end hingga boot kedua mengonfirmasi `default slot` berpindah.
@@ -206,7 +207,7 @@ Ordered; stage 1 blocks the first public `v0.9.0-beta.1`. Stage 3 and the deferr
 
 ### Stage 3 — Daily driver on a laptop
 - [ ] **[R-10] Laptop basics:** reliable suspend/resume, battery, brightness, WPA3 H2E, Bluetooth audio, HiDPI.
-- [ ] **[R-13] Root without a password.** 2026-12-18: the installer already asks for the first account's password (`installer.rs`, minimum length), but `root` itself stays without one: the NUC has no `/etc/shadow` and its login screen lets anybody pick `root` and log in with no password (the live session does so by design). Before real users get it: give root a locked password (or hide root on the login screen and keep `sudo` for the first account), say so in `docs/MANUAL.md`, and check that SSH stays key/password only and `su` still works for the first account.
+- [x] **[R-13] Root without a password.** 2026-12-18: the installer already asks for the first account's password (`installer.rs`, minimum length), but `root` itself stays without one: the NUC has no `/etc/shadow` and its login screen lets anybody pick `root` and log in with no password (the live session does so by design). Before real users get it: give root a locked password (or hide root on the login screen and keep `sudo` for the first account), say so in `docs/MANUAL.md`, and check that SSH stays key/password only and `su` still works for the first account.
 - [x] **[R-11] Safe installer:** *(2026-12-17: the disk preview and typed confirmation existed; a disk with NTFS/BitLocker/Windows now says on both pages that Windows will be DELETED. Unit-tested; not yet seen on a screen.)* disk preview before erasing, clear warning when Windows is on the disk (P5.4).
   - [x] 2026-12-17: seen on a screen (QEMU, an NTFS partition): the warning did **not** appear, because only mounted partitions had a file system name. Fixed; the warning shows. `moolux install` on the command line warns too (unit-tested).
 - [ ] **[R-12] `stable` / `testing` update channels** as GitHub releases (tags `stable`, `testing`; `CHANNEL=` in `scripts/publish-release.sh`, 2026-12-18), preset in the ISOs (P5.2). Still to do: publish a `stable` release, set it as the ISOs' default source, and try `apply --reboot` from an older image.
