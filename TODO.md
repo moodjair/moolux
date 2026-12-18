@@ -458,7 +458,7 @@ Ordered; stage 1 blocks the first public `v0.9.0-beta.1`. Stage 3 and the deferr
 - [ ] **[R-13] Root without a password.** 2026-12-18: the installer already asks for the first account's password (`installer.rs`, minimum length), but `root` itself stays without one: the NUC has no `/etc/shadow` and its login screen lets anybody pick `root` and log in with no password (the live session does so by design). Before real users get it: give root a locked password (or hide root on the login screen and keep `sudo` for the first account), say so in `docs/MANUAL.md`, and check that SSH stays key/password only and `su` still works for the first account.
 - [x] **[R-11] Safe installer:** *(2026-12-17: the disk preview and typed confirmation existed; a disk with NTFS/BitLocker/Windows now says on both pages that Windows will be DELETED. Unit-tested; not yet seen on a screen.)* disk preview before erasing, clear warning when Windows is on the disk (P5.4).
   - [x] 2026-12-17: seen on a screen (QEMU, an NTFS partition): the warning did **not** appear, because only mounted partitions had a file system name. Fixed; the warning shows. `moolux install` on the command line warns too (unit-tested).
-- [ ] **[R-12] `stable` / `testing` update channels** on an own domain, preset in the ISOs (P5.2).
+- [ ] **[R-12] `stable` / `testing` update channels** as GitHub releases (tags `stable`, `testing`; `CHANNEL=` in `scripts/publish-release.sh`, 2026-12-18), preset in the ISOs (P5.2). Still to do: publish a `stable` release, set it as the ISOs' default source, and try `apply --reboot` from an older image.
 
 ### Deferred until after beta feedback
 ARM64, [Q-44] per-app mixer and hotspot, browser sync and [Q-54]-[Q-56].
@@ -703,6 +703,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
     - Support **key rotation** in `moolux-os/src/updater.rs` (`/usr/lib/moolux/update.pub` accepting a list of trusted public keys so key rotation never strands installed systems).
   - [ ] **Official Update & Package Hosting:**
     - Host signed update manifests, bundles, and `moolux pkg` repository on a stable static CDN/domain (e.g., `dl.moolux.org` / Cloudflare R2 / GitHub Releases) with `stable` and `testing` channels.
+      - 2026-12-18: decided to use GitHub Releases, not an own domain (`dl.moolux.org` was tried and dropped: about 180 KB/s for big files, no Cloudflare cache for `.bundle`; GitHub 9.5 MB/s). Channels are releases: `CHANNEL=testing|stable|latest ./scripts/publish-release.sh BUNDLE`. See `docs/hosting.md`.
     - Pre-configure the official `stable` update URL as the default inside release ISOs so installed machines get one-click updates out of the box.
 
 ### 3. First-Impression, Landing Page & Documentation Structure
