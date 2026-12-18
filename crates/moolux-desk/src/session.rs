@@ -339,6 +339,15 @@ impl Greeter {
             };
         }
         if open || users::verify(&user.name, &password) {
+            // The session keyring opens with the password (and is made on the first login).
+            if !open && !password.is_empty() {
+                let paths = moolux_vault::keyring::Paths::of(&user.home, user.uid);
+                let _ = if moolux_vault::keyring::exists(&paths) {
+                    moolux_vault::keyring::unlock(&paths, &password, Some(user.uid))
+                } else {
+                    moolux_vault::keyring::create(&paths, &password, Some(user.uid))
+                };
+            }
             return Choice::Login(user);
         }
         self.message = if users::has_password(&user.name) || user.uid == 0 { "wrong password".into() } else { format!("set one first: passwd {}", user.name) };

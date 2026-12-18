@@ -110,6 +110,9 @@ impl State {
         self.media.release();
         crate::session::give_sound(0, 0);
         moolux_users::sessions::end(std::process::id());
+        if let Some(s) = &self.session {
+            moolux_vault::keyring::lock(&moolux_vault::keyring::Paths::of(&s.user.home, s.user.uid));
+        }
         self.session = None;
         self.awake = false;
         self.screen_locked = false;
