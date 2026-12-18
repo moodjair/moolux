@@ -309,6 +309,36 @@ pub struct Field {
     next_enabled: Option<bool>,
     next_cursor: Option<Rect>,
     reset: bool,
+    /// How many commits the client has made: the serial of the `done` that answers it.
+    commits: u32,
+    /// What the field is for, as committed (digits, a phone number, a password...).
+    purpose: Option<zwp_text_input_v3::ContentPurpose>,
+    next_purpose: Option<zwp_text_input_v3::ContentPurpose>,
+}
+
+impl Field {
+    /// The requests of one commit take effect together.
+    fn commit(&mut self) {
+        if std::mem::take(&mut self.reset) {
+            (self.cursor, self.purpose) = (None, None);
+        }
+        if let Some(on) = self.next_enabled.take() {
+            self.enabled = on;
+        }
+        if let Some(r) = self.next_cursor.take() {
+            self.cursor = Some(r);
+        }
+        if let Some(p) = self.next_purpose.take() {
+            self.purpose = Some(p);
+        }
+        self.commits = self.commits.wrapping_add(1);
+    }
+
+    /// A field that wants numbers: the keyboard shows its symbols page.
+    fn wants_digits(&self) -> bool {
+        use zwp_text_input_v3::ContentPurpose as P;
+        self.enabled && matches!(self.purpose, Some(P::Digits | P::Number | P::Phone | P::Pin))
+    }
 }
 
 /// Everything the compositor keeps for the keyboard.
@@ -330,6 +360,8 @@ pub struct Osk {
     was_greeting: bool,
     /// Hidden by hand on the login screen: a finger does not bring it back there.
     declined: bool,
+    /// The symbols page was brought up by a numeric field (and goes with it).
+    digits_page: bool,
 }
 
 /// The keyboard button of the login and lock screens, which have no panel.
@@ -422,8 +454,16 @@ impl State {
             self.osk.declined = self.greeting();
             return true;
         }
-        for &(code, down) in &events {
-            self.key(code, down);
+        // A symbol goes to a text field as text when there is one (any character, also those the
+        // layout has no key for); otherwise, and with Ctrl or Alt, as keys.
+        let as_text = match key.act {
+            Act::Sym(c) if !self.osk.board.ctrl && !self.osk.board.alt => self.osk_commit_text(&c.to_string()),
+            _ => false,
+        };
+        if !as_text {
+            for &(code, down) in &events {
+                self.key(code, down);
+            }
         }
         if key.act.repeats() {
             self.osk.held = Some(Held { rect: key.rect, events, next: Some(now + REPEAT_DELAY) });
@@ -498,6 +538,32 @@ impl State {
         self.osk_fields();
     }
 
+    fn osk_wants_digits(&self) -> bool {
+        let Some(f) = self.focus.as_ref().filter(|s| s.is_alive()) else { return false };
+        self.osk.inputs.iter().filter(|t| t.id().same_client_as(&f.id())).any(|t| t.data::<Mutex<Field>>().and_then(|d| d.lock().ok()).is_some_and(|d| d.wants_digits()))
+    }
+
+    /// Type `text` into the focused client's enabled text field through the text-input protocol:
+    /// any character, whatever the keyboard layout has. False when there is no such field (the
+    /// caller then types keys as before).
+    pub(super) fn osk_commit_text(&mut self, text: &str) -> bool {
+        let Some(f) = self.focus.as_ref().filter(|s| s.is_alive()) else { return false };
+        for t in self.osk.inputs.iter().filter(|t| t.is_alive() && t.id().same_client_as(&f.id())) {
+            let Some(Ok(d)) = t.data::<Mutex<Field>>().map(|d| d.lock()) else { continue };
+            if !d.enabled {
+                continue;
+            }
+            // `done` carries the number of commits the client made so far: it knows then that
+            // the text answers what it last said, and not an older state.
+            let serial = d.commits;
+            drop(d);
+            t.commit_string(Some(text.to_string()));
+            t.done(serial);
+            return true;
+        }
+        false
+    }
+
     /// The focused client's text field, if one is enabled: where its cursor is, if known.
     fn osk_field(&self) -> Option<Option<Rect>> {
         let f = self.focus.as_ref().filter(|s| s.is_alive())?;
@@ -511,6 +577,13 @@ impl State {
     /// that came by itself goes with the field.
     fn osk_fields(&mut self) {
         let on = self.osk_field().is_some();
+        // A field for numbers shows the symbols page; the letters come back with the next field.
+        let digits = self.osk_wants_digits();
+        if digits && self.osk.board.page == Page::Letters {
+            (self.osk.board.page, self.osk.digits_page) = (Page::Symbols, true);
+        } else if !digits && self.osk.digits_page {
+            (self.osk.board.page, self.osk.digits_page) = (Page::Letters, false);
+        }
         if on && !self.osk.field_on && self.touch && !self.greeting() && !self.osk.shown {
             self.osk_show(true);
         }
@@ -651,7 +724,7 @@ impl Dispatch<zwp_text_input_manager_v3::ZwpTextInputManagerV3, ()> for State {
 }
 
 impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, Mutex<Field>> for State {
-    fn request(state: &mut Self, _: &Client, _: &zwp_text_input_v3::ZwpTextInputV3, request: zwp_text_input_v3::Request, data: &Mutex<Field>, _: &DisplayHandle, _: &mut DataInit<'_, Self>) {
+    fn request(state: &mut Self, _: &Client, t: &zwp_text_input_v3::ZwpTextInputV3, request: zwp_text_input_v3::Request, data: &Mutex<Field>, _: &DisplayHandle, _: &mut DataInit<'_, Self>) {
         use zwp_text_input_v3::Request as R;
         let Ok(mut f) = data.lock() else { return };
         match request {
@@ -659,17 +732,15 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, Mutex<Field>> for State {
             R::Enable => (f.next_enabled, f.next_cursor, f.reset) = (Some(true), None, true),
             R::Disable => f.next_enabled = Some(false),
             R::SetCursorRectangle { x, y, width, height } => f.next_cursor = Some(Rect { x, y, w: width, h: height }),
+            R::SetContentType { purpose, .. } => f.next_purpose = purpose.into_result().ok(),
             R::Commit => {
-                if std::mem::take(&mut f.reset) {
-                    f.cursor = None;
-                }
-                if let Some(on) = f.next_enabled.take() {
-                    f.enabled = on;
-                }
-                if let Some(r) = f.next_cursor.take() {
-                    f.cursor = Some(r);
-                }
+                f.commit();
+                let serial = f.commits;
                 drop(f);
+                // The client waits for this to know that what it said was taken.
+                if t.is_alive() {
+                    t.done(serial);
+                }
                 state.osk_fields();
             }
             _ => {}
@@ -692,6 +763,32 @@ mod tests {
         let k = keys.iter().find(|k| b.label(k.act) == label).unwrap_or_else(|| panic!("no key {}", label));
         let i = key_at(&keys, a, k.rect.x + k.rect.w / 2, k.rect.y + k.rect.h / 2).unwrap();
         b.tap(keys[i].act, now)
+    }
+
+    #[test]
+    fn a_field_takes_what_the_client_said_at_its_commit() {
+        use zwp_text_input_v3::ContentPurpose as P;
+        let mut f = Field::default();
+        // Nothing takes effect before the commit; the serial counts commits.
+        (f.next_enabled, f.next_purpose, f.reset) = (Some(true), Some(P::Number), true);
+        assert!(!f.enabled && f.purpose.is_none() && f.commits == 0);
+        f.commit();
+        assert!(f.enabled && f.wants_digits() && f.commits == 1);
+        // A phone or a PIN wants digits too; a password or a name does not.
+        for (p, digits) in [(P::Phone, true), (P::Pin, true), (P::Digits, true), (P::Password, false), (P::Name, false), (P::Normal, false)] {
+            f.next_purpose = Some(p);
+            f.commit();
+            assert_eq!(f.wants_digits(), digits, "{:?}", p);
+        }
+        // Enabling again starts over (the old purpose no longer holds); disabling ends it.
+        (f.next_enabled, f.reset) = (Some(true), true);
+        f.commit();
+        assert!(!f.wants_digits() && f.purpose.is_none());
+        f.next_purpose = Some(P::Number);
+        f.next_enabled = Some(false);
+        f.commit();
+        assert!(!f.wants_digits(), "a disabled field wants nothing");
+        assert_eq!(f.commits, 9);
     }
 
     #[test]

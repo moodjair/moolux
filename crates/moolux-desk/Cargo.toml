@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 libc = { workspace = true }
 moolux-users = { path = "../moolux-users" }
+moolux-vault = { path = "../moolux-vault" }
 moolux-ui = { path = "../moolux-ui" }
 moolux-health = { path = "../moolux-health" }
 moolux-picture = { path = "../moolux-picture" }

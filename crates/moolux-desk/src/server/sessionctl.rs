@@ -110,6 +110,9 @@ impl State {
         self.media.release();
         crate::session::give_sound(0, 0);
         moolux_users::sessions::end(std::process::id());
+        if let Some(s) = &self.session {
+            moolux_vault::keyring::lock(&moolux_vault::keyring::Paths::of(&s.user.home, s.user.uid));
+        }
         self.session = None;
         self.awake = false;
         self.screen_locked = false;
@@ -122,7 +125,7 @@ impl State {
         self.ext.clips.clear();
         (self.menu, self.drag, self.resize, self.held, self.dirty) = (false, None, None, false, true);
         // With only an open root account there is nothing to log in to.
-        let alone = moolux_users::accounts().len() == 1 && !moolux_users::has_password("root");
+        let alone = moolux_users::root_is_open() && moolux_users::accounts().len() == 1;
         if !self.boot || alone {
             self.quit = true;
         }

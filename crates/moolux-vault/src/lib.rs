@@ -4,6 +4,8 @@
 //! Layout: magic, format byte, 16 bytes salt, 12 bytes nonce, ciphertext and tag. Magic,
 //! format, salt and nonce are authenticated too.
 
+pub mod keyring;
+
 use std::fs::File;
 use std::io::Read;
 

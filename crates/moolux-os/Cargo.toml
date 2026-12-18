@@ -16,6 +16,7 @@ flate2 = { workspace = true }
 libc = { workspace = true }
 moolux-health = { path = "../moolux-health" }
 moolux-users = { path = "../moolux-users" }
+moolux-vault = { path = "../moolux-vault" }
 sha2 = { workspace = true }
 sha1 = { workspace = true, features = ["oid"] }
 rsa = { version = "0.9", default-features = false, features = ["std", "pem"] }

@@ -30,6 +30,14 @@ than this system"*; an image only takes updates signed with the key it carries):
 
 When that works, publish the same bundle to `stable` (or `latest`).
 
+## Smaller updates (userspace only)
+
+`KERNEL_FLAVOR=lts EDITION=gui DELTA=1 ./scripts/make-bundle.sh` writes a second bundle,
+`moolux-X.Y.Z.delta.bundle`, about a tenth of the size: only the userspace layer. Put it beside
+the whole bundle before `publish-release.sh`; the manifest then offers both. A system whose
+kernel and base layer (modules, firmware) are the ones the delta was made against takes the
+small one; any other system, and older systems, take the whole bundle.
+
 ## Other downloads
 
 - **Chromium add-on** (`moolux-chromium.tar.gz`, 306 MB, `scripts/build-chromium.sh`): upload

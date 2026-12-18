@@ -1708,6 +1708,7 @@ dependencies = [
  "moolux-sound",
  "moolux-ui",
  "moolux-users",
+ "moolux-vault",
  "noto-sans-mono-bitmap",
  "symphonia",
  "vte",
@@ -1777,6 +1778,7 @@ dependencies = [
  "moolux-fetch",
  "moolux-health",
  "moolux-users",
+ "moolux-vault",
  "rsa",
  "sha1 0.10.7",
  "sha2 0.10.9",
@@ -1826,6 +1828,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "moolux-users",
+ "moolux-vault",
  "nordisk-russh",
  "rand 0.10.4",
  "rustix 0.38.44",

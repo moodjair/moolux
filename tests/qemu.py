@@ -1050,6 +1050,10 @@ def identity_on(image):
     for path in ['/overlay/etc/hostname', '/overlay/etc/passwd', '/overlay/etc/sudo.users', '/overlay/etc/ssh/password.budi']:
         out += subprocess.run(['/usr/sbin/debugfs', '-R', 'cat ' + path, '%s?offset=%d' % (image, start)],
                               capture_output=True, text=True).stdout
+    # Root keeps no password file: with an account of its own present, that locks it (Q-72).
+    root = subprocess.run(['/usr/sbin/debugfs', '-R', 'stat /overlay/etc/ssh/password.root', '%s?offset=%d' % (image, start)],
+                          capture_output=True, text=True)
+    out += 'ROOT-LOCKED\n' if 'not found' in (root.stdout + root.stderr).lower() else 'ROOT-HAS-PASSWORD\n'
     out += subprocess.run(['/usr/sbin/debugfs', '-R', 'ls -l /home', '%s?offset=%d' % (image, start)], capture_output=True, text=True).stdout
     return out
 
@@ -1099,6 +1103,7 @@ def install():
         who = identity_on(second)
         check('the second disk has the name, the account and a hashed password',
               'kantor-dua' in who and 'budi:x:1000:1000' in who and '/data/home/budi' in who and '$argon2' in who and 'rahasia' not in who, who)
+        check('root has no password and is locked beside the first account', 'ROOT-LOCKED' in who, who)
     finally:
         vm.kill()
 
@@ -1189,6 +1194,8 @@ def install():
         check('the update source offers the newer build', 'update available: 5.2.0' in r.stdout, r.stdout + r.stderr)
         r = ssh('moolux update apply; cat /run/moolux/update.progress; cat /var/log/update.last')
         check('the update is downloaded, checked and staged', r.returncode == 0 and 'slot' in r.stdout and 'done 100' in r.stdout, r.stdout + r.stderr)
+        r = ssh('ls /data/.moolux-update/ /data/.moolux-update/unpack 2>&1')
+        check('the download and the unpacked files are cleaned up after staging', '.part' not in r.stdout and '.unpacked' not in r.stdout, r.stdout + r.stderr)
         # The same source after the running image caught up: nothing to do.
         ssh('printf "version=5.2.0\\nserial=20260801000000\\n" > /usr/lib/moolux/release')
         r = ssh('moolux update check; moolux update apply')

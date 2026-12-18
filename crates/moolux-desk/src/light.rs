@@ -156,6 +156,16 @@ impl Warm {
         Warm { green: 256 - s * 80 / 100, blue: 256 - s * 180 / 100 }
     }
 
+    /// The same filter as a gamma ramp of `len` entries per colour, for the display
+    /// controller to apply in hardware: no work for the CPU, and the pointer plane and every
+    /// buffer shown are tinted alike.
+    pub fn ramp(self, len: usize) -> [Vec<u16>; 3] {
+        let line = |factor: u32| -> Vec<u16> {
+            (0..len).map(|i| (i as u64 * 65535 / (len.max(2) as u64 - 1) * factor as u64 / 256) as u16).collect()
+        };
+        [line(256), line(self.green), line(self.blue)]
+    }
+
     /// One XRGB pixel through the filter.
     #[inline]
     pub fn apply(self, px: u32) -> u32 {
@@ -189,6 +199,22 @@ pub fn night_filter(schedule: &str, strength: &str, minute: Option<u32>) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gamma_ramp_is_the_filter_for_the_hardware() {
+        let [r, g, b] = Warm::new(100).ramp(256);
+        assert_eq!((r.len(), g.len(), b.len()), (256, 256, 256));
+        // Red passes straight, from black to full white; blue is cut the most.
+        assert_eq!((r[0], r[255]), (0, 65535));
+        assert!(g[255] < r[255] && b[255] < g[255]);
+        assert!(r.windows(2).all(|w| w[0] <= w[1]) && b.windows(2).all(|w| w[0] <= w[1]));
+        // The ramp agrees with the pixel filter on white (8 bits of the 16).
+        let white = Warm::new(100).apply(0x00ff_ffff);
+        assert_eq!(((g[255] >> 8) as u32, (b[255] >> 8) as u32), ((white >> 8) & 0xff, white & 0xff));
+        // No filter: a straight ramp, any length, even the smallest.
+        let [r, g, b] = Warm::new(0).ramp(2);
+        assert_eq!((r, g, b), (vec![0, 65535], vec![0, 65535], vec![0, 65535]));
+    }
 
     #[test]
     fn steps_land_on_fives() {

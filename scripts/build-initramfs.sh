@@ -115,7 +115,7 @@ ln -sf /bin "$ROOTFS_DIR/usr/sbin"
 VERSION_STR="$(cat "$ROOT_DIR/VERSION")"
 printf 'NAME="MooLux"\nID=moolux\nVERSION="%s"\nVERSION_ID="%s"\nPRETTY_NAME="MooLux %s"\nHOME_URL="https://github.com/moodjair/moolux"\nBUG_REPORT_URL="https://github.com/moodjair/moolux/issues"\n' \
     "$VERSION_STR" "$VERSION_STR" "$VERSION_STR" > "$ROOTFS_DIR/etc/os-release"
-printf 'source=https://github.com/moodjair/moolux/releases/download/latest\n' > "$ROOTFS_DIR/etc/update.conf"
+printf 'source=https://github.com/moodjair/moolux/releases/download/%s\n' "${UPDATE_CHANNEL:-stable}" > "$ROOTFS_DIR/etc/update.conf"
 
 # Installer support: bootloader images and an empty data filesystem (needs GRUB and
 # e2fsprogs on the build host).
@@ -289,11 +289,21 @@ echo "[build] Packing $OUTPUT..."
         find . -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
         reproducible=--reproducible
     fi
-    pack() { find . -print0 | LC_ALL=C sort -z | cpio --null -o --format=newc -R 0:0 $reproducible 2>/dev/null; }
-    if [ "${INITRAMFS_COMP:-zstd}" = zstd ] && command -v zstd >/dev/null 2>&1; then
-        pack | zstd -T0 -19 -q > "$OUTPUT"
+    squeeze() { if [ "${INITRAMFS_COMP:-zstd}" = zstd ] && command -v zstd >/dev/null 2>&1; then zstd -T0 -19 -q; else gzip -9 -n; fi; }
+    pack() { LC_ALL=C sort -z | cpio --null -o --format=newc -R 0:0 $reproducible 2>/dev/null; }
+    rm -f "$OUTPUT.user" "$OUTPUT.layers"
+    if [ -d lib/modules ] && [ -n "$(ls lib/modules 2>/dev/null)" ]; then
+        # Two layers, one after the other (the kernel unpacks concatenated archives): first the
+        # userspace with every directory, then the base, the kernel modules and the firmware.
+        # An update that leaves the kernel alone can then carry only the first (make-bundle.sh
+        # DELTA=1), about a tenth of the size.
+        find . \( -path './lib/modules/*' -o -path './lib/firmware/*' \) -prune -o -print0 | pack | squeeze > "$OUTPUT.user"
+        find ./lib/modules ./lib/firmware -mindepth 1 -print0 2>/dev/null | pack | squeeze > "$OUTPUT.base"
+        cat "$OUTPUT.user" "$OUTPUT.base" > "$OUTPUT"
+        printf 'base_size=%s\nbase_sha256=%s\n' "$(wc -c < "$OUTPUT.base" | tr -d ' ')" "$(sha256sum "$OUTPUT.base" | cut -d' ' -f1)" > "$OUTPUT.layers"
+        rm -f "$OUTPUT.base"
     else
-        pack | gzip -9 -n > "$OUTPUT"
+        find . -print0 | pack | squeeze > "$OUTPUT"
     fi
 )
 

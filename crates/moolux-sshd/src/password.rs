@@ -79,7 +79,17 @@ fn set(user: &str) -> Result<(), String> {
     if first != second {
         return Err("passwords do not match".into());
     }
-    moolux_users::set_password(user, &first)
+    moolux_users::set_password(user, &first)?;
+    // The keyring of a logged-in user is sealed with the password: seal its key with the new one.
+    if let Some(u) = moolux_users::lookup(user) {
+        let paths = moolux_vault::keyring::Paths::of(&u.home, u.uid);
+        if moolux_vault::keyring::exists(&paths) {
+            if let Err(e) = moolux_vault::keyring::rewrap(&paths, &first, Some(u.uid)) {
+                eprintln!("note: the keyring still opens with the old password ({})", e);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `login` on the console: with only root, straight to the password (if any); with more
@@ -114,7 +124,7 @@ pub fn run_login() -> i32 {
         let stored = fs::read_to_string(moolux_users::password_path(&name));
         match stored {
             // Root without a password is the open console; other accounts always need one.
-            Err(_) if user.uid == 0 => break user,
+            Err(_) if user.uid == 0 && moolux_users::root_is_open() => break user,
             Ok(stored) => match read_hidden(&format!("Password for {}: ", name)) {
                 Ok(p) if matches(&p, &stored) => break user,
                 Ok(_) => {}

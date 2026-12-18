@@ -230,7 +230,7 @@ fn prepare_guest(home: &std::path::Path, owner: bool) -> std::io::Result<()> {
 
 impl Greeter {
     pub fn new() -> Greeter {
-        let mut users = users::accounts();
+        let mut users = users::login_accounts();
         users.push(guest());
         Greeter { users, ..Greeter::default() }
     }
@@ -322,8 +322,9 @@ impl Greeter {
         let Some(user) = self.users.get(self.chosen).cloned() else { return Choice::None };
         let password = std::mem::take(&mut self.password);
         self.show = false;
-        // Root without a password is open, as the console is. Other accounts need one.
-        let open = user.uid == 0 && !users::has_password(&user.name);
+        // Root without a password is open, as the console is, while it is the only account.
+        // Other accounts need one.
+        let open = user.uid == 0 && users::root_is_open();
         // The lock of a guest's screen opens without a password and keeps the home.
         if user.uid == GUEST_UID && self.lock {
             return Choice::Login(user);
@@ -338,9 +339,18 @@ impl Greeter {
             };
         }
         if open || users::verify(&user.name, &password) {
+            // The session keyring opens with the password (and is made on the first login).
+            if !open && !password.is_empty() {
+                let paths = moolux_vault::keyring::Paths::of(&user.home, user.uid);
+                let _ = if moolux_vault::keyring::exists(&paths) {
+                    moolux_vault::keyring::unlock(&paths, &password, Some(user.uid))
+                } else {
+                    moolux_vault::keyring::create(&paths, &password, Some(user.uid))
+                };
+            }
             return Choice::Login(user);
         }
-        self.message = if users::has_password(&user.name) { "wrong password".into() } else { format!("set one first: passwd {}", user.name) };
+        self.message = if users::has_password(&user.name) || user.uid == 0 { "wrong password".into() } else { format!("set one first: passwd {}", user.name) };
         Choice::None
     }
 

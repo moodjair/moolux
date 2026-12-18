@@ -86,6 +86,24 @@ pub fn accounts() -> Vec<User> {
     all().into_iter().filter(is_person).collect()
 }
 
+/// Root with no password is the open console of a live or fresh system. It is open only while
+/// it is the one account: once somebody has an account of their own (an installed system),
+/// root without a password is locked, and everything that asks for a login skips it.
+pub fn root_open_in(users: &[User], root_has_password: bool) -> bool {
+    !root_has_password && !users.iter().any(|u| u.uid != 0 && is_person(u))
+}
+
+pub fn root_is_open() -> bool {
+    root_open_in(&all(), has_password("root"))
+}
+
+/// The accounts someone can log in to: `accounts()` without a root that is locked.
+pub fn login_accounts() -> Vec<User> {
+    let all = all();
+    let locked = !has_password("root") && !root_open_in(&all, false);
+    all.into_iter().filter(is_person).filter(|u| !(locked && u.uid == 0)).collect()
+}
+
 pub fn lookup(name: &str) -> Option<User> {
     all().into_iter().find(|u| u.name == name)
 }
@@ -396,6 +414,17 @@ pub fn set_password(name: &str, password: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_without_a_password_is_open_only_while_it_is_alone() {
+        let u = |name: &str, uid| User { name: name.into(), uid, gid: uid, home: String::new() };
+        let root = u("root", 0);
+        assert!(root_open_in(&[root.clone()], false));
+        assert!(root_open_in(&[root.clone(), u("nobody", 65534)], false), "a service account is nobody's");
+        assert!(!root_open_in(&[root.clone(), u("ana", 1000)], false), "an installed system locks it");
+        assert!(root_open_in(&[root.clone()], true) == false, "a password closes it too");
+        assert!(!root_open_in(&[root, u("ana", 1000)], true));
+    }
 
     #[test]
     fn nobody_and_service_accounts_are_not_somebody() {

@@ -65,7 +65,11 @@ except urllib.error.HTTPError as e:
                    'body': 'Signed update source for `moolux update`. Not a download for people: use the ISO.',
                    'target_commitish': 'main', 'prerelease': channel == 'testing'}).encode())
 upload = release['upload_url'].split('{')[0]
-for name in (os.environ['BUNDLE_NAME'], 'manifest', 'manifest.sig'):
+names = [os.environ['BUNDLE_NAME'], 'manifest', 'manifest.sig']
+delta = os.environ['BUNDLE_NAME'][:-len('.bundle')] + '.delta.bundle'
+if os.path.exists('build/release/' + delta):
+    names.insert(1, delta)
+for name in names:
     for old in release.get('assets', []):
         if old['name'] == name:
             call(old['url'], method='DELETE')

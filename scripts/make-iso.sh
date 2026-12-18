@@ -97,5 +97,45 @@ fi
 
 echo "}" >> "$STAGE/boot/grub/grub.cfg"
 
-grub-mkrescue -o "$ISO" "$STAGE" >/dev/null 2>&1 || { echo "grub-mkrescue failed" >&2; exit 1; }
+# Reproducible ISO (SOURCE_DATE_EPOCH, for example `git log -1 --format=%ct`). grub-mkrescue puts
+# the time it runs into the volume date, into the FAT volume serial of the EFI image, and into the
+# name of a file (.disk/TIME.uuid) that the boot images look for; so with SOURCE_DATE_EPOCH the
+# build runs with two small wrappers (a fixed volume date and serial) and, to freeze the clock
+# for the rest, under `faketime` (package faketime). Without faketime the ISO still builds, but
+# two builds differ in the few bytes where that time is written.
+FAKE=
+if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+    find "$STAGE" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+    WRAP="$(mktemp -d)"
+    trap 'rm -rf "$STAGE" "$WRAP"' EXIT
+    cat > "$WRAP/mformat" <<'SH'
+#!/bin/sh
+exec /usr/bin/mformat -N 4d6f6f4c "$@"
+SH
+    cat > "$WRAP/xorriso" <<'SH'
+#!/bin/sh
+d=$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M%S00)
+n=$#
+while [ $n -gt 0 ]; do
+    a="$1"; shift; n=$((n - 1))
+    case "$a" in --modification-date=*) a="--modification-date=$d" ;; esac
+    set -- "$@" "$a"
+done
+exec /usr/bin/xorriso "$@"
+SH
+    chmod +x "$WRAP/mformat" "$WRAP/xorriso"
+    export PATH="$WRAP:$PATH"
+    if command -v faketime >/dev/null 2>&1; then
+        FAKE="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%Y-%m-%d %H:%M:%S')"
+    else
+        echo "[iso] no faketime: the ISO will differ between builds in the bytes that hold grub-mkrescue's clock (install faketime for bit-for-bit)" >&2
+    fi
+fi
+if [ -n "$FAKE" ]; then
+    faketime -f "@$FAKE" grub-mkrescue --xorriso="$WRAP/xorriso" -o "$ISO" "$STAGE" >/dev/null 2>&1 || { echo "grub-mkrescue failed" >&2; exit 1; }
+elif [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+    grub-mkrescue --xorriso="$WRAP/xorriso" -o "$ISO" "$STAGE" >/dev/null 2>&1 || { echo "grub-mkrescue failed" >&2; exit 1; }
+else
+    grub-mkrescue -o "$ISO" "$STAGE" >/dev/null 2>&1 || { echo "grub-mkrescue failed" >&2; exit 1; }
+fi
 echo "[iso] Done: $ISO ($(du -h "$ISO" | cut -f1))"

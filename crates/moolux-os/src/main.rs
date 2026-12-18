@@ -19,6 +19,7 @@ mod gpt;
 mod crypt;
 mod curl;
 mod install;
+mod keyring;
 mod metrics;
 mod mtp;
 mod pkg;
@@ -111,6 +112,7 @@ fn main() {
         Some("share") => share::run(rest),
         Some("mtp") => mtp::run(rest),
         Some("metrics") => metrics::run(rest),
+        Some("keyring") => keyring::run(rest),
         Some("bench") => bench::run(rest),
         Some("doctor") => doctor::run(rest),
         Some("diag") => diag::run(rest),

@@ -4,7 +4,11 @@ name: Release
 # release: nothing is public until the owner reads it and presses Publish.
 # Signing needs the repository secret UPDATE_KEY (the PEM of the Ed25519 update key, the one
 # whose public half is in the images). Without it the bundle is not made and the release
-# says so. Nothing here has been run on GitHub yet: try it with a tag like v0.0.0-test first.
+# says so. Nothing here has been run on GitHub yet: try it with a tag like v0.9.0-beta.0 first
+# (a tag with a "-" suffix is a trial: it need not match VERSION and becomes a pre-release).
+# Before anything is attached the build must keep to the size budget (scripts/size-budget.sh)
+# and to the boot-time and idle-memory ceilings (tests/bench.py); the disk images are booted
+# from the disk alone by scripts/make-vm-image.py before they are converted.
 on:
   push:
     tags: ['v*']
@@ -21,9 +25,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y musl-tools cpio zstd grub-pc-bin grub-efi-amd64-bin xorriso mtools openssl qemu-system-x86 qemu-utils
           rustup target add x86_64-unknown-linux-musl
-      - name: The tag must be the version in VERSION
+      - name: The tag must be the version in VERSION (a trial tag with a suffix, such as v0.9.0-beta.0, is exempt)
         run: |
-          [ "${GITHUB_REF_NAME#v}" = "$(cat VERSION)" ] || { echo "::error::tag ${GITHUB_REF_NAME} but VERSION is $(cat VERSION)"; exit 1; }
+          case "${GITHUB_REF_NAME#v}" in
+            *-*) echo "PRERELEASE=--prerelease" >> "$GITHUB_ENV"; echo "::notice::trial tag ${GITHUB_REF_NAME}: a pre-release" ;;
+            *) [ "${GITHUB_REF_NAME#v}" = "$(cat VERSION)" ] || { echo "::error::tag ${GITHUB_REF_NAME} but VERSION is $(cat VERSION)"; exit 1; } ;;
+          esac
       - name: Update key
         env:
           UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
@@ -44,6 +51,14 @@ jobs:
           for flavor in virt lts; do for edition in cli gui; do
             KERNEL_FLAVOR=$flavor EDITION=$edition ./scripts/make-iso.sh
           done; done
+      - name: Size budget
+        run: sh scripts/size-budget.sh
+      - name: Boot time and idle memory (CLI and desktop)
+        # Generous: a runner is slower than a real machine, and may have no KVM.
+        run: |
+          sudo chmod 666 /dev/kvm || true
+          MAX_BOOT_S=60 MAX_USED_MIB=120 RUNS=3 python3 tests/bench.py
+          MAX_BOOT_S=120 MAX_USED_MIB=500 RUNS=1 python3 tests/bench.py lts-gui
       - name: Disk images (qcow2, vmdk)
         run: |
           sudo chmod 666 /dev/kvm || true
@@ -57,6 +72,8 @@ jobs:
           cp build/moolux-*.iso build/*.qcow2 build/*.vmdk dist/
           [ -f build/moolux-$(cat VERSION).bundle ] && cp build/moolux-$(cat VERSION).bundle dist/ || true
           cp kernel.lock dist/
+          # The bill of materials of the Rust workspace (CycloneDX), covered by SHA256SUMS and its signature.
+          python3 scripts/make-sbom.py > dist/sbom.cdx.json
           (cd dist && sha256sum * > SHA256SUMS)
           if [ "$SIGN" = 1 ]; then
             openssl pkeyutl -sign -rawin -inkey ~/.config/moolux/update.key -in dist/SHA256SUMS -out dist/SHA256SUMS.sig
@@ -75,5 +92,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --draft --title "MooLux ${GITHUB_REF_NAME#v}" \
+          gh release create "$GITHUB_REF_NAME" dist/* --draft $PRERELEASE --title "MooLux ${GITHUB_REF_NAME#v}" \
             --notes "Verify: sha256sum -c SHA256SUMS. SHA256SUMS.sig is an Ed25519 signature (openssl pkeyutl -verify -rawin -pubin -inkey update.pub.pem -in SHA256SUMS -sigfile SHA256SUMS.sig). kernel.lock lists the exact Alpine kernel and firmware packages (GPL source: see THIRD_PARTY_LICENSES.md)."

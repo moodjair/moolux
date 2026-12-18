@@ -98,6 +98,34 @@ fn found() -> Result<Vec<mdns::Found>, String> {
     mdns::browse_services(None, Duration::from_secs(3), SERVICES)
 }
 
+/// A scanner found on the network, for the Settings page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scanner {
+    pub name: String,
+    /// Where its eSCL service answers.
+    pub base: String,
+}
+
+/// The scanners that answered (about three seconds).
+pub fn discover() -> Result<Vec<Scanner>, String> {
+    Ok(found()?.iter().map(|f| Scanner { name: clean(&f.name), base: base(f) }).collect())
+}
+
+/// One page from the scanner at `base` into the new file `file` (`.pdf` or `.jpg`); the file is
+/// removed again if the scan fails. Returns the size.
+pub fn scan_to(base: &str, file: &str, gray: bool, dpi: u32) -> Result<usize, String> {
+    let s = settings(&[file.to_string(), "--dpi".into(), dpi.to_string()]).ok_or("the file must end in .pdf or .jpg, and dpi be 75, 150, 300 or 600")?;
+    let s = Settings { gray, ..s };
+    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(file).map_err(|e| format!("{}: {}", clean(file), e))?;
+    match scan(base, &s).and_then(|page| out.write_all(&page).map(|()| page.len()).map_err(|e| e.to_string())) {
+        Ok(n) => Ok(n),
+        Err(e) => {
+            let _ = std::fs::remove_file(file);
+            Err(e)
+        }
+    }
+}
+
 pub fn list() -> Result<(), String> {
     let all = found()?;
     if all.is_empty() {

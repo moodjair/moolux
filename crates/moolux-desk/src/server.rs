@@ -879,7 +879,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
     };
     // Typed at the console, it is the console's root. At boot, ask who is there, unless
     // there is only an open root account.
-    let alone = moolux_users::accounts().len() == 1 && !moolux_users::has_password("root");
+    let alone = moolux_users::root_is_open() && moolux_users::accounts().len() == 1;
     if !boot || alone {
         if let Some(root) = moolux_users::lookup("root") {
             state.log_in(root);
@@ -1109,7 +1109,9 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         let scene = state.scene_key();
         if scene != state.scene {
             state.scene = scene;
-            state.fade = output.is_on().then(|| (back.clone(), Instant::now()));
+            // Windows opening or put away, another workspace, a menu or popup: the screen
+            // fades into the new picture, unless the user switched animations off.
+            state.fade = (output.is_on() && state.animations_on()).then(|| (back.clone(), Instant::now()));
             state.dirty = true;
         }
         state.record_tick(&back);
@@ -1131,8 +1133,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
                 if done >= 1.0 || old.len() != back.len() {
                     state.fade = None;
                 } else {
-                    // Quick at first, settling at the end.
-                    let a = (255.0 * (1.0 - (1.0 - done) * (1.0 - done))) as u32;
+                    // Quick at first, settling at the end (as the menu does).
+                    let a = menu::crossfade_alpha(done);
                     for (now, before) in back.iter_mut().zip(old).filter(|(now, before)| **now != **before) {
                         *now = crate::canvas::mix(*before, *now, a);
                     }
