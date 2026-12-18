@@ -126,7 +126,7 @@
     - Perkaya `Kind` & ikon tipe file di `files.rs` agar membedakan warna/lencana untuk **PDF** (merah), **Video**, **Audio**, **Code/Script**, **Spreadsheet/Document**, dan **Executable/AppImage**.
   - *Verify:* `cargo test -p moolux-ui -p moolux-desk --target x86_64-unknown-linux-musl` dan uji visual di NUC.
 
-- [ ] **[Q-88] Paritas Ergonomi Window Manager, Notifikasi & Manajemen Daya Ala MooLux 6.0 (`moolux-desk`, `moolux-os`)**
+- [~] **[Q-88] Paritas Ergonomi Window Manager, Notifikasi & Manajemen Daya Ala MooLux 6.0 (`moolux-desk`, `moolux-os`)**
   - *(Assigned 2026-12-18 — hasil analisa Cinnamon/Muffin di NUC `djairx`)*
   - **Window Manager (`server/touch.rs`, `server/events.rs`, `server/switcher.rs`, `server/windows.rs`):**
     - Perlebar zona tangkap *resize* tepi/sudut jendela untuk mouse menjadi `10 px` (`draggable-border-width = 10`).

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use super::State;
 
 /// The level that counts as nearly empty; the warning level is a setting above it.
-pub const CRITICAL: u32 = 5;
+pub const CRITICAL: u32 = 4;
 /// How long a nearly empty battery is given to be plugged in before the action is taken.
 const GRACE: Duration = Duration::from_secs(30);
 /// How far the level must rise again before a warning can come a second time.
@@ -61,7 +61,7 @@ pub fn idle_due(on_battery: bool, idle: Duration, minutes: u64, done: bool) -> b
 
 /// The warning level from the setting, within what makes sense.
 pub fn low_level(text: &str) -> u32 {
-    text.trim().parse::<u32>().ok().filter(|v| (CRITICAL + 1..=50).contains(v)).unwrap_or(15)
+    text.trim().parse::<u32>().ok().filter(|v| (CRITICAL + 1..=50).contains(v)).unwrap_or(10)
 }
 
 impl State {
@@ -120,7 +120,7 @@ mod tests {
         assert_eq!(step(&mut m, 40, false, 15), None);
         assert_eq!(step(&mut m, 15, false, 15), Some(Event::Low(15)));
         assert_eq!(step(&mut m, 14, false, 15), None);
-        assert_eq!(step(&mut m, 5, false, 15), Some(Event::Critical(5)));
+        assert_eq!(step(&mut m, 4, false, 15), Some(Event::Critical(4)));
         assert_eq!(step(&mut m, 4, false, 15), None);
         // Plugged in: the next discharge warns again.
         assert_eq!(step(&mut m, 4, true, 15), None);
@@ -164,10 +164,10 @@ mod tests {
 
     #[test]
     fn the_warning_level_is_kept_sensible() {
-        assert_eq!(low_level(""), 15);
+        assert_eq!(low_level(""), 10);
         assert_eq!(low_level("20"), 20);
-        assert_eq!(low_level("2"), 15);
-        assert_eq!(low_level("90"), 15);
-        assert_eq!(low_level("x"), 15);
+        assert_eq!(low_level("2"), 10);
+        assert_eq!(low_level("90"), 10);
+        assert_eq!(low_level("x"), 10);
     }
 }

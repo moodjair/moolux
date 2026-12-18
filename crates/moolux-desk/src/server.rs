@@ -1021,8 +1021,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
                 }
             }
         }
-        if state.notes.iter().any(|(_, t)| t.elapsed().as_secs() >= 5) {
-            state.notes.retain(|(_, t)| t.elapsed().as_secs() < 5);
+        if state.notes.iter().any(|(_, t)| t.elapsed().as_secs() >= 4) {
+            state.notes.retain(|(_, t)| t.elapsed().as_secs() < 4);
             state.dirty = true;
         }
         if state.osd.is_some_and(|(_, t)| t.elapsed() >= OSD_TIME) {

@@ -12,7 +12,7 @@ pub const LEFT: u8 = 4;
 pub const RIGHT: u8 = 8;
 
 /// How far from the border an edge can be taken, for a mouse and for a finger.
-pub const BAND: i32 = 8;
+pub const BAND: i32 = 10;
 pub const TOUCH_BAND: i32 = 16;
 /// The bottom corners reach this far into the window, as the old corner grip did.
 const CORNER: i32 = 14;
@@ -256,8 +256,8 @@ mod tests {
 
     #[test]
     fn a_finger_gets_a_wider_band() {
-        assert_eq!(edge_at(88, 250, F, BAND), 0);
-        assert_eq!(edge_at(88, 250, F, TOUCH_BAND), LEFT);
+        assert_eq!(edge_at(85, 250, F, BAND), 0);
+        assert_eq!(edge_at(85, 250, F, TOUCH_BAND), LEFT);
         assert_eq!(edge_at(106, 250, F, BAND), 0);
         assert_eq!(edge_at(106, 250, F, TOUCH_BAND), LEFT);
         assert_eq!(edge_at(300, 412, F, TOUCH_BAND), BOTTOM);

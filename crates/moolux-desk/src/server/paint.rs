@@ -493,11 +493,18 @@ impl State {
         for (i, (text, _)) in self.notes.iter().enumerate() {
             let width = crate::canvas::text_width(&text) + 40;
             let r = ui::Rect { x: self.screen.0 - width - 12, y: self.top_inset() + 12 + i as i32 * 44, w: width, h: 36 };
-            c.shadow(r.x, r.y, r.w, r.h, 8);
+            let hovered = r.has(self.pointer.0, self.pointer.1);
+            let before = hovered.then(|| c.copy_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2));
+            if !hovered {
+                c.shadow(r.x, r.y, r.w, r.h, 8);
+            }
             c.round(r.x - 1, r.y - 1, r.w + 2, r.h + 2, 7, ui::BORDER);
             c.round(r.x, r.y, r.w, r.h, 6, 0x2f2f2f);
             c.circle(r.x + 15, r.y + r.h / 2, 5, ui::ACCENT);
             c.text(r.x + 28, r.y + 10, text, 0xdadada);
+            if let Some(bg) = before {
+                c.fade_rect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, &bg, 102);
+            }
         }
     }
 

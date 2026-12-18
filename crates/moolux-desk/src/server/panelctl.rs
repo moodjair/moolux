@@ -368,7 +368,7 @@ impl State {
             // Being looked at already: nothing unread.
             self.history.seen();
         }
-        if !self.history.quiet && !self.screen_locked {
+        if !self.history.quiet && !self.screen_locked && self.fullscreen().is_none() {
             self.flash(text);
         }
         self.dirty = true;
