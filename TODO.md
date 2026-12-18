@@ -381,7 +381,7 @@
   - Add right-click context menu on Classic Taskbar items (both pinned quick-launch icons and running app buttons) with **Pin to Taskbar** / **Unpin**, **Move Left** / **Move Right** (reorder shortcuts), and **Close**, persisting pinned shortcuts in `~/.desk.conf` (`pinned=...`).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [~] **[Q-68] Hardware GPU Acceleration for ArtCraft / PDFCraft & Debian Add-ons (`moolux-desk`)**
+- [x] **[Q-68] Hardware GPU Acceleration for ArtCraft / PDFCraft & Debian Add-ons (`moolux-desk`)**
   - **2026-12-17 (Claude):** program add-on diberi akses renderD128; perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
   - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
   - `crates/moolux-desk/src/apps.rs` (`run()`): unlike `chromium.rs`, `apps.rs` does not grant `/dev/dri/renderD128` ownership/permissions to the session user (causing Mesa EGL/OpenGL in ArtCraft/PDFCraft to fail GPU access and fall back to slow CPU `llvmpipe` rendering).
@@ -389,6 +389,7 @@
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (and measure PDFCraft smoothness/CPU on NUC).
 
   - 2026-12-18: diuji di NUC sebagai user guest: izin sudah benar (`renderD128` milik user itu, mode 0660) tetapi ArtCraft tetap memakai llvmpipe, karena `desk` hanya mengumumkan `linux-dmabuf` v3 tanpa umpan balik perangkat, jadi Mesa tidak tahu render node mana. Perbaikan: `linux-dmabuf` v4 dengan `main_device`, tabel format dan tranche (`server/dmabuf.rs`).
+  - 2026-12-18: terbukti di NUC (guest): ArtCraft membuka `renderD128`, memuat driver `iris`, tanpa peringatan software rasterizer.
 - [~] **[Q-69] Native Wayland `wl_touch` Protocol & Stylus Drawing Fix (`moolux-desk`)**
   - **2026-12-17 (Claude):** wl_touch satu jari untuk program yang memintanya (mis. Chromium), stylus tidak lagi jadi geser; perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
   - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
