@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-72]` → `[Q-87]`), respecting `[~]` items awaiting NUC hardware checks, then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-72]` → `[Q-90]`), respecting `[~]` items awaiting NUC hardware checks, then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -114,6 +114,40 @@
     - Perkaya `Kind` & ikon tipe file di `files.rs` agar membedakan warna/lencana untuk **PDF** (merah), **Video**, **Audio**, **Code/Script**, **Spreadsheet/Document**, dan **Executable/AppImage**.
   - *Verify:* `cargo test -p moolux-ui -p moolux-desk --target x86_64-unknown-linux-musl` dan uji visual di NUC.
 
+- [ ] **[Q-88] Paritas Ergonomi Window Manager, Notifikasi & Manajemen Daya Ala MooLux 6.0 (`moolux-desk`, `moolux-os`)**
+  - *(Assigned 2026-12-18 — hasil analisa Cinnamon/Muffin di NUC `djairx`)*
+  - **Window Manager (`server/touch.rs`, `server/events.rs`, `server/switcher.rs`, `server/windows.rs`):**
+    - Perlebar zona tangkap *resize* tepi/sudut jendela untuk mouse menjadi `10 px` (`draggable-border-width = 10`).
+    - Tambahkan shortcut standar 6.0: **`Alt+~`** (`Alt+Above_Tab`) untuk berpindah antar jendela dalam aplikasi yang sama, **`Alt+Space`** untuk menu jendela (*Minimize, Maximize, Move, Resize, Always on Top, Close*), **`Alt+F2`** untuk dialog *Run command*, *middle-click* titlebar untuk `lower`, *right-click* titlebar untuk menu jendela, serta **`Alt + Right-Drag`** untuk *resize* dari mana saja di dalam jendela.
+    - Tingkatkan overlay **`Alt+Tab`** ke gaya `icons+thumbnails` (jeda `100 ms`).
+  - **Notifikasi (`server/paint.rs`, `server/history.rs`):**
+    - Buat banner notifikasi memudar transparan (~40% opacity) saat kursor melintas di atasnya (`fade-on-mouseover`), durasi default `4 detik`, dan sembunyikan otomatis saat ada jendela *fullscreen* (`fullscreen-notifications = false`).
+  - **Manajemen Daya Laptop/Monitor (`server/battery.rs`, `server/events.rs`):**
+    - Terapkan *clamshell mode*: menutup lid laptop **tidak** menidurkan sistem saat monitor eksternal tersambung (`lid-close-suspend-with-external-monitor = false`).
+    - Redupkan layar otomatis ke `30%` setelah `90 detik` idle **khanya saat memakai baterai** (`idle-dim-battery = true`, `idle-dim-ac = false`), kunci layar saat suspend (`lock-on-suspend = true`), dan ambang baterai rendah/kritis `10%` / `4%`.
+  - *Verify:* `cargo test -p moolux-desk -p moolux-os --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-89] Persistent Shell History (`~/.sh_history`), Subpixel Font Rendering, Terminal 10k & Layanan Sesi Harian (`moolux-sh`, `moolux-ui`, `moolux-desk`, `moolux-svc`)**
+  - *(Assigned 2026-12-18 — bug laporan user: history terminal kosong saat buka jendela/tab baru + paritas MooLux 6.0)*
+  - **Perbaikan Persistent Shell History (`crates/moolux-sh/src/main.rs`, `line_edit.rs`):**
+    - Saat ini `sh.history` hanya disimpan di memori (maks 100 baris) sehingga saat Terminal atau tab baru dibuka lalu menekan panah atas, history selalu kosong.
+    - Muat history dari `$HOME/.sh_history` (atau `$HISTFILE`, fallback `/root/.sh_history`) saat `interactive()` mulai, naikkan batas dari `100` ke **`1000` baris** (`HISTSIZE=1000`, `HISTFILESIZE=2000`), simpan/append otomatis setiap perintah baru (hormati aturan `ignoreboth`: abaikan duplikat berurutan dan baris yang diawali spasi agar password tidak tersimpan, izin file `0600`), tambahkan **`Ctrl+R`** *reverse-i-search*, serta alias bawaan nyaman (`ll='ls -alF'`, `la='ls -A'`, `l='ls -CF'`).
+  - **Terminal & Render Font (`crates/moolux-desk/src/term.rs`, `grid.rs`, `crates/moolux-ui/src/canvas.rs`):**
+    - Naikkan *scrollback* default `desk term` menjadi **`10.000` baris** dan gunakan palet warna GNOME modern yang kontras.
+    - Tambahkan dukungan *subpixel RGB antialiasing* + *slight hinting* pada rasterizer TTF di `moolux-ui/src/canvas.rs` agar teks `Sans 9` / `Monospace 11–12` setajam MooLux 6.0 di layar 1080p.
+  - **Layanan Sesi (`moolux-desk/src/session.rs`, `moolux-svc`, `moolux-bt`):**
+    - Sediakan `ssh-agent` otomatis per sesi (`SSH_AUTH_SOCK`) terhubung dengan login/keyring (`[Q-78]`), supervisor layanan latar per-user dengan *auto-restart* (setara `systemctl --user` untuk tunnel/proxy seperti `gpu-socks-proxy`), serta dukungan tombol media headset Bluetooth (AVRCP/MPRIS).
+  - *Verify:* `cargo test -p moolux-sh -p moolux-ui -p moolux-desk --target x86_64-unknown-linux-musl` dan tes manual buka Terminal → jalankan perintah → tutup & buka lagi → tekan panah atas muncul perintah sebelumnya.
+
+- [ ] **[Q-90] Browse Isi Arsip di `desk files`, Custom URL Scheme (`xdg-open`) & Katalog Add-on Obsidian/Zed/Dev Tools (`moolux-desk`, `moolux-sh`)**
+  - *(Assigned 2026-12-18 — paritas aplikasi harian & workflow MooLux 6.0 di NUC)*
+  - **Intip Isi Arsip (`crates/moolux-desk/src/files.rs`):** Klik ganda file `.zip` / `.tar.gz` membuka tampilan daftar isi arsip (ala `file-roller`) agar pengguna bisa melihat dan mengekstrak file tertentu saja tanpa mengekstrak seluruh arsip.
+  - **Default MIME & URL Scheme Handler (`crates/moolux-desk/src/apps.rs`, `crates/moolux-sh/src/applets/xdg_open.rs`):**
+    - Dukung penuh `~/.config/mimeapps.list` (termasuk default untuk `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.md` ke PDFCraft/WordCraft/DeckCraft/GridCraft/Obsidian) dan penerusan skema URL kustom (`x-scheme-handler/*` seperti `antigravity://`, `claude-cli://`, `vscode://`) dari Chrome kembali ke aplikasi desktop agar callback OAuth berjalan mulus.
+  - **Katalog Add-on (`crates/moolux-desk/src/apps.rs`, `store.rs`):**
+    - Tambahkan **Obsidian** dan **Zed** ke katalog Software Store, serta tampilkan integrasi cepat **`moolux dev`** (termasuk opsi `uv`, `cloudflared`, `opencode` melengkapi `python3`/`git`/`node`/`claude`/`agy`) di Software Store.
+  - *Verify:* `cargo test -p moolux-desk -p moolux-sh --target x86_64-unknown-linux-musl`.
+
 ### Menunggu Verifikasi Langsung di NUC (`[~]` — Kode Sudah Ada, Jangan Dikerjakan Ulang Sebelum Tes NUC)
 
 - [ ] NUC checks (the NUC is reachable again since 2026-12-17, login as root has no password; browser items still need a hosted Chromium bundle) (wizard browser button, Wi-Fi form in English, RAM and boot time with the desktop).
@@ -168,7 +202,7 @@
 
 ## Deferred Queue (Post-Beta — Tidak Dikerjakan Sebelum Prioritas Utama Selesai)
 
-> Item di bawah sengaja dipisah dari `Active Queue for Claude` agar `claude-watch.sh` fokus pada prioritas rilis & rekomendasi utama (`[Q-72]`–`[Q-87]`) terlebih dahulu.
+> Item di bawah sengaja dipisah dari `Active Queue for Claude` agar `claude-watch.sh` fokus pada prioritas rilis & rekomendasi utama (`[Q-72]`–`[Q-90]`) terlebih dahulu.
 
 - [~] **[REC-01] Slim Initramfs + SquashFS/EROFS Read-Only di Media Boot** *(sistem terinstal sudah memindahkan driver ke disk lewat `drivers.rs`, RAM 391→310 MiB; ubah format bundel hanya jika dibutuhkan pasca-beta)*.
 - [ ] **[REC-23] Akselerasi SIMD Manual (`SSE2`/`AVX2`) di `canvas.rs`** *(ditunda — pasca `REC-22`, blend 1080p hanya 1,3 ms & shadow 0,24 ms; ukur ulang di hardware lemah dulu)*.
@@ -515,7 +549,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 
 ## Indeks Status Rekomendasi Strategis (`[REC-01]`–`[REC-31]`)
 
-> Seluruh rekomendasi yang belum selesai telah dipromosikan menjadi tiket eksekusi `[Q-72]`–`[Q-87]` di **Active Queue for Claude** di atas (atau masuk **Deferred Queue** di bawah), sehingga tidak ada duplikasi antrean.
+> Seluruh rekomendasi yang belum selesai telah dipromosikan menjadi tiket eksekusi `[Q-72]`–`[Q-90]` di **Active Queue for Claude** di atas (atau masuk **Deferred Queue** di bawah), sehingga tidak ada duplikasi antrean.
 
 | ID | Ringkasan | Status | Lokasi / Referensi |
 |---|---|---|---|
