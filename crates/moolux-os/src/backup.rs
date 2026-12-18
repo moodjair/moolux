@@ -123,15 +123,21 @@ fn write_to(root: &Path, out: &Path, passphrase: Option<&str>) -> io::Result<u64
         Some(p) => Sink::Encrypted(crypt::Encrypt::new(BufWriter::new(file), p)?),
         None => Sink::Plain(BufWriter::new(file)),
     };
-    let mut tar = tar::Builder::new(GzEncoder::new(sink, Compression::fast()));
+    let (gz, count) = tar_kept(root, GzEncoder::new(sink, Compression::fast()), &skip)?;
+    gz.finish()?.finish()?;
+    fs::rename(&part, out)?;
+    Ok(count)
+}
+
+/// Everything that is kept, as a tar stream into `out`; the writer comes back for finishing.
+pub(crate) fn tar_kept<W: io::Write>(root: &Path, out: W, skip: &[(u64, u64)]) -> io::Result<(W, u64)> {
+    let mut tar = tar::Builder::new(out);
     tar.follow_symlinks(false);
     let mut count = 0;
     for path in KEPT {
-        add(&mut tar, root, Path::new(path), &skip, &mut count)?;
+        add(&mut tar, root, Path::new(path), skip, &mut count)?;
     }
-    tar.into_inner()?.finish()?.finish()?;
-    fs::rename(&part, out)?;
-    Ok(count)
+    Ok((tar.into_inner()?, count))
 }
 
 /// No part of the way to `path` below `root` may be a link: it could lead anywhere.
@@ -146,7 +152,12 @@ fn through_link(root: &Path, relative: &Path) -> bool {
 
 /// Read all of a backup, to the checksum at its end, without writing anything.
 pub(crate) fn check_backup(from: impl Read) -> io::Result<()> {
-    let mut archive = tar::Archive::new(GzDecoder::new(BufReader::new(from)));
+    check_tar(GzDecoder::new(BufReader::new(from)))
+}
+
+/// The same for a tar stream that is not compressed (what the chunk store keeps).
+pub(crate) fn check_tar(from: impl Read) -> io::Result<()> {
+    let mut archive = tar::Archive::new(from);
     for entry in archive.entries()? {
         let mut entry = entry?;
         entry.path()?;
@@ -162,18 +173,21 @@ pub(crate) fn check_backup(from: impl Read) -> io::Result<()> {
 }
 
 pub(crate) fn read_backup(root: &Path, from: &Path) -> io::Result<u64> {
-    read_with(root, &|| Ok(Box::new(fs::File::open(from)?)))
+    read_with(root, &|| Ok(Box::new(fs::File::open(from)?)), true)
 }
 
 /// An encrypted backup; a wrong passphrase changes nothing.
 pub(crate) fn read_encrypted(root: &Path, from: &Path, passphrase: &str) -> io::Result<u64> {
-    read_with(root, &|| Ok(Box::new(crypt::Decrypt::new(BufReader::new(fs::File::open(from)?), passphrase)?)))
+    read_with(root, &|| Ok(Box::new(crypt::Decrypt::new(BufReader::new(fs::File::open(from)?), passphrase)?)), true)
 }
 
-fn read_with(root: &Path, open: &dyn Fn() -> io::Result<Box<dyn Read>>) -> io::Result<u64> {
+/// `open` gives the backup from its start each time; `gz`: it is compressed (a tar.gz) as
+/// opposed to a plain tar stream.
+pub(crate) fn read_with<'a>(root: &Path, open: &dyn Fn() -> io::Result<Box<dyn Read + 'a>>, gz: bool) -> io::Result<u64> {
+    let tar_of = |r: Box<dyn Read + 'a>| -> Box<dyn Read + 'a> { if gz { Box::new(GzDecoder::new(BufReader::new(r))) } else { r } };
     // Nothing is touched until the whole backup has been read once.
-    check_backup(open()?).map_err(|e| io::Error::new(e.kind(), format!("the backup is damaged, nothing was changed: {}", e)))?;
-    let mut archive = tar::Archive::new(GzDecoder::new(BufReader::new(open()?)));
+    check_tar(tar_of(open()?)).map_err(|e| io::Error::new(e.kind(), format!("the backup is damaged, nothing was changed: {}", e)))?;
+    let mut archive = tar::Archive::new(tar_of(open()?));
     let mut count = 0;
     for entry in archive.entries()? {
         let mut entry = entry?;
@@ -221,6 +235,13 @@ fn machine_key() -> Option<String> {
 }
 
 pub fn backup(args: &[String]) -> Result<(), String> {
+    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str);
+    if let Some(place) = flag("--list") {
+        return crate::chunkstore::command_list(place);
+    }
+    if let Some(place) = flag("--store") {
+        return crate::chunkstore::command_backup(place, flag("--name"));
+    }
     let [out] = args else { return Err("usage: moolux backup FILE_OR_URL".into()) };
     if out.starts_with("http://") || out.starts_with("https://") {
         let key = machine_key()
@@ -256,6 +277,11 @@ pub fn backup(args: &[String]) -> Result<(), String> {
 }
 
 pub fn restore(args: &[String]) -> Result<(), String> {
+    if let Some(i) = args.iter().position(|a| a == "--store") {
+        let place = args.get(i + 1).ok_or("usage: moolux restore --store FOLDER_OR_URL [--name SNAPSHOT] [--passphrase-stdin]")?;
+        let name = args.iter().position(|a| a == "--name").and_then(|i| args.get(i + 1)).map(String::as_str);
+        return crate::chunkstore::command_restore(place, name, args.iter().any(|a| a == "--passphrase-stdin"));
+    }
     let from = args.iter().find(|a| !a.starts_with("--")).ok_or("usage: moolux restore FILE_OR_URL [--passphrase-stdin]")?;
     let mut temp_dl = None;
     let local_from: &str = if from.starts_with("http://") || from.starts_with("https://") {
