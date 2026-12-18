@@ -160,6 +160,31 @@ impl State {
         (self.menu && ms < MENU_FADE_MS).then(|| (ease_out(ms as f32 / MENU_FADE_MS as f32) * 255.0) as u32)
     }
 
+    /// Called every round: a popup of another kind than before starts to fade in (it is the
+    /// same popup when only its contents change, such as the volume being moved).
+    pub(super) fn note_popup(&mut self) {
+        let kind = self.popup.as_ref().map(std::mem::discriminant);
+        if kind == self.popup_kind {
+            return;
+        }
+        self.popup_kind = kind;
+        self.popup_since = None;
+        if kind.is_some() {
+            let home = self.session.as_ref().map(|s| s.user.home.clone());
+            self.popup_since = (super::setting(home.as_deref(), "animations=").as_deref().map(str::trim) != Some("off")).then(std::time::Instant::now);
+        }
+    }
+
+    /// How much of the popup shows while it fades in (0 to 255).
+    pub(super) fn popup_alpha(&self) -> Option<u32> {
+        let ms = self.popup_since?.elapsed().as_millis();
+        (self.popup.is_some() && ms < MENU_FADE_MS).then(|| (ease_out(ms as f32 / MENU_FADE_MS as f32) * 255.0) as u32)
+    }
+
+    pub(super) fn popup_fading(&self) -> bool {
+        self.popup_alpha().is_some()
+    }
+
     pub(super) fn menu_fading(&self) -> bool {
         self.menu_alpha().is_some()
     }

@@ -333,6 +333,9 @@ struct State {
     sliding: bool,
     /// When the start menu opened, while it fades in (none with `animations=off`).
     menu_since: Option<Instant>,
+    /// Which kind of popup is open, and since when: a new one fades in like the menu.
+    popup_kind: Option<std::mem::Discriminant<Popup>>,
+    popup_since: Option<Instant>,
     slid: Instant,
     /// The screen is locked: the greeter is shown over a session that goes on.
     screen_locked: bool,
@@ -527,7 +530,7 @@ impl State {
         let wait = if self.fade.is_some() { wait.min(16) } else if self.starting.is_some() { wait.min(120) } else { wait };
         let wait = if self.recording.is_some() { wait.min(100) } else { wait };
         let wait = self.resize_wait().map_or(wait, |t| t.min(wait));
-        let wait = if self.menu_fading() { wait.min(16) } else { wait };
+        let wait = if self.menu_fading() || self.popup_fading() { wait.min(16) } else { wait };
         let wait = if self.frames_due { wait.min(FRAME.saturating_sub(self.framed.elapsed()).as_millis() as i32 + 1) } else { wait };
         let wait = match self.osd {
             Some((_, since)) => wait.min(OSD_TIME.saturating_sub(since.elapsed()).as_millis() as i32 + 10),
@@ -843,6 +846,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         blink: Instant::now(),
         sliding: false,
         menu_since: None,
+        popup_kind: None,
+        popup_since: None,
         slid: Instant::now(),
         screen_locked: false,
         last_input: Instant::now(),
@@ -1101,7 +1106,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             state.dirty = true;
         }
         state.record_tick(&back);
-        state.dirty |= state.fade.is_some() || state.starting.is_some() || state.menu_fading();
+        state.note_popup();
+        state.dirty |= state.fade.is_some() || state.starting.is_some() || state.menu_fading() || state.popup_fading();
         let drew = state.dirty;
         if state.dirty {
             state.dirty = false;
