@@ -620,7 +620,7 @@ impl State {
             let w0 = &self.windows[i];
             // No edge given: the bottom right corner, as before.
             let edges = if edges == 0 { super::touch::RIGHT | super::touch::BOTTOM } else { edges };
-            self.resize = Some(super::Resize { surface: s, edges, from: (x, y), start: (w0.x, w0.y, w, h), asked: (w, h) });
+            self.resize = Some(super::Resize { surface: s, edges, from: (x, y), start: (w0.x, w0.y, w, h), asked: (w, h), sent: (w, h), sent_at: std::time::Instant::now() });
         } else {
             let w = &self.windows[i];
             self.drag = Some((s, x - w.x, y - w.y));

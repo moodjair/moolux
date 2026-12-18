@@ -14,6 +14,7 @@ use crate::disk;
 use crate::metrics;
 use crate::ntp;
 use crate::schedule;
+use crate::thermal;
 use crate::service::{self, Restart, Service, LOG_DIR, RUN_DIR};
 
 /// Service logs are kept to this size, with one older copy (NAME.log.1).
@@ -350,6 +351,7 @@ pub fn run() -> Result<(), String> {
     thread::spawn(ntp::keep_synchronised);
     thread::spawn(metrics::serve);
     thread::spawn(disk::watch);
+    thread::spawn(thermal::watch);
 
     let mut entries: HashMap<String, Entry> = HashMap::new();
     let (mut offset, mut offset_read) = (schedule::zone_offset(), Instant::now());

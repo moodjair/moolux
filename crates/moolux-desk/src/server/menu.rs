@@ -146,10 +146,56 @@ fn entries(home: &str) -> Vec<Entry> {
 impl State {
     pub(super) fn open_menu(&mut self) {
         self.menu = true;
+        let home = self.session.as_ref().map(|s| s.user.home.clone());
+        self.menu_since = (super::setting(home.as_deref(), "animations=").as_deref().map(str::trim) != Some("off")).then(std::time::Instant::now);
         self.search.clear();
         let home = self.session.as_ref().map_or_else(String::new, |s| s.user.home.clone());
         self.start_menu = Menu { entries: entries(&home), group: ALL_GROUP, chosen: 0, page: 0, input: Default::default() };
         ui::caret_show();
+    }
+
+    /// How much of the menu shows while it fades in (0 to 255): none of the time once it is open.
+    pub(super) fn menu_alpha(&self) -> Option<u32> {
+        let ms = self.menu_since?.elapsed().as_millis();
+        (self.menu && ms < MENU_FADE_MS).then(|| (ease_out(ms as f32 / MENU_FADE_MS as f32) * 255.0) as u32)
+    }
+
+    /// Called every round: a popup of another kind than before starts to fade in (it is the
+    /// same popup when only its contents change, such as the volume being moved).
+    pub(super) fn note_popup(&mut self) {
+        let kind = self.popup.as_ref().map(std::mem::discriminant);
+        if kind == self.popup_kind {
+            return;
+        }
+        self.popup_kind = kind;
+        self.popup_since = None;
+        if kind.is_some() {
+            let home = self.session.as_ref().map(|s| s.user.home.clone());
+            self.popup_since = (super::setting(home.as_deref(), "animations=").as_deref().map(str::trim) != Some("off")).then(std::time::Instant::now);
+        }
+    }
+
+    /// How much of the popup shows while it fades in (0 to 255).
+    pub(super) fn popup_alpha(&self) -> Option<u32> {
+        let ms = self.popup_since?.elapsed().as_millis();
+        (self.popup.is_some() && ms < MENU_FADE_MS).then(|| (ease_out(ms as f32 / MENU_FADE_MS as f32) * 255.0) as u32)
+    }
+
+    pub(super) fn popup_fading(&self) -> bool {
+        self.popup_alpha().is_some()
+    }
+
+    pub(super) fn menu_fading(&self) -> bool {
+        self.menu_alpha().is_some()
+    }
+
+    /// What the menu covers, shadow included.
+    pub(super) fn menu_area(&self) -> ui::Rect {
+        if self.is_modern() {
+            return ui::Rect { x: 0, y: 0, w: self.screen.0, h: self.screen.1 };
+        }
+        let top = self.menu_layout().top - HEAD - 16;
+        ui::Rect { x: 0, y: top, w: MENU_W + 16, h: self.screen.1 - PANEL_H + 8 - top }
     }
 
     fn menu_layout(&self) -> Layout {
@@ -558,6 +604,15 @@ impl Grid {
     }
 }
 
+/// How long the menu takes to appear.
+const MENU_FADE_MS: u128 = 140;
+
+/// A curve that starts fast and settles gently: 0 to 1.
+pub(super) fn ease_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
 fn grid(screen: (i32, i32), count: usize) -> Grid {
     let cols = ((screen.0 - 40) / CELL.0).clamp(1, 7) as usize;
     let rows = ((screen.1 - PANEL_H - GRID_Y - 30) / CELL.1).max(1) as usize;
@@ -572,6 +627,14 @@ fn search_field(screen: (i32, i32)) -> ui::Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_eases_out() {
+        assert_eq!((ease_out(0.0), ease_out(1.0), ease_out(2.0)), (0.0, 1.0, 1.0));
+        // Fast at the start, slow at the end, never going back.
+        assert!(ease_out(0.25) > 0.5 && ease_out(0.9) - ease_out(0.8) < ease_out(0.2) - ease_out(0.1));
+        assert!((0..100).all(|i| ease_out((i + 1) as f32 / 100.0) >= ease_out(i as f32 / 100.0)));
+    }
 
     #[test]
     fn menu_words_name_menu_entries() {

@@ -1,4 +1,4 @@
-//! Wayland `zwp_linux_dmabuf_v1` (v3) support for hardware-accelerated clients.
+//! Wayland `zwp_linux_dmabuf_v1` (v3, v4 with a graphics card) support for hardware-accelerated clients.
 //!
 //! Advertises `DRM_FORMAT_ARGB8888` and `DRM_FORMAT_XRGB8888` with `DRM_FORMAT_MOD_LINEAR`
 //! so GPU-rendered clients (Chrome/Chromium, Electron, Firefox) can offload rasterization
@@ -9,6 +9,7 @@ use std::sync::Mutex;
 
 use wayland_protocols::wp::linux_dmabuf::zv1::server::{
     zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
+    zwp_linux_dmabuf_feedback_v1::{self, ZwpLinuxDmabufFeedbackV1},
     zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
 };
 use wayland_server::{
@@ -129,8 +130,62 @@ impl DmabufBuffer {
     }
 }
 
+/// The graphics card's render node, as a device number: what clients are told to draw on.
+/// Without one (a virtual machine without a GPU) there is nothing to point to.
+pub fn render_device() -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let mut nodes: Vec<_> = std::fs::read_dir("/dev/dri").ok()?.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("renderD")).collect();
+    nodes.sort_by_key(|e| e.file_name());
+    nodes.first().and_then(|e| e.metadata().ok()).map(|m| m.rdev())
+}
+
+/// The (format, modifier) pairs of the feedback table: 16 bytes each, as the protocol says.
+fn format_table() -> Vec<u8> {
+    let mut out = Vec::new();
+    for fmt in [DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888] {
+        out.extend_from_slice(&fmt.to_ne_bytes());
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&DRM_FORMAT_MOD_LINEAR.to_ne_bytes());
+    }
+    out
+}
+
+fn table_file(table: &[u8]) -> Option<OwnedFd> {
+    use std::io::Write;
+    use std::os::fd::FromRawFd;
+    // SAFETY: a plain syscall; the descriptor it returns is owned from here on.
+    let fd = unsafe { libc::memfd_create(c"moolux-dmabuf-formats".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return None;
+    }
+    // SAFETY: `fd` is a new, valid descriptor that nobody else holds.
+    let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+    file.write_all(table).ok()?;
+    Some(file.into())
+}
+
+/// Mesa (and Chromium) learn from this which card to draw on; without it they fall back to
+/// drawing with the processor.
+fn send_feedback(feedback: &ZwpLinuxDmabufFeedbackV1) {
+    let (Some(device), table) = (render_device(), format_table()) else { return };
+    let Some(file) = table_file(&table) else { return };
+    let device = device.to_ne_bytes().to_vec();
+    feedback.format_table(std::os::fd::AsFd::as_fd(&file), table.len() as u32);
+    feedback.main_device(device.clone());
+    feedback.tranche_target_device(device);
+    feedback.tranche_flags(zwp_linux_dmabuf_feedback_v1::TrancheFlags::empty());
+    feedback.tranche_formats([0u16, 1u16].iter().flat_map(|i| i.to_ne_bytes()).collect());
+    feedback.tranche_done();
+    feedback.done();
+}
+
 pub fn globals(dh: &DisplayHandle) {
-    dh.create_global::<State, ZwpLinuxDmabufV1, _>(3, ());
+    // Version 4 brings the feedback; it is only of use when there is a card to point to.
+    dh.create_global::<State, ZwpLinuxDmabufV1, _>(if render_device().is_some() { 4 } else { 3 }, ());
+}
+
+impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for State {
+    fn request(_: &mut Self, _: &Client, _: &ZwpLinuxDmabufFeedbackV1, _: zwp_linux_dmabuf_feedback_v1::Request, _: &(), _: &DisplayHandle, _: &mut DataInit<'_, Self>) {}
 }
 
 impl GlobalDispatch<ZwpLinuxDmabufV1, ()> for State {
@@ -147,8 +202,15 @@ impl GlobalDispatch<ZwpLinuxDmabufV1, ()> for State {
 
 impl Dispatch<ZwpLinuxDmabufV1, ()> for State {
     fn request(_: &mut Self, _: &Client, _: &ZwpLinuxDmabufV1, request: zwp_linux_dmabuf_v1::Request, _: &(), _: &DisplayHandle, init: &mut DataInit<'_, Self>) {
-        if let zwp_linux_dmabuf_v1::Request::CreateParams { params_id } = request {
-            init.init(params_id, Mutex::new(Params::default()));
+        match request {
+            zwp_linux_dmabuf_v1::Request::CreateParams { params_id } => {
+                init.init(params_id, Mutex::new(Params::default()));
+            }
+            zwp_linux_dmabuf_v1::Request::GetDefaultFeedback { id } | zwp_linux_dmabuf_v1::Request::GetSurfaceFeedback { id, .. } => {
+                let feedback = init.init(id, ());
+                send_feedback(&feedback);
+            }
+            _ => {}
         }
     }
 }
@@ -237,6 +299,17 @@ mod tests {
         let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
         f.write_all(bytes).unwrap();
         OwnedFd::from(f)
+    }
+
+    #[test]
+    fn the_format_table_is_pairs_of_sixteen_bytes() {
+        let t = format_table();
+        assert_eq!(t.len(), 32);
+        assert_eq!(u32::from_ne_bytes(t[0..4].try_into().unwrap()), DRM_FORMAT_ARGB8888);
+        assert_eq!(u32::from_ne_bytes(t[16..20].try_into().unwrap()), DRM_FORMAT_XRGB8888);
+        assert_eq!(u64::from_ne_bytes(t[24..32].try_into().unwrap()), DRM_FORMAT_MOD_LINEAR);
+        let file = table_file(&t).unwrap();
+        assert_eq!(std::fs::metadata(format!("/proc/self/fd/{}", file.as_raw_fd())).unwrap().len(), 32);
     }
 
     #[test]

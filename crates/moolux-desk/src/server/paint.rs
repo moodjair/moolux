@@ -228,10 +228,28 @@ impl State {
         self.draw_overview(c);
         self.draw_osk(c);
         if self.menu {
-            self.draw_menu(c);
+            match self.menu_alpha() {
+                Some(alpha) => {
+                    let a = self.menu_area();
+                    let before = c.copy_rect(a.x, a.y, a.w, a.h);
+                    self.draw_menu(c);
+                    c.fade_rect(a.x, a.y, a.w, a.h, &before, alpha);
+                }
+                None => self.draw_menu(c),
+            }
         }
         if let Some(p) = self.popup {
-            self.draw_popup(c, p);
+            match self.popup_alpha() {
+                Some(alpha) => {
+                    let r = self.popup_rect(p);
+                    let (x, y) = ((r.x - 16).max(0), (r.y - 16).max(0));
+                    let (w, h) = ((r.w + 32).min(self.screen.0 - x), (r.h + 32).min(self.screen.1 - y));
+                    let before = c.copy_rect(x, y, w, h);
+                    self.draw_popup(c, p);
+                    c.fade_rect(x, y, w, h, &before, alpha);
+                }
+                None => self.draw_popup(c, p),
+            }
         }
         if let Some(start) = self.selecting {
             self.draw_selection(c, start);

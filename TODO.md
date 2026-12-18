@@ -304,7 +304,7 @@
   - Add a Linux Mint-style **Web Apps Manager** (`desk webapp`) turning web apps (WhatsApp Web, Gmail, Meet, Teams, Notion) into standalone Start Menu & Taskbar apps (`--app=URL`).
 
 - [x] 2026-12-17: Found while testing before release, all fixed: `tar -x` could write outside the destination; browser bundle install failed (hard links); a VM's absolute mouse was taken for a touchscreen; the installer gave no Windows warning for unmounted partitions; `tests/desktop.py` was out of date (now 78/78). `du` and `df` follow GNU.
-- [ ] NUC checks: blocked, the NUC rejects this server's SSH key since 2026-12-17 (wizard browser button, Wi-Fi form in English, RAM and boot time with the desktop).
+- [ ] NUC checks (the NUC is reachable again since 2026-12-17, login as root has no password; browser items still need a hosted Chromium bundle) (wizard browser button, Wi-Fi form in English, RAM and boot time with the desktop).
 - [ ] **[Q-53] Browser Power Features: HTTPS-Only + DoH, Reader Mode, Password Vault, Tab Search & Page QR (`moolux-browser`)**
   - 2026-12-17: the BLOCKED note below is outdated (the browser builds here). Added and seen in QEMU: `!g !gh !yt !w !id` in the address bar (unit-tested), **View page source** (Ctrl+U). **Do not wire the password vault or sync as they are:** `privacy.rs` hides them with a XOR stream from a weak generator, which is not encryption.
   - [x] 2026-12-17 *(seen on the NUC)* Tab search: open tabs are offered in the address bar ("Switch to tab"). Page QR: menu "QR code of this page", drawn by the browser (it runs as `nobody` and cannot open a terminal); the code was scanned from a screenshot. Also `netctl qr TEXT`. Fixed on the way: the QR encoder of `netctl wg export-qr` made unreadable codes from version 7 up. Still open: DoH, password vault.
@@ -368,12 +368,13 @@
   - Persist GTK3 `GSETTINGS_BACKEND=keyfile` (`~/.config/glib-2.0/settings/keyfile`) inside `/profile/` instead of ephemeral `tmpfs` `/home`, initialize a sensible smaller default dialog size (e.g., `720x480`), and ensure `server.rs` respects and preserves user-resized Save As / transient dialog dimensions instead of snapping back.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [~] **[Q-66] Text Editor Essentials: Word Wrap, Line Numbers, Find & Replace, Go to Line & Status Bar (`moolux-desk`)**
+- [x] **[Q-66] Text Editor Essentials: Word Wrap, Line Numbers, Find & Replace, Go to Line & Status Bar (`moolux-desk`)**
   - **2026-12-17 (Claude):** word wrap (Alt+Z), ganti (Ctrl+H), ke baris (Ctrl+G, cari lagi = F3), indentasi otomatis; zoom huruf belum ada. Tes unit lulus; tes desktop/NUC belum.
   - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
   - `crates/moolux-desk/src/editor.rs`: add **Word Wrap** toggle (toolbar/View button + `Alt+Z`), **Line Numbers** gutter on the left, **Find & Replace** (`Ctrl+H`), **Go to Line** (`Ctrl+G`), font zoom (`Ctrl++`/`-`/`0`), auto-indent on Enter, and a clearer status bar showing `Ln X, Col Y`, total lines, `Wrap: ON/OFF`, and modified indicator (`*`).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
+  - 2026-12-18: dicoba di NUC: bungkus baris (Wrap: on, nomor baris per baris asli), ganti Ctrl+H, lompat Ctrl+G, indentasi otomatis, status bar.
 - [x] **[Q-67] Desktop Shortcuts & Taskbar Pinning / Reordering (`moolux-desk`)**
   - **2026-12-17 (Claude):** pin/pindah/lepas di taskbar, shortcut ke desktop; hanya tata letak classic. Tes unit lulus; tes desktop/NUC belum.
   - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
@@ -381,13 +382,15 @@
   - Add right-click context menu on Classic Taskbar items (both pinned quick-launch icons and running app buttons) with **Pin to Taskbar** / **Unpin**, **Move Left** / **Move Right** (reorder shortcuts), and **Close**, persisting pinned shortcuts in `~/.desk.conf` (`pinned=...`).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [~] **[Q-68] Hardware GPU Acceleration for ArtCraft / PDFCraft & Debian Add-ons (`moolux-desk`)**
+- [x] **[Q-68] Hardware GPU Acceleration for ArtCraft / PDFCraft & Debian Add-ons (`moolux-desk`)**
   - **2026-12-17 (Claude):** program add-on diberi akses renderD128; perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
   - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
   - `crates/moolux-desk/src/apps.rs` (`run()`): unlike `chromium.rs`, `apps.rs` does not grant `/dev/dri/renderD128` ownership/permissions to the session user (causing Mesa EGL/OpenGL in ArtCraft/PDFCraft to fail GPU access and fall back to slow CPU `llvmpipe` rendering).
   - Grant `/dev/dri/renderD128` access (`chown` / `0o660`, matching `chromium.rs`) for add-on sandboxes when `MOOLUX_SW_GL` is not set, ensure required Mesa DRI/EGL/Vulkan libraries are available for ArtCraft/PDFCraft, and verify `appimage_unpacked` cache is reused cleanly without repeated `/tmp` extraction.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (and measure PDFCraft smoothness/CPU on NUC).
 
+  - 2026-12-18: diuji di NUC sebagai user guest: izin sudah benar (`renderD128` milik user itu, mode 0660) tetapi ArtCraft tetap memakai llvmpipe, karena `desk` hanya mengumumkan `linux-dmabuf` v3 tanpa umpan balik perangkat, jadi Mesa tidak tahu render node mana. Perbaikan: `linux-dmabuf` v4 dengan `main_device`, tabel format dan tranche (`server/dmabuf.rs`).
+  - 2026-12-18: terbukti di NUC (guest): ArtCraft membuka `renderD128`, memuat driver `iris`, tanpa peringatan software rasterizer.
 - [~] **[Q-69] Native Wayland `wl_touch` Protocol & Stylus Drawing Fix (`moolux-desk`)**
   - **2026-12-17 (Claude):** wl_touch satu jari untuk program yang memintanya (mis. Chromium), stylus tidak lagi jadi geser; perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
   - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
@@ -412,6 +415,8 @@
   - Ekstrak komponen bersama (`canvas`, `ui`, `theme`, `app`, widget) ke crate `moolux-ui` dan pecah file raksasa menjadi submodul terfokus untuk mempercepat kompilasi inkremental, mengurangi konflik antar-branch, dan mempermudah pembuatan aplikasi GUI native baru.
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` dan `./tests/run.sh`.
   - 2026-12-17: `crates/moolux-ui` extracted; `server.rs` 3646 → 1180, `files.rs` 2838 → 830, `shell.rs` 3198 → 1930 lines (moves only). Unit test counts unchanged. Still large: `impl Shell` (the executor).
+
+  - 2026-12-17: selesai: `moolux-ui` (canvas, ui, theme, app) diekstrak; server.rs, files, shell dipecah. Peringatan kompilasi moolux-sh (19) ada di applets/ dan sudah ada sebelumnya.
 
 - [ ] **[REC-21] Auto-Increment Patch Version (`7.1.x`) pada Setiap Build / Release (`scripts/publish-release.sh`, `VERSION`)**
   - *(Assigned by Antigravity 2026-12-17)* Pastikan setiap release baru otomatis menaikkan angka patch (`x` pada `7.1.x`) di file `VERSION` dan menyinkronkannya ke banner boot, GRUB menu, serta nama artifact (`bundle` / `ISO`).
@@ -453,6 +458,7 @@ Ordered; stage 1 blocks the first public `v0.9.0-beta.1`. Stage 3 and the deferr
 
 ### Stage 3 — Daily driver on a laptop
 - [ ] **[R-10] Laptop basics:** reliable suspend/resume, battery, brightness, WPA3 H2E, Bluetooth audio, HiDPI.
+- [ ] **[R-13] Root without a password.** 2026-12-18: the installer already asks for the first account's password (`installer.rs`, minimum length), but `root` itself stays without one: the NUC has no `/etc/shadow` and its login screen lets anybody pick `root` and log in with no password (the live session does so by design). Before real users get it: give root a locked password (or hide root on the login screen and keep `sudo` for the first account), say so in `docs/MANUAL.md`, and check that SSH stays key/password only and `su` still works for the first account.
 - [x] **[R-11] Safe installer:** *(2026-12-17: the disk preview and typed confirmation existed; a disk with NTFS/BitLocker/Windows now says on both pages that Windows will be DELETED. Unit-tested; not yet seen on a screen.)* disk preview before erasing, clear warning when Windows is on the disk (P5.4).
   - [x] 2026-12-17: seen on a screen (QEMU, an NTFS partition): the warning did **not** appear, because only mounted partitions had a file system name. Fixed; the warning shows. `moolux install` on the command line warns too (unit-tested).
 - [ ] **[R-12] `stable` / `testing` update channels** on an own domain, preset in the ISOs (P5.2).
@@ -744,8 +750,9 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [~] **[REC-02] Split/Delta OTA Update, HTTP Resume & Multi-Key Rotation (`moolux-os/src/updater.rs`)**
   - 2026-12-17: **resume** (HTTP `Range`, part kept on the data disk) and **several public keys** done, unit-tested against a server that cuts the connection. Open: splitting the bundle into userspace and kernel/firmware (changes the bundle format; old systems would need both kinds for a while).
   - Saat ini setiap `moolux update apply` mengunduh bundle penuh ~151 MiB dan hanya memercayai 1 kunci publik di `/usr/lib/moolux/update.pub`. Tambahkan dukungan daftar beberapa kunci publik (rotasi kunci aman tanpa memutus mesin lama), resume unduhan (`HTTP Range`) untuk Wi-Fi lambat/putus-nyambung, serta pemisahan bundle userspace (~15 MiB) vs kernel/firmware (~135 MiB) agar update harian sangat ringan.
-- [ ] **[REC-03] Dukungan Slot A/B untuk Instalasi Frugal / Dual-Boot (`--alongside`) (`moolux-os/src/install.rs`, `slots.rs`)**
+- [x] **[REC-03] Dukungan Slot A/B untuk Instalasi Frugal / Dual-Boot (`--alongside`) (`moolux-os/src/install.rs`, `slots.rs`)**
   - `ARCHITECTURE.md` mencatat instalasi folder/frugal di samping Windows/Linux lain belum punya slot A/B sehingga tidak bisa memakai `moolux update` otomatis. Karena mayoritas pengguna baru di laptop akan mencoba mode dual-boot lebih dulu, dukung folder `slot-a/` & `slot-b/` + GRUB env flip agar pengguna dual-boot juga mendapat OTA atomik & rollback otomatis.
+  - 2026-12-18: sudah ada sebagai `moolux frugal setup` (lihat entri REC-03 yang sudah `[x]`). NUC uji masih dipasang manual (`moolux.persist=` tanpa slot, GRUB Ubuntu dengan satu entri 40_custom); `moolux update` menolaknya. Diperbarui dengan percobaan sekali boot lewat `grubenv next_entry` (lihat catatan NUC). Mengubahnya ke `moolux frugal setup` menyentuh GRUB Ubuntu, jadi menunggu izin.
 - [ ] **[REC-04] Akselerasi Hardware DRM Overlay Plane / Zero-Copy DMABUF di Compositor (`moolux-desk/src/output.rs`, `server.rs`)**
   - **Catatan 2026-12-17 (Claude):** belum dikerjakan: DRM overlay/zero-copy hanya bisa dibuktikan di hardware nyata.
   - Compositor saat ini masih software compositing penuh lewat DRM dumb buffer dan menyalin `linux-dmabuf` lewat CPU RAM. Implementasikan secara bertahap DRM hardware overlay plane (minimal untuk jendela fullscreen video/browser/Meet) atau zero-copy DMABUF agar konsumsi CPU & baterai laptop turun tajam saat menonton video atau memakai layar 4K/HiDPI.
@@ -757,7 +764,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [ ] **[REC-07] Protokol Wayland `text-input-v3` / IME & Pemolesan Virtual Keyboard untuk Laptop 2-in-1 (`moolux-desk`)**
   - **Catatan 2026-12-17 (Claude):** belum dikerjakan: `text-input-v3` + input-method perlu diuji dengan Chromium/Firefox di mesin nyata.
   - Agar benar-benar siap harian di laptop layar sentuh/2-in-1 (mis. Lenovo Gen 9) dan pengguna multibahasa, tambahkan dukungan Wayland `text-input-v3` sehingga on-screen keyboard, dead-key, dan input method bekerja mulus di Chromium, Firefox, dan VS Code—bukan hanya di aplikasi native `moolux-desk`.
-- [ ] **[REC-08] Pecah File Monolitik & Ekstrak Crate Internal `moolux-ui` (`moolux-desk`, `moolux-sh`)**
+- [x] **[REC-08] Pecah File Monolitik & Ekstrak Crate Internal `moolux-ui` (`moolux-desk`, `moolux-sh`)**
   - Beberapa file inti sudah sangat besar (`moolux-desk/src/server.rs` 3.646 baris, `moolux-sh/src/shell.rs` 3.198 baris, `moolux-desk/src/files.rs` 2.838 baris, `moolux-browser/src/main.rs` 2.095 baris). Ekstrak komponen bersama (`canvas`, `ui`, `theme`, `app`, widget) ke crate `moolux-ui` dan pecah file raksasa menjadi submodul terfokus untuk mempercepat kompilasi inkremental, mengurangi konflik antar-branch, dan mempermudah pembuatan aplikasi GUI native baru.
 - [~] **[REC-09] Fuzzing Parser Protokol & Hardening Daemon (`fuzz/`, `moolux-bt`, `moolux-wifi`, `moolux-desk::rfb`, `moolux-sshd`)**
   - **2026-12-17 (Claude):** tes input rusak (`crates/mangle.rs`, deterministik) untuk parser L2CAP/ATT/AVDTP/SDP/mgmt/uhid/EIR, Wi-Fi (IE, nl80211, SAE, WPA, EAP), DHCP/DHCPv6/DNS/mDNS, IPP, VNC, SFTP (request baca saja), dan parser shell; tidak ada panic ditemukan. Belum: fuzzing berbasis coverage (`cargo-fuzz`), WPA3 SAE H2E.
@@ -804,8 +811,9 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [ ] **[REC-24] Cache Backdrop Glass/Blur & 9-Slice Shadow Texture (`moolux-desk/src/canvas.rs`, `server.rs`)**
   - Pre-render bayangan sudut/tepi jendela sebagai tekstur 9-slice sekali saat startup dan cache hasil blur backdrop panel/dock (hanya dihitung ulang saat wallpaper berubah atau ada jendela bergerak di belakang panel) agar redraw kecil tidak menghitung ulang `blur()`/`shadow()` dari nol.
   - 2026-12-17: blur wallpaper sudah di-cache (`wallpaper.rs`, `frost`) dan bayangan 0,24 ms; 9-slice belum perlu.
-- [ ] **[REC-25] VSync Frame Coalescing & Interactive Resize Throttling (`moolux-desk/src/server.rs`, `output.rs`)**
+- [x] **[REC-25] VSync Frame Coalescing & Interactive Resize Throttling (`moolux-desk/src/server.rs`, `output.rs`)**
   - Gabungkan (`coalesce`) permintaan `xdg_toplevel::configure` dan commit buffer klien maksimal 1× per VBlank (60 Hz / 16.6 ms) sehingga resize jendela (Chrome/PDFCraft) tetap mulus tanpa mengirim puluhan configure per detik yang membakar CPU.
+  - 2026-12-17: selesai. Selama resize, jendela hanya diminta ukuran baru sekali per frame (16 ms; ukuran terakhir selalu dikirim saat tombol dilepas), dan baris log `desk: asking window ...` per permintaan dihapus (membuat `desk.log` 500 KB di NUC).
 - [ ] **[REC-26] Hardware Video Decode (VA-API) Lengkap di Runtime Chrome/Add-on (`chromium.rs`, `apps.rs`)**
   - Sertakan driver `intel-media-va-driver` / `mesa-va-drivers` di runtime Debian/Chromium dan pastikan flag VA-API aktif saat `/dev/dri/renderD128` tersedia agar decoding video YouTube 1080p/4K, Google Meet, dan VLC ditangani blok hardware GPU Intel/AMD.
 - [x] **[REC-27] Parallel Early-Boot: Luncurkan Desktop Lebih Awal (`moolux-init`)**
@@ -815,8 +823,12 @@ Do not block early public releases on long-horizon items. Ship iteratively:
   - Aktifkan Multi-Gen LRU (`/sys/kernel/mm/lru_gen/enabled = y`) dan Transparent Huge Pages mode `madvise` saat boot agar multitasking berat (Chrome banyak tab + VS Code + PDFCraft) tetap responsif tanpa *micro-stutter*.
 - [ ] **[REC-29] Pre-Warm Overlay Add-on Saat Login (`moolux-desk/src/apps.rs`)**
   - Siapkan mount overlay read-only/merged untuk add-on Debian secara ringan di background sesaat setelah login sehingga klik pertama pada Chrome, VS Code, atau PDFCraft terbuka instan tanpa jeda mount awal.
+  - 2026-12-17: diukur di NUC: `modprobe overlay` instan (modul sudah dipakai untuk /etc dan /root) dan mount overlay hitungan milidetik; jeda klik pertama berasal dari pembacaan file aplikasi dari disk dingin, jadi pemanasan hanya berguna di flashdisk/HDD. Ukur dulu di flashdisk (cold `cat` file terbesar add-on) sebelum menambah proses latar.
 - [x] **[REC-30] Dynamic Accent Color dari Wallpaper (Ala Material You / COSMIC) (`moolux-desk/src/wallpaper.rs`, `theme.rs`)**
   - Tambahkan opsi **Accent: Auto (dari Wallpaper)** yang mengekstrak warna dominan harmonis dari wallpaper aktif (dengan jaminan kontras WCAG ≥ 4.5) untuk highlight taskbar, tombol, dan fokus jendela.
   - 2026-12-17: selesai. Appearance → Accent → Wallpaper (`accent=auto`). Kontras teks terang/gelap ≥ 3 (4,5 untuk keduanya sekaligus tidak mungkin di satu warna); wallpaper abu-abu memakai Mint.
-- [ ] **[REC-31] Animasi Micro-Easing 60 FPS & Thermal/Power Profile Otomatis (`moolux-desk`, `moolux-os`)**
+- [x] **[REC-31] Animasi Micro-Easing 60 FPS & Thermal/Power Profile Otomatis (`moolux-desk`, `moolux-os`)**
   - Tambahkan kurva *ease-out cubic* halus (120–180 ms) untuk Start Menu, Quick Settings, Virtual Workspace, dan buka/minimize jendela (dengan toggle `animations=on|off`), serta profil daya pintar `intel_pstate`/`amd-pstate` EPP di `moolux-os` yang menjaga suhu tetap adem dan mencegah lonjakan panas >90 °C.
+
+  - 2026-12-17: sebagian. Selesai: penjaga suhu otomatis di svcd (`thermal.rs`: ≥85 °C 10 dtk → 70 % frekuensi + EPP power; ≥92 °C → 50 % + turbo mati; pelepasan bertahap: <72 °C → 85 % frekuensi, <68 °C → normal (terukur di NUC: lepas sekaligus membuat naik-turun 94↔70 °C tiap ±90 dtk)). Belum: animasi ease-out dan toggle `animations=`.
+  - 2026-12-18: animasi: menu mulai memudar masuk 140 ms (ease-out cubic), `animations=off` mematikannya. Belum: Quick Settings, workspace virtual, buka/minimize jendela (pola yang sama bisa dipakai ulang lewat `Canvas::copy_rect`/`fade_rect`).

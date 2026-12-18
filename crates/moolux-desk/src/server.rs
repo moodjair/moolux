@@ -168,7 +168,11 @@ struct Resize {
     edges: u8,
     from: (i32, i32),
     start: (i32, i32, i32, i32),
+    /// The size wanted now, the size last sent to the window and when: the window is asked
+    /// at most once a frame, however fast the pointer moves.
     asked: (i32, i32),
+    sent: (i32, i32),
+    sent_at: Instant,
 }
 
 #[derive(Default)]
@@ -327,6 +331,11 @@ struct State {
     blink: Instant,
     /// A finger or button is dragging the volume slider; when the level was last sent.
     sliding: bool,
+    /// When the start menu opened, while it fades in (none with `animations=off`).
+    menu_since: Option<Instant>,
+    /// Which kind of popup is open, and since when: a new one fades in like the menu.
+    popup_kind: Option<std::mem::Discriminant<Popup>>,
+    popup_since: Option<Instant>,
     slid: Instant,
     /// The screen is locked: the greeter is shown over a session that goes on.
     screen_locked: bool,
@@ -498,6 +507,7 @@ impl State {
                 self.click_at(at, 0x111);
             }
         }
+        self.send_resize(false);
         self.follow_resize();
         self.osk_tick();
         self.desk_tick();
@@ -519,6 +529,8 @@ impl State {
         let wait = if self.leave_waits() { wait.min(100) } else { wait };
         let wait = if self.fade.is_some() { wait.min(16) } else if self.starting.is_some() { wait.min(120) } else { wait };
         let wait = if self.recording.is_some() { wait.min(100) } else { wait };
+        let wait = self.resize_wait().map_or(wait, |t| t.min(wait));
+        let wait = if self.menu_fading() || self.popup_fading() { wait.min(16) } else { wait };
         let wait = if self.frames_due { wait.min(FRAME.saturating_sub(self.framed.elapsed()).as_millis() as i32 + 1) } else { wait };
         let wait = match self.osd {
             Some((_, since)) => wait.min(OSD_TIME.saturating_sub(since.elapsed()).as_millis() as i32 + 10),
@@ -833,6 +845,9 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         leaving: Default::default(),
         blink: Instant::now(),
         sliding: false,
+        menu_since: None,
+        popup_kind: None,
+        popup_since: None,
         slid: Instant::now(),
         screen_locked: false,
         last_input: Instant::now(),
@@ -1091,7 +1106,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             state.dirty = true;
         }
         state.record_tick(&back);
-        state.dirty |= state.fade.is_some() || state.starting.is_some();
+        state.note_popup();
+        state.dirty |= state.fade.is_some() || state.starting.is_some() || state.menu_fading() || state.popup_fading();
         let drew = state.dirty;
         if state.dirty {
             state.dirty = false;
