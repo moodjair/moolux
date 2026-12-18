@@ -388,6 +388,7 @@
   - Grant `/dev/dri/renderD128` access (`chown` / `0o660`, matching `chromium.rs`) for add-on sandboxes when `MOOLUX_SW_GL` is not set, ensure required Mesa DRI/EGL/Vulkan libraries are available for ArtCraft/PDFCraft, and verify `appimage_unpacked` cache is reused cleanly without repeated `/tmp` extraction.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (and measure PDFCraft smoothness/CPU on NUC).
 
+  - 2026-12-18: diuji di NUC sebagai user guest: izin sudah benar (`renderD128` milik user itu, mode 0660) tetapi ArtCraft tetap memakai llvmpipe, karena `desk` hanya mengumumkan `linux-dmabuf` v3 tanpa umpan balik perangkat, jadi Mesa tidak tahu render node mana. Perbaikan: `linux-dmabuf` v4 dengan `main_device`, tabel format dan tranche (`server/dmabuf.rs`).
 - [~] **[Q-69] Native Wayland `wl_touch` Protocol & Stylus Drawing Fix (`moolux-desk`)**
   - **2026-12-17 (Claude):** wl_touch satu jari untuk program yang memintanya (mis. Chromium), stylus tidak lagi jadi geser; perlu cek di NUC. Tes unit lulus; tes desktop/NUC belum.
   - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
