@@ -32,6 +32,7 @@ mod dmabuf;
 mod desktop;
 mod dnd;
 mod primary;
+mod ime;
 mod portal;
 mod quick;
 mod keyleds;
@@ -792,6 +793,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
     proto::globals(&dh);
     dmabuf::globals(&dh);
     osk::globals(&dh);
+    ime::globals(&dh);
 
     let mut screen = (output.width, output.height);
     let mut state = State {

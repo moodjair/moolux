@@ -68,6 +68,7 @@ pub struct Extra {
     pub image: Option<(Arc<Vec<u8>>, SystemTime)>,
     pub image_inbox: Arc<Mutex<Option<Vec<u8>>>>,
     pub primary: super::primary::Primary,
+    pub ime: super::ime::Ime,
     pub quick: super::quick::Quick,
     pub portal: super::portal::Portal,
     pub update: super::updatenote::UpdateNote,

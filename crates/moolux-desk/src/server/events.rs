@@ -612,6 +612,10 @@ impl State {
         if !down && bit == 8 && self.mods & 8 == 0 && self.switch_done() {
             return;
         }
+        // An input method that has the field takes the key first (it passes on what it does not use).
+        if self.ime_key(code, down, before != (self.mods, self.locked)) {
+            return;
+        }
         let (serial, time) = (self.serial(), self.time());
         let Some(s) = self.focus.as_ref().filter(|s| s.is_alive()) else { return };
         let state = if down { wl_keyboard::KeyState::Pressed } else { wl_keyboard::KeyState::Released };

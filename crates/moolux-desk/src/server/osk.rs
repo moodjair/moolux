@@ -302,7 +302,16 @@ struct Held {
 /// What a client's text input has said, as committed.
 #[derive(Default)]
 pub struct Field {
-    enabled: bool,
+    /// Text around the cursor, as committed (text, cursor, anchor), and why it changed.
+    pub surrounding: Option<(String, i32, i32)>,
+    next_surrounding: Option<(String, i32, i32)>,
+    pub cause: u32,
+    next_cause: Option<u32>,
+    pub hint: u32,
+    next_hint: Option<u32>,
+    /// Something the input method is told changed with the last commit.
+    pub ime_changed: bool,
+    pub(super) enabled: bool,
     /// Where the text cursor is, in the surface's coordinates.
     cursor: Option<Rect>,
     /// Requests since the last commit.
@@ -310,7 +319,7 @@ pub struct Field {
     next_cursor: Option<Rect>,
     reset: bool,
     /// How many commits the client has made: the serial of the `done` that answers it.
-    commits: u32,
+    pub(super) commits: u32,
     /// What the field is for, as committed (digits, a phone number, a password...).
     purpose: Option<zwp_text_input_v3::ContentPurpose>,
     next_purpose: Option<zwp_text_input_v3::ContentPurpose>,
@@ -320,7 +329,7 @@ impl Field {
     /// The requests of one commit take effect together.
     fn commit(&mut self) {
         if std::mem::take(&mut self.reset) {
-            (self.cursor, self.purpose) = (None, None);
+            (self.cursor, self.purpose, self.surrounding, self.hint, self.cause) = (None, None, None, 0, 0);
         }
         if let Some(on) = self.next_enabled.take() {
             self.enabled = on;
@@ -331,7 +340,23 @@ impl Field {
         if let Some(p) = self.next_purpose.take() {
             self.purpose = Some(p);
         }
+        if let Some(t) = self.next_surrounding.take() {
+            self.surrounding = Some(t);
+            self.ime_changed = true;
+        }
+        if let Some(c) = self.next_cause.take() {
+            self.cause = c;
+        }
+        if let Some(h) = self.next_hint.take() {
+            self.hint = h;
+            self.ime_changed = true;
+        }
         self.commits = self.commits.wrapping_add(1);
+    }
+
+    /// The purpose as the number the protocol uses (for the input method).
+    pub fn purpose_raw(&self) -> u32 {
+        self.purpose.map_or(0, |p| p as u32)
     }
 
     /// A field that wants numbers: the keyboard shows its symbols page.
@@ -591,7 +616,13 @@ impl State {
             self.osk_hide();
         }
         self.osk.field_on = on;
+        self.ime_sync();
         self.dirty = true;
+    }
+
+    /// The clients' text inputs (for the input method bridge).
+    pub(super) fn osk_inputs(&self) -> &[zwp_text_input_v3::ZwpTextInputV3] {
+        &self.osk.inputs
     }
 
     /// Move the focused window up while the keyboard would hide its text cursor (or, when
@@ -732,7 +763,12 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, Mutex<Field>> for State {
             R::Enable => (f.next_enabled, f.next_cursor, f.reset) = (Some(true), None, true),
             R::Disable => f.next_enabled = Some(false),
             R::SetCursorRectangle { x, y, width, height } => f.next_cursor = Some(Rect { x, y, w: width, h: height }),
-            R::SetContentType { purpose, .. } => f.next_purpose = purpose.into_result().ok(),
+            R::SetContentType { hint, purpose } => {
+                f.next_purpose = purpose.into_result().ok();
+                f.next_hint = Some(u32::from(hint));
+            }
+            R::SetSurroundingText { text, cursor, anchor } => f.next_surrounding = Some((text, cursor, anchor)),
+            R::SetTextChangeCause { cause } => f.next_cause = Some(u32::from(cause)),
             R::Commit => {
                 f.commit();
                 let serial = f.commits;
@@ -789,6 +825,20 @@ mod tests {
         f.commit();
         assert!(!f.wants_digits(), "a disabled field wants nothing");
         assert_eq!(f.commits, 9);
+    }
+
+    #[test]
+    fn surrounding_text_and_hint_reach_the_input_method_only_at_commit() {
+        let mut f = Field::default();
+        (f.next_surrounding, f.next_hint, f.next_cause) = (Some(("abc".into(), 3, 3)), Some(4), Some(1));
+        assert!(f.surrounding.is_none() && !f.ime_changed, "nothing before the commit");
+        f.commit();
+        assert_eq!(f.surrounding, Some(("abc".to_string(), 3, 3)));
+        assert!((f.hint, f.cause, f.ime_changed) == (4, 1, true));
+        // Enabling again forgets what was said about the old field.
+        f.reset = true;
+        f.commit();
+        assert!(f.surrounding.is_none() && f.hint == 0 && f.cause == 0);
     }
 
     #[test]

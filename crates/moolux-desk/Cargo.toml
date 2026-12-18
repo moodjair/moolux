@@ -20,6 +20,7 @@ wayland-server = "0.31"
 wayland-client = "0.31"
 wayland-scanner = "0.31"
 wayland-protocols = { version = "0.32", features = ["server", "client", "staging", "unstable"] }
+wayland-protocols-misc = { version = "0.3", features = ["server"] }
 noto-sans-mono-bitmap = { version = "0.3", default-features = false, features = ["regular", "bold", "size_16", "size_20", "size_24", "size_32", "unicode-basic-latin", "unicode-latin-1-supplement", "unicode-latin-extended-a", "unicode-specials"] }
 vte = "0.13"
 moolux-sound = { path = "../moolux-sound" }
