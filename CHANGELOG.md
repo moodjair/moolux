@@ -9,6 +9,7 @@ All notable changes to **MooLux OS** are documented in this file.
 
 ### Added
 - Graphics programs (ArtCraft, PDFCraft, Chromium) are told which graphics card to draw on (`linux-dmabuf` version 4), so they no longer fall back to drawing with the processor.
+- Google Chrome and Chromium draw and decode video on the graphics card (Mesa drivers and VA-API are in the Chromium add-on again; they had been left out to save a quarter of the size, which made the browser fall back to the processor). The add-on is about 80 MB larger to download (306 MB).
 - Touch screens: more than one finger reaches programs that ask for touches (zoom with two fingers in Chrome and PDF viewers); the first finger still moves the pointer.
 - Windows are told when they are the active one (`xdg_toplevel` state `activated`), so GTK dialogs (Chrome's Save As, Firefox) are no longer drawn washed out as if in the background.
 - Panel popups (Quick Settings, calendar, volume, network, notifications) fade in like the start menu; `animations=off` in `~/.desk.conf` turns it off.
