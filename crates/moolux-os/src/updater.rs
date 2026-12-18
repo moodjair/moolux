@@ -369,20 +369,25 @@ pub fn check(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// What has arrived of a bundle, kept on the data disk so that the next attempt, also
-/// after a restart, goes on from there.
-struct Partial {
+/// What has arrived of a bundle. It goes to a file on the data disk when there is one, so that
+/// the next attempt, also after a restart, goes on from there, and so that a bundle of
+/// 150 MiB is not also held in memory; it is held in memory when there is no such disk or it
+/// is full. The checksum is counted as the pieces arrive.
+struct Held {
     path: Option<PathBuf>,
     file: Option<fs::File>,
+    mem: Vec<u8>,
+    len: u64,
+    hasher: Sha256,
 }
 
-impl Partial {
+impl Held {
     /// Named after the checksum in the signed manifest; parts of other bundles are removed.
-    fn open(keep: Option<&Path>, manifest: &Manifest) -> (Partial, Vec<u8>) {
-        let none = (Partial { path: None, file: None }, Vec::new());
-        let Some(dir) = keep else { return none };
+    fn open(keep: Option<&Path>, manifest: &Manifest) -> Held {
+        let mut held = Held { path: None, file: None, mem: Vec::new(), len: 0, hasher: Sha256::new() };
+        let Some(dir) = keep else { return held };
         if fs::create_dir_all(dir).is_err() {
-            return none;
+            return held;
         }
         let path = dir.join(format!("{}.part", manifest.sha256));
         for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -390,32 +395,81 @@ impl Partial {
                 let _ = fs::remove_file(entry.path());
             }
         }
-        let mut bytes = fs::read(&path).unwrap_or_default();
-        if bytes.len() as u64 > manifest.size {
-            bytes.clear();
+        held.path = Some(path.clone());
+        // What an earlier attempt left is counted again, a piece at a time.
+        if let Ok(mut old) = fs::File::open(&path) {
+            let mut chunk = vec![0u8; 1 << 16];
+            let (mut hasher, mut len) = (Sha256::new(), 0u64);
+            while let Ok(n) = old.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&chunk[..n]);
+                len += n as u64;
+            }
+            if len <= manifest.size {
+                (held.hasher, held.len) = (hasher, len);
+                held.file = fs::OpenOptions::new().append(true).open(&path).ok();
+                if held.file.is_none() {
+                    held.restart();
+                }
+                return held;
+            }
         }
-        let mut partial = Partial { path: Some(path), file: None };
-        partial.restart(&bytes);
-        (partial, bytes)
+        held.restart();
+        held
     }
 
-    /// Start the file again with what is held. A disk that is full only costs resuming.
-    fn restart(&mut self, held: &[u8]) {
-        let Some(path) = &self.path else { return };
-        self.file = fs::File::create(path).ok().filter(|mut f| io::Write::write_all(&mut f, held).is_ok());
+    /// Start again from nothing. A disk that is full only costs resuming.
+    fn restart(&mut self) {
+        self.len = 0;
+        self.hasher = Sha256::new();
+        self.mem.clear();
+        self.file = self.path.as_ref().and_then(|p| fs::File::create(p).ok());
     }
 
     fn add(&mut self, chunk: &[u8]) {
-        if self.file.as_mut().is_some_and(|f| io::Write::write_all(f, chunk).is_err()) {
-            self.remove();
+        let before = self.len;
+        self.hasher.update(chunk);
+        self.len += chunk.len() as u64;
+        let Some(file) = self.file.as_mut() else {
+            self.mem.extend_from_slice(chunk);
+            return;
+        };
+        if io::Write::write_all(file, chunk).is_err() {
+            // The disk gave up: go on in memory with what the file holds.
+            self.file = None;
+            self.mem = self.path.as_ref().and_then(|p| fs::read(p).ok()).unwrap_or_default();
+            self.mem.truncate(before as usize);
+            self.mem.extend_from_slice(chunk);
+            self.remove_file();
+        }
+    }
+
+    /// The bundle, from the start, for reading it once.
+    fn reader(&mut self) -> Result<Box<dyn Read + '_>, String> {
+        if let (Some(file), Some(path)) = (self.file.as_mut(), &self.path) {
+            let _ = io::Write::flush(file);
+            let open = fs::File::open(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+            return Ok(Box::new(io::BufReader::new(open)));
+        }
+        Ok(Box::new(&self.mem[..]))
+    }
+
+    fn digest(&self) -> String {
+        hex(&self.hasher.clone().finalize())
+    }
+
+    fn remove_file(&self) {
+        if let Some(path) = &self.path {
+            let _ = fs::remove_file(path);
         }
     }
 
     fn remove(&mut self) {
         self.file = None;
-        if let Some(path) = &self.path {
-            let _ = fs::remove_file(path);
-        }
+        self.mem = Vec::new();
+        self.remove_file();
     }
 }
 
@@ -434,66 +488,63 @@ fn fetch(
     stage: &mut dyn FnMut(&Payload) -> Result<String, String>,
 ) -> Result<String, String> {
     allowed(running, &manifest.release, false)?;
-    let (mut partial, mut bytes) = Partial::open(keep, manifest);
-    bytes.reserve(manifest.size as usize - bytes.len());
+    let mut held = Held::open(keep, manifest);
     let mut chunk = vec![0u8; 1 << 16];
     let mut shown = 101;
     let mut failures = 0;
-    while (bytes.len() as u64) < manifest.size {
-        let held = bytes.len();
-        let problem = match source.open_from(&manifest.bundle, held as u64) {
+    while held.len < manifest.size {
+        let before = held.len;
+        let problem = match source.open_from(&manifest.bundle, before) {
             Ok((mut reader, start)) => {
-                if start != held as u64 {
-                    bytes.clear();
-                    partial.restart(&bytes);
+                if start != before {
+                    held.restart();
                 }
                 loop {
-                    let n = match reader.by_ref().take(manifest.size + 1 - bytes.len() as u64).read(&mut chunk) {
+                    let n = match reader.by_ref().take(manifest.size + 1 - held.len).read(&mut chunk) {
                         Ok(0) => break "the connection ended early".to_string(),
                         Ok(n) => n,
                         Err(e) => break e.to_string(),
                     };
-                    bytes.extend_from_slice(&chunk[..n]);
-                    partial.add(&chunk[..n]);
-                    let percent = (bytes.len() as u64 * 100 / manifest.size).min(100) as u32;
+                    held.add(&chunk[..n]);
+                    let percent = (held.len * 100 / manifest.size).min(100) as u32;
                     if percent != shown {
                         shown = percent;
-                        progress.set("downloading", percent, &format!("{} of {} MiB", bytes.len() >> 20, manifest.size >> 20));
+                        progress.set("downloading", percent, &format!("{} of {} MiB", held.len >> 20, manifest.size >> 20));
                     }
-                    if bytes.len() as u64 > manifest.size {
+                    if held.len > manifest.size {
                         break String::new();
                     }
                 }
             }
             Err(e) => e,
         };
-        if bytes.len() as u64 >= manifest.size {
+        if held.len >= manifest.size {
             break;
         }
-        failures = if bytes.len() > held { 1 } else { failures + 1 };
+        failures = if held.len > before { 1 } else { failures + 1 };
         if failures >= TRIES {
-            return Err(format!("download: {} ({} of {} bytes; run it again to go on from there)", problem, bytes.len(), manifest.size));
+            return Err(format!("download: {} ({} of {} bytes; run it again to go on from there)", problem, held.len, manifest.size));
         }
         std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 1 } else { 2000 * failures as u64 }));
     }
-    if bytes.len() as u64 != manifest.size {
-        partial.remove();
-        return Err(format!("the download has {} bytes, the manifest says {}", bytes.len(), manifest.size));
+    if held.len != manifest.size {
+        held.remove();
+        return Err(format!("the download has {} bytes, the manifest says {}", held.len, manifest.size));
     }
     progress.set("verifying", 100, "checking the signature");
-    if hex(&Sha256::digest(&bytes)) != manifest.sha256 {
-        partial.remove();
+    if held.digest() != manifest.sha256 {
+        held.remove();
         return Err("the download does not match the manifest's checksum; nothing was changed".into());
     }
-    let payload = Payload::from_bundle(&bytes[..], Some(key))?;
+    let payload = Payload::from_bundle(held.reader()?, Some(key))?;
     // The bundle must be the build the signed manifest promised, not another signed one.
     if payload.release.as_ref() != Some(&manifest.release) {
         return Err("the bundle is not the build the manifest names; nothing was changed".into());
     }
-    drop(bytes);
+    // The bundle is in the payload now, whole; the file is of no more use.
+    held.remove();
     progress.set("writing", 100, "writing the other slot and reading it back");
     let slot = stage(&payload)?;
-    partial.remove();
     Ok(format!("{} is ready in slot {}; restart to try it (the old version returns by itself if it does not come up)", manifest.release.show(), slot))
 }
 
@@ -681,6 +732,36 @@ mod tests {
             }
         });
         (address, asked)
+    }
+
+    #[test]
+    fn a_download_is_kept_on_disk_and_counted_as_it_comes() {
+        let dir = std::env::temp_dir().join(format!("held-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        let manifest = Manifest { release: release(1), size: data.len() as u64, sha256: hex(&Sha256::digest(&data)), bundle: "b".into() };
+        let mut held = Held::open(Some(&dir), &manifest);
+        held.add(&data[..100_000]);
+        // On disk, not in memory.
+        assert!(held.mem.is_empty() && held.file.is_some());
+        assert_eq!(fs::metadata(dir.join(format!("{}.part", manifest.sha256))).unwrap().len(), 100_000);
+        // A new attempt (also after a restart) counts what the file holds and goes on.
+        drop(held);
+        let mut held = Held::open(Some(&dir), &manifest);
+        assert_eq!(held.len, 100_000);
+        held.add(&data[100_000..]);
+        assert_eq!(held.digest(), manifest.sha256);
+        let mut all = Vec::new();
+        held.reader().unwrap().read_to_end(&mut all).unwrap();
+        assert_eq!(all, data);
+        held.remove();
+        assert!(!dir.join(format!("{}.part", manifest.sha256)).exists());
+        // With no place to keep it, it is held in memory, and the result is the same.
+        let mut held = Held::open(None, &manifest);
+        held.add(&data);
+        assert_eq!(held.digest(), manifest.sha256);
+        assert_eq!(held.mem, data);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

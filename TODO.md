@@ -368,6 +368,7 @@
   - Persist GTK3 `GSETTINGS_BACKEND=keyfile` (`~/.config/glib-2.0/settings/keyfile`) inside `/profile/` instead of ephemeral `tmpfs` `/home`, initialize a sensible smaller default dialog size (e.g., `720x480`), and ensure `server.rs` respects and preserves user-resized Save As / transient dialog dimensions instead of snapping back.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
+  - 2026-12-18 (NUC, Chrome 159 as guest): dialog opens in `user/Downloads` of the sandbox home; it looked washed out because `desk` never sent the `activated` state to any window (GTK draws unfocused windows pale). Fixed in `server/windows.rs` (`sync_activation`, `states_of`); the remembered size (keyfile) was 1124x822 from earlier use, so the 720x480 default only applies to a fresh profile.
 - [x] **[Q-66] Text Editor Essentials: Word Wrap, Line Numbers, Find & Replace, Go to Line & Status Bar (`moolux-desk`)**
   - **2026-12-17 (Claude):** word wrap (Alt+Z), ganti (Ctrl+H), ke baris (Ctrl+G, cari lagi = F3), indentasi otomatis; zoom huruf belum ada. Tes unit lulus; tes desktop/NUC belum.
   - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*
@@ -397,6 +398,9 @@
   - `crates/moolux-desk/src/server/proto.rs`, `server.rs`, `server/touch.rs`, `input.rs`: signing a PDF on a touchscreen fails because the compositor lacks `wl_touch` and funnels all finger motion through `wl_pointer` + `touch::classify()`, which hijacks vertical strokes (`|dy| >= |dx|`) into `Gesture::Scroll` while dragging the mouse cursor erratically.
   - Advertise `wl_seat::Capability::Touch` and implement `wl_touch` (`down`, `up`, `motion`, `frame`, `cancel`) so Wayland clients (Chrome, PDFCraft, etc.) receive direct multi-touch/drawing coordinates without warping the mouse pointer or hijacking vertical strokes into scroll. For clients without `wl_touch` or when using a stylus (`BTN_TOOL_PEN`), forward direct pointer drag without `Gesture::Scroll` interception.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+
+  - 2026-12-18 (NUC, Melfas touch screen, Chrome test page): one finger works: `touch` and pointer events, no `wheel`, no `mouse`, vertical strokes are not turned into scrolls; the angles in a fast stroke are from Chrome joining points per frame (all points are there with `getCoalescedEvents`) and the panel's ~56 reports a second. Second finger added (`input.rs` `Fingers`, `events.rs` `finger_event`, ids 1.. beside 0); to be tried on the screen. No stylus on that panel, so the pen path is untested.
+  - 2026-12-18: two fingers verified on the NUC (Melfas panel, Chrome test page): `fingers_max=2`, no `wheel`/`mouse`. Not done: pinch-zoom in a real page (PDFCraft/Chrome) and the stylus (the panel has no pen).
 
 - [~] **[Q-70] Chrome/Chromium Drag-and-Drop File Upload Path Resolution (`/data/home/<user>`, `Videos`/`Music`, Root `Downloads`) (`moolux-desk`)**
   - *(Reported 2026-12-18 — NUC Teams upload)* Drag-and-drop dari File Explorer ke Chrome (Microsoft Teams) gagal dengan *"Some files couldn't be uploaded because they're missing necessary data"* karena `inside_home()` di `crates/moolux-desk/src/chromium.rs` hanya mengecek prefiks `/home/`, padahal home user MooLux berada di `/data/home/<user>`, sehingga Chrome jatuh kembali ke `/home/user` dan tidak bisa membuka `file:///data/home/<user>/...`.
@@ -473,7 +477,8 @@ Ordered; stage 1 blocks the first public `v0.9.0-beta.1`. Stage 3 and the deferr
 - [ ] **[R-13] Root without a password.** 2026-12-18: the installer already asks for the first account's password (`installer.rs`, minimum length), but `root` itself stays without one: the NUC has no `/etc/shadow` and its login screen lets anybody pick `root` and log in with no password (the live session does so by design). Before real users get it: give root a locked password (or hide root on the login screen and keep `sudo` for the first account), say so in `docs/MANUAL.md`, and check that SSH stays key/password only and `su` still works for the first account.
 - [x] **[R-11] Safe installer:** *(2026-12-17: the disk preview and typed confirmation existed; a disk with NTFS/BitLocker/Windows now says on both pages that Windows will be DELETED. Unit-tested; not yet seen on a screen.)* disk preview before erasing, clear warning when Windows is on the disk (P5.4).
   - [x] 2026-12-17: seen on a screen (QEMU, an NTFS partition): the warning did **not** appear, because only mounted partitions had a file system name. Fixed; the warning shows. `moolux install` on the command line warns too (unit-tested).
-- [ ] **[R-12] `stable` / `testing` update channels** on an own domain, preset in the ISOs (P5.2).
+- [ ] **[R-12] `stable` / `testing` update channels** as GitHub releases (tags `stable`, `testing`; `CHANNEL=` in `scripts/publish-release.sh`, 2026-12-18), preset in the ISOs (P5.2). Still to do: publish a `stable` release, set it as the ISOs' default source, and try `apply --reboot` from an older image.
+  - 2026-12-18 (QEMU, 7.0.0 image, 2 GB RAM, real GitHub `latest`): `check` offers 7.1.1, `apply` stages slot b, after the restart it runs 7.1.1 from slot b. Not yet: the next boot confirming it (`default slot` becomes b), and a signed `stable` release. With 256 MB RAM `apply` is killed (exit 137): the whole bundle (151 MiB) is held in memory; fixed in part (`Held` in `updater.rs`): the download now goes to a file on the data disk and is hashed as it arrives, so the bundle is no longer also held in memory (about half the peak). Not measured end to end yet: it needs an image that has this code and a newer signed bundle to update to. The unpacked kernel and initrd (about 155 MiB) are still held before they are written to the slot.
 
 ### Deferred until after beta feedback
 ARM64, [Q-44] per-app mixer and hotspot, browser sync and [Q-54]-[Q-56].
@@ -718,6 +723,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
     - Support **key rotation** in `moolux-os/src/updater.rs` (`/usr/lib/moolux/update.pub` accepting a list of trusted public keys so key rotation never strands installed systems).
   - [ ] **Official Update & Package Hosting:**
     - Host signed update manifests, bundles, and `moolux pkg` repository on a stable static CDN/domain (e.g., `dl.moolux.org` / Cloudflare R2 / GitHub Releases) with `stable` and `testing` channels.
+      - 2026-12-18: decided to use GitHub Releases, not an own domain (`dl.moolux.org` was tried and dropped: about 180 KB/s for big files, no Cloudflare cache for `.bundle`; GitHub 9.5 MB/s). Channels are releases: `CHANNEL=testing|stable|latest ./scripts/publish-release.sh BUNDLE`. See `docs/hosting.md`.
     - Pre-configure the official `stable` update URL as the default inside release ISOs so installed machines get one-click updates out of the box.
 
 ### 3. First-Impression, Landing Page & Documentation Structure
@@ -826,8 +832,10 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 - [x] **[REC-25] VSync Frame Coalescing & Interactive Resize Throttling (`moolux-desk/src/server.rs`, `output.rs`)**
   - Gabungkan (`coalesce`) permintaan `xdg_toplevel::configure` dan commit buffer klien maksimal 1× per VBlank (60 Hz / 16.6 ms) sehingga resize jendela (Chrome/PDFCraft) tetap mulus tanpa mengirim puluhan configure per detik yang membakar CPU.
   - 2026-12-17: selesai. Selama resize, jendela hanya diminta ukuran baru sekali per frame (16 ms; ukuran terakhir selalu dikirim saat tombol dilepas), dan baris log `desk: asking window ...` per permintaan dihapus (membuat `desk.log` 500 KB di NUC).
-- [ ] **[REC-26] Hardware Video Decode (VA-API) Lengkap di Runtime Chrome/Add-on (`chromium.rs`, `apps.rs`)**
+- [x] **[REC-26] Hardware Video Decode (VA-API) Lengkap di Runtime Chrome/Add-on (`chromium.rs`, `apps.rs`)**
   - Sertakan driver `intel-media-va-driver` / `mesa-va-drivers` di runtime Debian/Chromium dan pastikan flag VA-API aktif saat `/dev/dri/renderD128` tersedia agar decoding video YouTube 1080p/4K, Google Meet, dan VLC ditangani blok hardware GPU Intel/AMD.
+  - 2026-12-18 (NUC, Intel Iris Plus 650): `chrome://gpu` shows Canvas, Compositing, Rasterization, WebGL, WebGPU and **Video Decode hardware accelerated**. Cause of the earlier software fallback: `scripts/build-chromium.sh` deleted `libgallium`/`libLLVM`/`libz3` and lacked `libegl1`; it now keeps them and adds `libegl1 libgles2 mesa-va-drivers intel-media-va-driver vainfo`. Bundle 306 MB (was about 80 MB less); must be re-hosted (R-09/R-12). Not yet: a real video played and watched in `intel_gpu_top`, Firefox, and AMD/NVIDIA machines.
+  - 2026-12-18: proven with a played video (H.264 720p30 in Chrome 159 on Intel Iris Plus 650): the GPU process's `drm-engine-video` grew 219 ms in 5 s (4% of the video engine), VA-API `iHD` loaded. Still open for other machines: Firefox, AMD (`radeonsi`) and NVIDIA.
 - [x] **[REC-27] Parallel Early-Boot: Luncurkan Desktop Lebih Awal (`moolux-init`)**
   - Begitu DRM, input, dan `/persist` siap, luncurkan `desk --boot` secara paralel sementara daemon latar (`wifi daemon`, `bt daemon`, `mdns`, `sshd`) berinisialisasi di background untuk memangkas waktu *boot-to-desktop*.
   - 2026-12-17: layanan sudah jalan paralel; yang menahan desktop ternyata `netctl init` (DHCP 4,5 dtk di eth0 tanpa kabel + 4,5 dtk di wlan0 belum tersambung, terukur di NUC: desk mulai detik ke-16). Sekarang Wi-Fi belum tersambung dilewati dan init menunggu maksimal 1,5 dtk.

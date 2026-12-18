@@ -115,8 +115,38 @@ impl State {
     pub(super) fn ask_size(&mut self, i: usize, w: i32, h: i32) {
         let serial = self.serial();
         let win = &self.windows[i];
-        win.toplevel.configure(w, h, Vec::new());
+        win.toplevel.configure(w, h, self.states_of(i));
         win.xdg.configure(serial);
+    }
+
+    /// What xdg_shell calls the states of a toplevel: 2 fills the screen, 4 is the active window.
+    pub(super) fn states_of(&self, i: usize) -> Vec<u8> {
+        let w = &self.windows[i];
+        let mut states: Vec<u32> = Vec::new();
+        if w.full.is_some() {
+            states.push(2);
+        }
+        if self.activated.as_ref() == Some(&w.surface) {
+            states.push(4);
+        }
+        states.into_iter().flat_map(u32::to_ne_bytes).collect()
+    }
+
+    /// Tell the window that gained the keyboard focus, and the one that lost it, so that GTK
+    /// and the like draw the first as in use and the second as in the background (without
+    /// this every dialog looks washed out).
+    pub(super) fn sync_activation(&mut self) {
+        let now = self.focused_window().filter(|&i| !self.windows[i].minimized).map(|i| self.windows[i].surface.clone());
+        if now == self.activated {
+            return;
+        }
+        let before = std::mem::replace(&mut self.activated, now.clone());
+        for surface in [before, now].into_iter().flatten() {
+            if let Some(i) = self.windows.iter().position(|w| w.surface == surface) {
+                let (w, h) = Self::size_of(&self.windows[i].surface);
+                self.ask_size(i, w, h);
+            }
+        }
     }
 
     /// The room for a window's content: the screen less the panel and the title bar.

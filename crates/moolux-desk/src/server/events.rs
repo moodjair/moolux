@@ -619,6 +619,7 @@ impl State {
                     self.moved(alone, dirty);
                 }
             }
+            Event::Finger { slot, phase, x, y } => self.finger_event(slot, phase, x, y),
             Event::Button { code, down, touch } => {
                 self.touch = touch;
                 // The on-screen keyboard first: a finger on it is no gesture for a window.
@@ -762,8 +763,55 @@ impl State {
         }
     }
 
+    /// A finger beside the first, for the program that has the first: it is a touch point of
+    /// its own (numbered from 1; the first is 0).
+    fn finger_event(&mut self, slot: u32, phase: crate::input::Phase, x: f64, y: f64) {
+        use crate::input::Phase;
+        let Some((surface, ox, oy)) = self.finger_on.clone().filter(|f| f.0.is_alive()) else { return };
+        let (w, h) = self.screen;
+        let (px, py) = ((x * (w - 1) as f64) as i32 - ox, (y * (h - 1) as f64) as i32 - oy);
+        let (id, time) = (slot as i32 + 1, self.time());
+        match phase {
+            Phase::Down => {
+                if self.extra_fingers.contains(&slot) {
+                    return;
+                }
+                self.extra_fingers.push(slot);
+            }
+            Phase::Move | Phase::Up => {
+                if !self.extra_fingers.contains(&slot) {
+                    return;
+                }
+                if phase == Phase::Up {
+                    self.extra_fingers.retain(|s| *s != slot);
+                }
+            }
+        }
+        self.serial = self.serial.wrapping_add(1);
+        let serial = self.serial;
+        for t in self.touches.iter().filter(|t| t.id().same_client_as(&surface.id())) {
+            match phase {
+                Phase::Down => t.down(serial, time, &surface, id, px as f64, py as f64),
+                Phase::Move => t.motion(time, id, px as f64, py as f64),
+                Phase::Up => t.up(serial, time, id),
+            }
+            t.frame();
+        }
+        self.dirty = true;
+    }
+
     fn touch_up(&mut self) -> bool {
         let Some((surface, ..)) = self.finger_on.take() else { return false };
+        let extra = std::mem::take(&mut self.extra_fingers);
+        if surface.is_alive() && !extra.is_empty() {
+            self.serial = self.serial.wrapping_add(1);
+            let (serial, time) = (self.serial, self.time());
+            for t in self.touches.iter().filter(|t| t.id().same_client_as(&surface.id())) {
+                for slot in &extra {
+                    t.up(serial, time, *slot as i32 + 1);
+                }
+            }
+        }
         (self.left_down, self.dirty) = (false, true);
         if surface.is_alive() {
             self.serial = self.serial.wrapping_add(1);
@@ -778,6 +826,7 @@ impl State {
     }
 
     fn touch_cancel(&mut self) {
+        self.extra_fingers.clear();
         let Some((surface, ..)) = self.finger_on.take() else { return };
         if surface.is_alive() {
             for t in self.touches.iter().filter(|t| t.id().same_client_as(&surface.id())) {

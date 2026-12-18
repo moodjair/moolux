@@ -2,6 +2,8 @@
 # Publish a signed bundle as the update source that installed systems read:
 #   KERNEL_FLAVOR=lts EDITION=gui ./scripts/make-bundle.sh
 #   ./scripts/publish-release.sh build/moolux-7.0.0.bundle [--dry-run]
+# The channel is the name of the GitHub release (its tag): `latest` by default; CHANNEL=testing
+# or CHANNEL=stable keep a test build apart from the one everybody gets.
 # It makes manifest, manifest.sig and the bundle (scripts/make-release.sh) and uploads them to
 # the GitHub release tagged `latest` (made if missing). On a MooLux machine, once:
 #   moolux update source https://github.com/OWNER/REPO/releases/download/latest
@@ -14,6 +16,8 @@ cd "$(dirname "$0")/.."
 BUNDLE="${1:?usage: $0 BUNDLE [--dry-run]}"
 DRY="${2:-}"
 case "$DRY" in "" | --dry-run) ;; *) echo "usage: $0 BUNDLE [--dry-run]" >&2; exit 1 ;; esac
+CHANNEL="${CHANNEL:-latest}"
+case "$CHANNEL" in "" | *[!a-z0-9._-]*) echo "usage: CHANNEL is lower case letters, digits, . _ -" >&2; exit 1 ;; esac
 OUT=build/release
 rm -rf "$OUT"
 ./scripts/make-release.sh "$BUNDLE" "$OUT"
@@ -36,10 +40,11 @@ TOKEN="${GITHUB_TOKEN:-$(printf 'protocol=https\nhost=github.com\n\n' | GIT_TERM
 [ -n "$TOKEN" ] || { echo "[publish] no GitHub token (GITHUB_TOKEN or git credential)" >&2; exit 1; }
 REPO="$(git remote get-url origin | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##')"
 BUNDLE_NAME="$(basename "$BUNDLE")"
-GITHUB_TOKEN="$TOKEN" REPO="$REPO" BUNDLE_NAME="$BUNDLE_NAME" python3 -I - <<'PY'
+GITHUB_TOKEN="$TOKEN" REPO="$REPO" BUNDLE_NAME="$BUNDLE_NAME" CHANNEL="$CHANNEL" python3 -I - <<'PY'
 import json, os, urllib.error, urllib.request
 
 repo = os.environ['REPO']
+channel = os.environ['CHANNEL']
 api = 'https://api.github.com/repos/%s' % repo
 
 
@@ -52,13 +57,13 @@ def call(url, data=None, method=None, ctype='application/json'):
 
 
 try:
-    release = call(api + '/releases/tags/latest')
+    release = call(api + '/releases/tags/' + channel)
 except urllib.error.HTTPError as e:
     if e.code != 404:
         raise
-    release = call(api + '/releases', json.dumps({'tag_name': 'latest', 'name': 'MooLux update channel',
+    release = call(api + '/releases', json.dumps({'tag_name': channel, 'name': 'MooLux update channel: ' + channel,
                    'body': 'Signed update source for `moolux update`. Not a download for people: use the ISO.',
-                   'target_commitish': 'main', 'prerelease': False}).encode())
+                   'target_commitish': 'main', 'prerelease': channel == 'testing'}).encode())
 upload = release['upload_url'].split('{')[0]
 for name in (os.environ['BUNDLE_NAME'], 'manifest', 'manifest.sig'):
     for old in release.get('assets', []):
@@ -68,4 +73,4 @@ for name in (os.environ['BUNDLE_NAME'], 'manifest', 'manifest.sig'):
         call(upload + '?name=' + name, f.read(), 'POST', 'application/octet-stream')
     print('[publish] uploaded', name)
 PY
-echo "[publish] done. On a MooLux system: moolux update source https://github.com/$REPO/releases/download/latest"
+echo "[publish] done. On a MooLux system: moolux update source https://github.com/$REPO/releases/download/$CHANNEL"
