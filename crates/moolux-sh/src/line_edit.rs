@@ -137,6 +137,40 @@ fn redraw_prompt(prompt: &str, buf: &str, cursor: usize) {
     let _ = out.flush();
 }
 
+/// Ctrl+R: type to find the last command containing the text, Ctrl+R again for the one
+/// before it. Enter or any movement key takes the command into the line (it is not run until
+/// Enter is pressed again); Esc, Ctrl+G or Ctrl+C give the line back as it was.
+fn reverse_search(history: &[String]) -> Option<String> {
+    let mut needle = String::new();
+    let mut hit: Option<usize> = None;
+    loop {
+        let shown = hit.map(|i| history[i].as_str()).unwrap_or("");
+        let failing = !needle.is_empty() && hit.is_none();
+        let mut out = io::stdout();
+        let _ = write!(out, "\r\x1b[2K({}reverse-i-search)`{}': {}", if failing { "failing " } else { "" }, needle, unicode::shown(shown));
+        let _ = out.flush();
+        let Some(key) = read_key_timeout(-1) else { continue };
+        match key {
+            Key::Char(c) => {
+                needle.push(c);
+                // A longer text may still match the entry already found.
+                hit = crate::history::search_back(history, &needle, hit.map_or(history.len(), |i| i + 1));
+            }
+            Key::Backspace => {
+                needle.pop();
+                hit = crate::history::search_back(history, &needle, history.len());
+            }
+            Key::Ctrl('r') => {
+                if let Some(i) = hit.or(Some(history.len())).and_then(|from| crate::history::search_back(history, &needle, from)) {
+                    hit = Some(i);
+                }
+            }
+            Key::Esc | Key::Ctrl('g') | Key::Ctrl('c') => return None,
+            _ => return hit.map(|i| history[i].clone()),
+        }
+    }
+}
+
 pub fn read_command_line(prompt: &str, history: &mut Vec<String>) -> ReadOutcome {
     if !is_tty_stdin() {
         let mut out = io::stdout();
@@ -169,13 +203,7 @@ pub fn read_command_line(prompt: &str, history: &mut Vec<String>) -> ReadOutcome
                 let mut out = io::stdout();
                 let _ = write!(out, "\r\n");
                 let _ = out.flush();
-                let trimmed = buf.trim().to_string();
-                if !trimmed.is_empty() && history.last() != Some(&trimmed) {
-                    if history.len() >= 100 {
-                        history.remove(0);
-                    }
-                    history.push(trimmed);
-                }
+                crate::history::record(history, &buf);
                 return ReadOutcome::Line(buf);
             }
             Key::Ctrl('c') => {
@@ -191,6 +219,18 @@ pub fn read_command_line(prompt: &str, history: &mut Vec<String>) -> ReadOutcome
                     let _ = out.flush();
                     return ReadOutcome::Eof;
                 }
+            }
+            Key::Ctrl('r') => {
+                let saved = buf.clone();
+                match reverse_search(history) {
+                    Some(found) => {
+                        buf = found;
+                        cursor = buf.len();
+                    }
+                    None => (buf, cursor) = (saved, cursor.min(buf.len())),
+                }
+                hist_idx = history.len();
+                redraw_prompt(prompt, &buf, cursor);
             }
             Key::Ctrl('l') => {
                 let mut out = io::stdout();

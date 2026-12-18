@@ -6,13 +6,13 @@ use moolux_desk::canvas::compose;
 use moolux_desk::unicode::char_width;
 use vte::{Params, Perform};
 
-const HISTORY: usize = 2000;
+const HISTORY: usize = 10_000;
 
-pub const FG: u32 = 0xdadada;
-pub const BG: u32 = 0x262626;
+pub const FG: u32 = 0xeeeeee;
+pub const BG: u32 = 0x1e1e22;
 const BASE: [u32; 16] = [
-    0x262626, 0xcc4c4c, 0x8fa876, 0xc7a23a, 0x3b6fd1, 0xa458b8, 0x2fa3a3, 0xc0c2c6,
-    0x5c6068, 0xff6e6e, 0xa9c48c, 0xf4d35e, 0x6c9bff, 0xd07fe6, 0x52d6d6, 0xffffff,
+    0x241f31, 0xc01c28, 0x2ec27e, 0xf5c211, 0x1e78e4, 0x9841bb, 0x0ab9dc, 0xc0bfbc,
+    0x5e5c64, 0xed333b, 0x57e389, 0xf8e45c, 0x51a1ff, 0xc061cb, 0x4fd2fd, 0xffffff,
 ];
 
 /// The right half of a wide (CJK, emoji) character, which takes two cells, has
@@ -484,6 +484,15 @@ mod tests {
         let mut g = Grid::new(4, 2);
         feed(&mut g, "abcdef\r\ngh");
         assert_eq!((line(&g, 0), line(&g, 1)), ("ef".into(), "gh".into()));
+    }
+
+    #[test]
+    fn scrollback_keeps_ten_thousand_lines() {
+        let mut g = Grid::new(4, 2);
+        for i in 0..10_050 {
+            feed(&mut g, &format!("{}\r\n", i % 10));
+        }
+        assert_eq!(g.history.len(), 10_000);
     }
 
     #[test]

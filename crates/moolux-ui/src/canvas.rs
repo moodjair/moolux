@@ -240,8 +240,9 @@ impl Canvas<'_> {
             match ui_glyph(c) {
                 Some(g) => {
                     let (left, top) = (x + g.left, y + BASELINE - g.bottom - g.h);
-                    for (i, &a) in g.cover.iter().enumerate() {
-                        self.blend(left + i as i32 % g.w, top + i as i32 / g.w, fg, a as u32);
+                    // Three coverage values per pixel: red, green and blue stripes of the screen.
+                    for (i, rgb) in g.cover.chunks_exact(3).enumerate() {
+                        self.blend_stripes(left + i as i32 % g.w, top + i as i32 / g.w, fg, [rgb[0] as u32, rgb[1] as u32, rgb[2] as u32]);
                     }
                     x += g.advance;
                 }
@@ -287,6 +288,7 @@ struct Glyph {
     bottom: i32,
     w: i32,
     h: i32,
+    /// Coverage of each pixel's red, green and blue stripe, three bytes a pixel.
     cover: Vec<u8>,
 }
 
@@ -310,7 +312,7 @@ fn ui_glyph(c: char) -> Option<Rc<Glyph>> {
                 if font.lookup_glyph_index(c) == 0 {
                     return None;
                 }
-                let (m, cover) = font.rasterize(c, UI_SIZE);
+                let (m, cover) = font.rasterize_subpixel(c, UI_SIZE);
                 Some(Rc::new(Glyph { advance: m.advance_width.round() as i32, left: m.xmin, bottom: m.ymin, w: m.width as i32, h: m.height as i32, cover }))
             })
             .clone()
@@ -406,6 +408,17 @@ impl Canvas<'_> {
         }
     }
 
+    /// As `blend`, with its own coverage for each colour stripe of the pixel (subpixel
+    /// antialiasing: the letters' edges are three times finer than the pixels). With the
+    /// same coverage in all three this is `blend`.
+    fn blend_stripes(&mut self, x: i32, y: i32, colour: u32, a: [u32; 3]) {
+        if a == [0; 3] || x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return;
+        }
+        let at = (y * self.w + x) as usize;
+        self.px[at] = mix_stripes(self.px[at], colour, a);
+    }
+
     /// Darken a rectangle by `a` out of 255: shadows and see-through panels.
     pub fn shade(&mut self, x: i32, y: i32, w: i32, h: i32, a: u32) {
         let (x0, x1) = (x.clamp(0, self.w), (x + w).clamp(0, self.w));
@@ -470,6 +483,14 @@ pub fn mix(back: u32, front: u32, a: u32) -> u32 {
     })
 }
 
+/// `mix` with a coverage for each of red, green and blue.
+pub fn mix_stripes(back: u32, front: u32, a: [u32; 3]) -> u32 {
+    [(16, a[0]), (8, a[1]), (0, a[2])].iter().fold(0, |out, &(s, a)| {
+        let (b, f) = ((back >> s) & 255, (front >> s) & 255);
+        out | (((b * (255 - a) + f * a) / 255) << s)
+    })
+}
+
 /// Which sides of the cell a box drawing character reaches: up 1, down 2, left 4, right 8.
 fn box_sides(c: char) -> Option<u8> {
     Some(match c {
@@ -519,6 +540,11 @@ mod tests {
         for c in ['→', '•', '✓', '…', 'é', 'Ω', 'я'] {
             assert!(ui_glyph(c).is_some(), "{c}");
         }
+        // Subpixel coverage: three values a pixel; equal ones mix as the plain `mix`.
+        let g = ui_glyph('l').unwrap();
+        assert_eq!(g.cover.len(), (g.w * g.h * 3) as usize);
+        assert_eq!(mix_stripes(0x102030, 0xf0e0d0, [128; 3]), mix(0x102030, 0xf0e0d0, 128));
+        assert_eq!(mix_stripes(0x000000, 0xffffff, [255, 0, 128]), 0xff0080);
         assert!(ui_glyph('─').is_none() && ui_glyph('漢').is_none());
         // What is drawn stays inside the width it was measured at, and inside the line.
         let w = text_width("Ågjy…") as usize;

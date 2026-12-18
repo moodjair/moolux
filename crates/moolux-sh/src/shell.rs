@@ -1891,6 +1891,22 @@ impl Shell {
         out
     }
 
+    /// Where this shell keeps its history between runs.
+    pub fn history_file(&self) -> std::path::PathBuf {
+        crate::history::path(self.vars.get("HISTFILE").map(String::as_str), self.vars.get("HOME").map(String::as_str))
+    }
+
+    /// For a shell with a person at the keyboard: the history of the shells before it, the
+    /// sizes, and the usual `ll`/`la`/`l` (an alias already made by a profile stays).
+    pub fn init_interactive(&mut self) {
+        self.set_var("HISTSIZE", crate::history::SIZE.to_string());
+        self.set_var("HISTFILESIZE", crate::history::FILE_SIZE.to_string());
+        self.history = crate::history::load(&self.history_file());
+        for (name, value) in [("ll", "ls -alF"), ("la", "ls -A"), ("l", "ls -CF")] {
+            self.aliases.entry(name.to_string()).or_insert_with(|| value.to_string());
+        }
+    }
+
     pub fn init_login(&mut self) {
         // Source /etc/profile and ~/.profile / ~/.shrc for interactive shells.
         for f in ["/etc/profile", "/root/.profile", "/root/.shrc"] {

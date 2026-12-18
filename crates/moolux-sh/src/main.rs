@@ -3,6 +3,7 @@ mod cmds;
 mod fbview;
 mod help_gnu;
 mod help_pages;
+mod history;
 mod line_edit;
 mod mc;
 mod motd;
@@ -51,6 +52,7 @@ pub fn print_help() {
 fn interactive(sh: &mut Shell) -> i32 {
     shell::catch_sigint();
     sh.init_login();
+    sh.init_interactive();
     let mut pending = String::new();
     while sh.exit_requested().is_none() {
         sh.reap_jobs();
@@ -59,7 +61,14 @@ fn interactive(sh: &mut Shell) -> i32 {
         sh.set_var("HOSTNAME", host);
         let prompt = sh.prompt(!pending.is_empty());
         let mut history = std::mem::take(&mut sh.history);
+        let before = (history.len(), history.last().cloned());
         let outcome = read_command_line(&prompt, &mut history);
+        // A line the editor added goes to the file at once, so another terminal sees it.
+        if (history.len(), history.last().cloned()) != before {
+            if let Some(last) = history.last() {
+                history::append(&sh.history_file(), last);
+            }
+        }
         sh.history = history;
         match outcome {
             ReadOutcome::Eof => break,
