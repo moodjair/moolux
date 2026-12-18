@@ -72,6 +72,8 @@ jobs:
           cp build/moolux-*.iso build/*.qcow2 build/*.vmdk dist/
           [ -f build/moolux-$(cat VERSION).bundle ] && cp build/moolux-$(cat VERSION).bundle dist/ || true
           cp kernel.lock dist/
+          # The bill of materials of the Rust workspace (CycloneDX), covered by SHA256SUMS and its signature.
+          python3 scripts/make-sbom.py > dist/sbom.cdx.json
           (cd dist && sha256sum * > SHA256SUMS)
           if [ "$SIGN" = 1 ]; then
             openssl pkeyutl -sign -rawin -inkey ~/.config/moolux/update.key -in dist/SHA256SUMS -out dist/SHA256SUMS.sig

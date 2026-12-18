@@ -46,10 +46,11 @@
   - *Verify:* `cargo test -p moolux-os --target x86_64-unknown-linux-musl`.
 
   - 2026-12-18 (Claude): the initramfs is now packed as two concatenated layers when the build has kernel modules: userspace first (all directories, `.user` beside it), then the base (`lib/modules`, `lib/firmware`; its size and SHA-256 in `.layers`). `DELTA=1 scripts/make-bundle.sh` makes `NAME-VERSION.delta.bundle` (userspace + a signed release note that names the kernel's SHA-256 and the base's size and SHA-256); `make-release.sh` offers it in the manifest (`delta=`, `delta_size=`, `delta_sha256=`, ignored by older systems) and `publish-release.sh` uploads it. `slots.rs` `Payload::from_delta` joins it to the running slot's kernel and base layer (checked against the signed note, spooled, read back by checksum); `updater.rs` `fetch` tries the delta first and falls back to the whole bundle when the base or kernel differs or the delta fails. Unit tests: compose, wrong base/kernel/key, fetch with/without a fitting base, tampered delta. Not yet seen: a real two-layer image booting (the kernel unpacks concatenated archives; the R-checkpoint boots it in QEMU) and a real delta size (expected ~15 MiB).
-- [ ] **[Q-76] Reproducible ISO Builds (`SOURCE_DATE_EPOCH`), Otomatisasi SBOM & Cek Update Kernel Alpine (`scripts/`, `.github/workflows/`)** *(dari `[REC-18]`)*
+- [~] **[Q-76] Reproducible ISO Builds (`SOURCE_DATE_EPOCH`), Otomatisasi SBOM & Cek Update Kernel Alpine (`scripts/`, `.github/workflows/`)** *(dari `[REC-18]`)*
   - `initramfs` dan bundle sudah reproducible; perluas `SOURCE_DATE_EPOCH` ke `scripts/make-iso.sh` agar ISO bit-for-bit deterministik, lampirkan SBOM CycloneDX/SPDX dari `scripts/make-sbom.py` ke setiap GitHub Release, dan tambahkan pengecekan berkala versi keamanan kernel Alpine di workflow audit.
   - *Verify:* dua kali build ISO menghasilkan hash identik + `python3 scripts/make-sbom.py`.
 
+  - 2026-12-18 (Claude): done: `scripts/make-iso.sh` with `SOURCE_DATE_EPOCH` (staged files touched, fixed volume date and FAT serial through small `xorriso`/`mformat` wrappers); `.github/workflows/release.yml` puts `sbom.cdx.json` (CycloneDX, 408 components) in `dist/` before `SHA256SUMS` is made and signed; `scripts/check-kernel.sh` + a `kernel` job in `audit.yml` (weekly) go red when Alpine has a newer `linux-lts` than `kernel.lock` (run now: up to date, 7.3.9-r0). **Blocked, hence `[~]`:** two ISO builds still differ in 3 bytes (measured). `grub-mkrescue` writes the clock into `.disk/TIME.uuid` and into the name the embedded EFI GRUB searches for, so the only fix is to freeze the clock: `make-iso.sh` uses `faketime` when it is installed (package `faketime`; not installed on this server, so that branch is untested). Renaming the file after the fact would break EFI boot, so it is not done. To finish: install `faketime`, build twice, compare `sha256sum`.
 ### Prioritas 2 — Kualitas Harian, Keamanan Protokol & UX Desktop (`[Q-77]`–`[Q-82]`)
 
 - [ ] **[Q-77] WPA3 SAE H2E (`moolux-wifi`) & Harness Coverage Fuzzing (`fuzz/`)** *(dari `[REC-09]`, `[R-10]`)*
@@ -501,7 +502,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 | ID | Ringkasan | Status | Lokasi / Referensi |
 |---|---|---|---|
 | **REC-01** | Pindahkan firmware & modul ke disk/SquashFS | `[~]` Selesai untuk sistem terinstal (`drivers.rs`, RAM 391→310 MiB); slim ISO SquashFS ditunda | Deferred Queue |
-| **REC-02** | Split/Delta OTA, HTTP Resume & Multi-Key | `[~]` Resume & multi-key selesai; split bundle dipromosikan | **`[Q-75]`** |
+| **REC-02** | Split/Delta OTA, HTTP Resume & Multi-Key | `[x]` Resume, multi-key & bundel userspace-only (delta) selesai 2026-12-18 | **`[Q-75]`** |
 | **REC-03** | Slot A/B untuk instalasi frugal/dual-boot | `[x]` Selesai (`moolux frugal setup`, QEMU 15/15) | Completed Archive |
 | **REC-04** | DRM Hardware Overlay Plane / Zero-Copy DMABUF | `[ ]` Dipromosikan | **`[Q-86]`** |
 | **REC-05** | Pisahkan Debian base runtime & izin sandbox per-app | `[ ]` Dipromosikan | **`[Q-84]`** |
@@ -509,7 +510,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 | **REC-07** | Wayland `text-input-v3` / IME & OSK polish | `[ ]` Dipromosikan | **`[Q-81]`** |
 | **REC-08** | Pecah file monolitik & ekstrak `moolux-ui` | `[x]` Selesai (`crates/moolux-ui`, `server.rs`/`files.rs`/`shell.rs` dipecah) | Completed Archive |
 | **REC-09** | Fuzzing parser protokol & WPA3 SAE H2E | `[~]` `mangle.rs` selesai; `cargo-fuzz` + SAE H2E dipromosikan | **`[Q-77]`** |
-| **REC-10** | Headless provisioning, CI release dry-run & bench gate | `[~]` `moolux seed` selesai; CI release & bench gate dipromosikan | **`[Q-74]`** |
+| **REC-10** | Headless provisioning, CI release dry-run & bench gate | `[x]` `moolux seed`, CI release gate (ukuran + bench) selesai 2026-12-18 | **`[Q-74]`** |
 | **REC-11** | Hardening TLS & Custom CA Store (`/etc/ssl/local/`) | `[~]` Custom CA selesai; `rustls-rustcrypto` tetap (keputusan `[R-01]`) | `[R-01]` / `SECURITY.md` |
 | **REC-12** | Daemon mixing audio `soundd` & per-app volume | `[ ]` Dipromosikan (digabung dengan `[Q-44]`) | **`[Q-85]`** |
 | **REC-13** | Enkripsi `moolux-vault` & session keyring | `[~]` Crate `moolux-vault` selesai; integrasi UI & keyring dipromosikan | **`[Q-78]`** |
@@ -517,7 +518,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 | **REC-15** | Backup inkremental deduplikasi chunk & Web UI restore | `[ ]` Dipromosikan | **`[Q-83]`** |
 | **REC-16** | `moolux-box`: cgroups v2 & `box pull` OCI | `[x]` Selesai (diuji `hello-world`, `busybox`, `nginx:alpine`) | Completed Archive |
 | **REC-17** | IPv6 Dual-Stack & firewall `inet` penuh | `[x]` Selesai (tabel `inet` aktif) | Completed Archive |
-| **REC-18** | Reproducible builds, SBOM & audit CVE | `[~]` Initramfs/bundle & `audit.yml` selesai; ISO & SBOM release dipromosikan | **`[Q-76]`** |
+| **REC-18** | Reproducible builds, SBOM & audit CVE | `[~]` SBOM di rilis + cek kernel Alpine selesai; ISO bit-for-bit butuh `faketime` | **`[Q-76]`** |
 | **REC-19** | Auto-discovery printer IPP & scanner `eSCL` | `[~]` Backend `print scan` selesai; UI Settings dipromosikan | **`[Q-79]`** |
 | **REC-20** | Hotplug multi-monitor DRM & hardware Gamma LUT | `[ ]` Dipromosikan | **`[Q-82]`** |
 | **REC-21** | Auto-increment `VERSION` (`7.1.x`) tiap release | `[x]` Selesai di `scripts/publish-release.sh` (`7.1.2 → 7.1.3`) | Completed Archive |

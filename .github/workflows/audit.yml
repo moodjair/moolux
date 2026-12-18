@@ -15,3 +15,12 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories
+  kernel:
+    # The images carry an Alpine kernel pinned in kernel.lock; a security fix does not reach
+    # them until the pin is moved (scripts/bump-kernel.sh). This job turns red when one is due.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is kernel.lock on the newest Alpine linux-lts?
+        run: sh scripts/check-kernel.sh
