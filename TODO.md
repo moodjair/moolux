@@ -368,6 +368,7 @@
   - Persist GTK3 `GSETTINGS_BACKEND=keyfile` (`~/.config/glib-2.0/settings/keyfile`) inside `/profile/` instead of ephemeral `tmpfs` `/home`, initialize a sensible smaller default dialog size (e.g., `720x480`), and ensure `server.rs` respects and preserves user-resized Save As / transient dialog dimensions instead of snapping back.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
+  - 2026-12-18 (NUC, Chrome 159 as guest): dialog opens in `user/Downloads` of the sandbox home; it looked washed out because `desk` never sent the `activated` state to any window (GTK draws unfocused windows pale). Fixed in `server/windows.rs` (`sync_activation`, `states_of`); the remembered size (keyfile) was 1124x822 from earlier use, so the 720x480 default only applies to a fresh profile.
 - [x] **[Q-66] Text Editor Essentials: Word Wrap, Line Numbers, Find & Replace, Go to Line & Status Bar (`moolux-desk`)**
   - **2026-12-17 (Claude):** word wrap (Alt+Z), ganti (Ctrl+H), ke baris (Ctrl+G, cari lagi = F3), indentasi otomatis; zoom huruf belum ada. Tes unit lulus; tes desktop/NUC belum.
   - *(Assigned by Antigravity 2026-12-17 — NUC Field Test Round 2)*

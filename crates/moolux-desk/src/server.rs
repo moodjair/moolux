@@ -336,6 +336,9 @@ struct State {
     /// Which kind of popup is open, and since when: a new one fades in like the menu.
     popup_kind: Option<std::mem::Discriminant<Popup>>,
     popup_since: Option<Instant>,
+    /// The window that was last told it is the active one (`activated`), so that toolkits
+    /// draw it as focused and the others as in the background.
+    activated: Option<wl_surface::WlSurface>,
     slid: Instant,
     /// The screen is locked: the greeter is shown over a session that goes on.
     screen_locked: bool,
@@ -848,6 +851,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         menu_since: None,
         popup_kind: None,
         popup_since: None,
+        activated: None,
         slid: Instant::now(),
         screen_locked: false,
         last_input: Instant::now(),
@@ -1107,6 +1111,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         }
         state.record_tick(&back);
         state.note_popup();
+        state.sync_activation();
         state.dirty |= state.fade.is_some() || state.starting.is_some() || state.menu_fading() || state.popup_fading();
         let drew = state.dirty;
         if state.dirty {

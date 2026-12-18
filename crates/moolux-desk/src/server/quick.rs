@@ -145,6 +145,9 @@ impl State {
         w.toplevel.configure(width, height, states);
         w.xdg.configure(serial);
         self.dirty = true;
+        // Asking again lets the window keep the active state next to the new one.
+        let (cw, ch) = (width, height);
+        self.ask_size(i, cw, ch);
     }
 
     /// The full screen window over everything of the desktop's own.
