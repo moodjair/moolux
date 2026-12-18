@@ -307,8 +307,30 @@ impl State {
             }
             return;
         };
+        if title && code == 0x112 {
+            // Middle-click on titlebar lowers the window.
+            let win = self.windows.remove(i);
+            self.windows.insert(0, win);
+            self.dirty = true;
+            return;
+        }
+        // Alt+Right-Drag resizes the window from anywhere inside it.
+        if code == 0x111 && self.mods & 8 != 0 && self.mods & 68 == 0 {
+            self.raise(i);
+            let top = self.windows.len() - 1;
+            let w = &self.windows[top];
+            let (ww, wh) = Self::size_of(&w.surface);
+            let edges = (if x < w.x + ww / 2 { 4 } else { 8 }) | (if y < w.y + wh / 2 { 1 } else { 2 });
+            self.resize = Some(Resize { surface: w.surface.clone(), edges, from: (x, y), start: (w.x, w.y, ww, wh), asked: (ww, wh), sent: (ww, wh), sent_at: Instant::now() });
+            return;
+        }
         self.raise(i);
         let top = self.windows.len() - 1;
+        if title && code == 0x111 {
+            // Right-click on titlebar opens the window menu.
+            self.open_task_menu(top, x);
+            return;
+        }
         let (ww, _) = Self::size_of(&self.windows[top].surface);
         let w = &self.windows[top];
         if title {
@@ -440,6 +462,19 @@ impl State {
                 }
                 return;
             }
+            // Alt+Space (code 57): open the window menu for the top/focused window.
+            if code == 57 && self.mods & 8 != 0 && self.mods & 68 == 0 {
+                if let Some(top) = self.windows.len().checked_sub(1) {
+                    let x = self.windows[top].x + 24;
+                    self.open_task_menu(top, x);
+                    return;
+                }
+            }
+            // Alt+F2 (code 60): open the search/Run dialog.
+            if code == 60 && self.mods & 8 != 0 && self.mods & 68 == 0 {
+                self.toggle_search(false);
+                return;
+            }
             // The usual shortcuts: a terminal, the files, the task manager.
             let app = match code {
                 20 if self.mods & 12 == 12 => Some("term"),
@@ -491,8 +526,8 @@ impl State {
             if self.desk_key(code) || self.tile_key(code) || self.clips_key(code) {
                 return;
             }
-            // Alt+Tab chooses among the windows of the workspace, Alt+F4 closes one.
-            if code == 15 && self.mods & 8 != 0 {
+            // Alt+Tab / Alt+~ (grave, code 41) choose among the windows of the workspace; Alt+F4 closes one.
+            if (code == 15 || code == 41) && self.mods & 8 != 0 {
                 self.alt_tab(self.mods & 1 != 0);
                 return;
             }

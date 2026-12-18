@@ -561,6 +561,13 @@ impl State {
 /// How long after the lock, or after the time to lock when nothing locks, the screen goes
 /// dark.
 const BLANK_AFTER: u64 = 120;
+/// Idle dim delay (seconds) and target brightness percent on battery only (Q-88).
+const IDLE_DIM_AFTER: u64 = 90;
+const IDLE_DIM_PERCENT: u32 = 30;
+
+fn idle_dim_due(idle: u64, on_battery: bool, locked: bool) -> bool {
+    on_battery && !locked && idle >= IDLE_DIM_AFTER
+}
 
 /// Whether the monitor should be dark: `idle` seconds without input, `lock_after` minutes
 /// the configured time to lock (0: never).
