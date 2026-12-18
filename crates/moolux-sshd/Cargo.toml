@@ -16,3 +16,4 @@ rand = "0.10"
 russh = { package = "nordisk-russh", version = "0.65", default-features = false }
 rustix = { workspace = true, features = ["fs", "process", "pty", "termios", "stdio"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "process", "sync", "time"] }
+tokio-stream = { version = "0.1", features = ["net"] }

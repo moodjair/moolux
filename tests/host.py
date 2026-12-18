@@ -25,6 +25,17 @@ def setup():
             os.symlink('sh', BIN + '/' + name)
 
 
+def link_ssh_tools():
+    """sshd and the names it answers to (the agent tests need them)."""
+    source = ROOT + '/build/rootfs/bin'
+    if not os.path.exists(source + '/sshd'):
+        return False
+    shutil.copy(source + '/sshd', BIN + '/sshd')
+    for name in ('ssh', 'ssh-keygen', 'ssh-agent', 'ssh-add'):
+        os.symlink('sshd', BIN + '/' + name)
+    return True
+
+
 def start(argv, cwd, cols=90, rows=24):
     env = {'PATH': BIN, 'TERM': 'xterm', 'HOME': cwd}
     app = Terminal([BIN + '/' + argv[0]] + argv[1:], cwd=cwd, env=env, cols=cols, rows=rows)
@@ -53,6 +64,113 @@ def shell():
     r = subprocess.run([BIN + '/sh', ROOT + '/tests/shell.sh'], cwd=folder('shell', 'work'),
                        env={'PATH': BIN, 'HOME': WORK}, capture_output=True, text=True, timeout=60)
     check('shell behaviour (%s)' % r.stdout.strip().split('\n')[-1], r.returncode == 0, r.stdout + r.stderr)
+
+
+def pty_session(home, keys, extra_env=None):
+    """Run `sh -i` on a pty with HOME=home, type `keys` one by one, return what it showed."""
+    import pty
+    import select
+    env = {'PATH': BIN, 'HOME': home, 'TERM': 'xterm'}
+    env.update(extra_env or {})
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve(BIN + '/sh', [BIN + '/sh', '-i'], env)
+    out = b''
+
+    def drain(t):
+        nonlocal out
+        end = time.time() + t
+        while time.time() < end:
+            if select.select([fd], [], [], 0.1)[0]:
+                try:
+                    out += os.read(fd, 4096)
+                except OSError:
+                    return
+    drain(1.0)
+    for k in keys:
+        os.write(fd, k)
+        drain(0.5)
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+    os.waitpid(pid, 0)
+    return out.decode(errors='replace')
+
+
+def history():
+    print('history')
+    home = folder('history', 'home')
+    pty_session(home, [b'echo first-cmd\r', b' echo secret-cmd\r', b'echo second-cmd\r', b'exit\r'])
+    saved = read(home + '/.sh_history')
+    check('commands are saved to ~/.sh_history', 'echo first-cmd' in saved and 'echo second-cmd' in saved, saved)
+    check('a line that starts with a space is not saved', 'secret-cmd' not in saved, saved)
+    check('the history file is private', os.stat(home + '/.sh_history').st_mode & 0o777 == 0o600)
+    # A new terminal starts with the history of the one before (the reported bug).
+    shown = pty_session(home, [b'\x1b[A', b'\x1b[A', b'\x15', b'exit\r'])
+    check('a new shell: Up brings back the earlier command', 'echo second-cmd' in shown, shown)
+    shown = pty_session(home, [b'\x12first', b'\x1b', b'exit\r'])
+    check('Ctrl+R searches back', 'reverse-i-search' in shown and 'echo first-cmd' in shown, shown)
+    shown = pty_session(home, [b'alias\r', b'exit\r'])
+    check('ll, la and l are aliases', all(a in shown for a in ("ll=", "la=", "l=")), shown)
+    shown = pty_session(home, [b'echo viaenv\r', b'exit\r'], {'HISTFILE': home + '/other_history'})
+    check('HISTFILE chooses the file', 'echo viaenv' in read(home + '/other_history'))
+
+
+def agent():
+    print('ssh-agent')
+    if not link_ssh_tools():
+        return print('  (no sshd in build/rootfs: skipped)')
+    ssh = folder('agent', 'home', '.ssh')
+    home = os.path.dirname(ssh)
+    env = {'PATH': BIN, 'HOME': home}
+    run = lambda argv, **kw: subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30, **kw)
+    run([BIN + '/ssh-keygen', ssh + '/id_ed25519'])
+    shutil.copy(ssh + '/id_ed25519.pub', ssh + '/authorized_keys')
+    sock = WORK + '/agent.sock'
+    r = run([BIN + '/ssh-agent', '-a', sock])
+    check('ssh-agent prints SSH_AUTH_SOCK and leaves the shell', 'SSH_AUTH_SOCK=' + sock in r.stdout and r.returncode == 0, r.stdout + r.stderr)
+    pid = int(re.search(r'SSH_AGENT_PID=(\d+)', r.stdout).group(1)) if 'SSH_AGENT_PID' in r.stdout else 0
+    env['SSH_AUTH_SOCK'] = sock
+    check('the socket is private', os.stat(sock).st_mode & 0o777 == 0o600)
+    r = run([BIN + '/ssh-add', '-l'])
+    check('a new agent has no keys', r.returncode == 1 and 'no identities' in r.stdout, r.stdout + r.stderr)
+    r = run([BIN + '/ssh-add', ssh + '/id_ed25519'])
+    check('ssh-add adds a key', 'Identity added' in r.stdout, r.stdout + r.stderr)
+    r = run([BIN + '/ssh-add', '-l'])
+    check('and it is listed', 'SHA256:' in r.stdout and 'ssh-ed25519' in r.stdout, r.stdout + r.stderr)
+    # A private sshd (as this user): `ssh` logs in with the key file gone, through the agent.
+    write(WORK + '/passwd', 'u:x:%d:%d::%s:/bin/sh\n' % (os.getuid(), os.getgid(), home))
+    server = subprocess.Popen([BIN + '/sshd', '-p', '2297', '-b', '127.0.0.1', '-h', WORK + '/hostkey', '--passwd', WORK + '/passwd', '--log', WORK + '/sshd.log'],
+                              env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(1.5)
+        import base64
+        import struct
+        raw = base64.b64decode(''.join(l for l in open(WORK + '/hostkey') if not l.startswith('-----')))
+
+        def string(o):
+            n = struct.unpack('>I', raw[o:o + 4])[0]
+            return raw[o + 4:o + 4 + n], o + 4 + n
+        o = len(b'openssh-key-v1\0')
+        for _ in range(3):
+            _, o = string(o)
+        blob, _ = string(o + 4)
+        write(ssh + '/known_hosts', '[127.0.0.1]:2297 ssh-ed25519 %s\n' % base64.b64encode(blob).decode())
+        os.rename(ssh + '/id_ed25519', WORK + '/moved-key')
+        batch = {**env, 'MOOLUX_SSH_BATCH': '1'}
+        r = subprocess.run([BIN + '/ssh', '-p', '2297', 'u@127.0.0.1', 'echo', 'via-agent'], env=batch, capture_output=True, text=True, timeout=30)
+        check('ssh signs through the agent (the key file is gone)', 'via-agent' in r.stdout, r.stdout + r.stderr)
+        run([BIN + '/ssh-add', '-D'])
+        r = subprocess.run([BIN + '/ssh', '-p', '2297', 'u@127.0.0.1', 'echo', 'again'], env=batch, capture_output=True, text=True, timeout=30)
+        check('after ssh-add -D the agent no longer logs in', 'again' not in r.stdout, r.stdout + r.stderr)
+    finally:
+        server.kill()
+        if pid:
+            try:
+                os.kill(pid, 15)
+            except OSError:
+                pass
 
 
 def nano():
@@ -226,6 +344,8 @@ if __name__ == '__main__':
     try:
         setup()
         shell()
+        history()
+        agent()
         nano()
         nano_view()
         vi()

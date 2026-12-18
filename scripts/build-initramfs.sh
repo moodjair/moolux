@@ -152,6 +152,8 @@ fi
 ln -sf sshd "$ROOTFS_DIR/bin/ssh"
 ln -sf moolux "$ROOTFS_DIR/bin/curl"
 ln -sf sshd "$ROOTFS_DIR/bin/ssh-keygen"
+ln -sf sshd "$ROOTFS_DIR/bin/ssh-agent"
+ln -sf sshd "$ROOTFS_DIR/bin/ssh-add"
 ln -sf sshd "$ROOTFS_DIR/bin/passwd"
 ln -sf sshd "$ROOTFS_DIR/bin/login"
 ln -sf sshd "$ROOTFS_DIR/bin/adduser"

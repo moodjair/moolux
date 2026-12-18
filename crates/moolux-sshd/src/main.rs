@@ -1,5 +1,6 @@
 mod password;
 mod accounts_cli;
+mod agent;
 mod input;
 mod limits;
 mod pty_shell;
@@ -905,6 +906,8 @@ async fn main() {
     match prog {
         "ssh" => std::process::exit(ssh_client::run_ssh_client(&args).await),
         "ssh-keygen" => std::process::exit(ssh_client::run_ssh_keygen(&args)),
+        "ssh-agent" => std::process::exit(agent::run_agent(&args).await),
+        "ssh-add" => std::process::exit(agent::run_add(&args).await),
         "passwd" => std::process::exit(password::run_passwd(&args)),
         "login" => std::process::exit(password::run_login()),
         "adduser" => std::process::exit(accounts_cli::run_adduser(&args)),

@@ -344,6 +344,7 @@ pub async fn connect(
     // 1. Try public-key authentication first if key exists
     let mut authed = false;
     let mut key_candidates = Vec::new();
+    let explicit_key = identity.is_some();
     if let Some(id) = identity {
         key_candidates.push(id);
     } else {
@@ -356,7 +357,22 @@ pub async fn connect(
         key_candidates.push("/etc/ssh/id_ed25519".to_string());
     }
 
-    for kp in key_candidates {
+    // The agent first: it holds keys for this session, also ones whose file is gone.
+    if !explicit_key {
+        if let Ok(mut agent) = russh::keys::agent::client::AgentClient::connect_env().await {
+            if let Ok(ids) = agent.request_identities().await {
+                for id in ids {
+                    let russh::keys::agent::AgentIdentity::PublicKey { key, .. } = id else { continue };
+                    if let Ok(AuthResult::Success) = session.authenticate_publickey_with(&user, key, None, &mut agent).await {
+                        authed = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    for kp in if authed { Vec::new() } else { key_candidates } {
         if let Ok(pem) = fs::read_to_string(&kp) {
             if let Ok(priv_key) = PrivateKey::from_openssh(&pem) {
                 let key_with_alg = PrivateKeyWithHashAlg::new(Arc::new(priv_key), None);

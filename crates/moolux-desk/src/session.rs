@@ -19,6 +19,53 @@ pub struct Session {
     pub user: User,
     pub requests: UnixDatagram,
     runtime: String,
+    /// The account's `ssh-agent`, which lives as long as the session.
+    agent: Option<Child>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(mut a) = self.agent.take() {
+            let _ = a.kill();
+            let _ = a.wait();
+        }
+    }
+}
+
+/// Where the account's ssh agent listens (`SSH_AUTH_SOCK` of everything it starts).
+fn agent_socket(runtime: &str) -> String {
+    format!("{}/ssh-agent.sock", runtime)
+}
+
+/// Start `ssh-agent` as `u`: its keys are the account's own, in memory, never on disk, and
+/// nobody else can reach the socket (0600 in a 0700 directory). A missing program is no error:
+/// the session works without an agent.
+fn start_agent(u: &User, runtime: &str) -> Option<Child> {
+    let mut c = Command::new("/bin/ssh-agent");
+    c.args(["-D", "-a", &agent_socket(runtime)])
+        .env("XDG_RUNTIME_DIR", runtime)
+        .env("HOME", &u.home)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let (uid, gid) = (u.uid, u.gid);
+    let groups = moolux_users::groups::supplementary(u);
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        c.pre_exec(move || {
+            // An ordinary program: the protection from the OOM killer is the desktop's own.
+            let fd = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+            if fd >= 0 {
+                libc::write(fd, b"0".as_ptr().cast(), 1);
+                libc::close(fd);
+            }
+            if uid != 0 && (libc::setgroups(groups.len(), groups.as_ptr()) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0) {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    c.spawn().ok()
 }
 
 impl Session {
@@ -42,7 +89,8 @@ impl Session {
         give_sound(user.uid, user.gid);
         // For `who` and `last`; the desktop process lives as long as the session.
         users::sessions::start(&user.name, "seat0", "-", std::process::id());
-        Ok(Session { user, requests, runtime })
+        let agent = start_agent(&user, &runtime);
+        Ok(Session { user, requests, runtime, agent })
     }
 
     /// Start `desk ARGS` for this account. The browsers start as root, because they have to
@@ -58,6 +106,7 @@ impl Session {
         c.args(args)
             .env("WAYLAND_DISPLAY", SOCKET)
             .env("XDG_RUNTIME_DIR", &self.runtime)
+            .env("SSH_AUTH_SOCK", agent_socket(&self.runtime))
             .env("HOME", &u.home)
             .env("USER", &u.name)
             .env("LOGNAME", &u.name)
@@ -427,6 +476,11 @@ mod guest_tests {
         assert!(px.iter().any(|p| *p == 0xf2f2f2));
         // Nothing is drawn at the edges of a 600 pixel wide canvas.
         assert!((0..200).all(|y| px[y * 600] == 0 && px[y * 600 + 599] == 0));
+    }
+
+    #[test]
+    fn the_agent_socket_is_in_the_runtime_directory() {
+        assert_eq!(agent_socket("/run/user/1000"), "/run/user/1000/ssh-agent.sock");
     }
 
     #[test]
