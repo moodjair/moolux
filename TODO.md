@@ -2,7 +2,7 @@
 
 > **Handoff Note for Claude Sonnet / Coding Agents:**
 > **Antigravity** acts as the Analyst/Reviewer and places prioritized work into `## Active Queue for Claude (Assigned by Antigravity)` below; **Claude Code** acts as the Executor/Builder (see [CLAUDE.md](./CLAUDE.md)).
-> Work through `Active Queue for Claude` first (`[Q-72]` → `[Q-86]`), respecting `[~]` items awaiting NUC hardware checks, then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
+> Work through `Active Queue for Claude` first (`[Q-72]` → `[Q-87]`), respecting `[~]` items awaiting NUC hardware checks, then continue through **P0 → P5**. Keep all core OS invariants intact (pure-Rust static `x86_64-unknown-linux-musl` for core userspace, direct kernel APIs, PID 1 safety, QEMU-verified tests before pushing).
 > **Note on repo hygiene:** Prune merged git worktrees once active branches finish.
 
 ---
@@ -73,7 +73,7 @@
   - Tangani uevent hotplug DRM untuk monitor utama maupun tambahan tanpa restart compositor, simpan profil layout per monitor, dan ganti filter software Night Light dengan **CRTC hardware Gamma LUT** (nol beban CPU) dengan jadwal sore–pagi.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-### Prioritas 3 — Ekosistem, Backup, Audio & Hardware Compositing (`[Q-83]`–`[Q-86]`)
+### Prioritas 3 — Ekosistem, Backup, Audio, Compositing & Paritas Visual 6.0 (`[Q-83]`–`[Q-87]`)
 
 - [ ] **[Q-83] Backup Inkremental Deduplikasi Chunk Terenkripsi & Restore di Settings/Web UI (`moolux-os/src/backup.rs`, `moolux-desk`, `moolux-web`)** *(dari `[REC-15]`)*
   - `autobackup` sudah mendukung jadwal, enkripsi, rotasi, dan SFTP; tambahkan deduplikasi chunk terenkripsi, opsi tujuan S3/WebDAV, serta tombol **Restore** langsung dari Settings dan MooLux Web.
@@ -90,6 +90,29 @@
 - [ ] **[Q-86] Akselerasi Hardware DRM Overlay Plane / Zero-Copy DMABUF di Compositor (`moolux-desk/src/output.rs`, `server.rs`)** *(dari `[REC-04]`)*
   - Implementasikan secara bertahap DRM hardware overlay plane (minimal untuk jendela fullscreen video/browser/Meet) atau zero-copy DMABUF untuk menurunkan konsumsi CPU & baterai di layar Full HD/4K (verifikasi akhir di NUC).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` dan uji langsung di NUC.
+
+- [ ] **[Q-87] Paritas Visual Desktop MooLux 6.0 (Cinnamon `Mint-Y`), Ikon `Mint-Y` & Proporsi File Explorer `Nemo` (`moolux-ui`, `moolux-desk`)**
+  - *(Assigned 2026-12-18 — hasil analisa langsung NUC `djairx` MooLux 6.0 Cinnamon + Mint-Y + Nemo)*
+  - **Panel & Taskbar (`server.rs`, `server/paint.rs`, `server/events.rs`, `server/windows.rs`, `server/shell.rs`, `server/tips.rs`):**
+    - Pertahankan tinggi `PANEL_H = 40`, ubah warna latar panel ke `#1d1d21` (gaya `Mint-Y-Dark`).
+    - Tombol Start di kiri ujung menampilkan logo MooLux saja (`36 px`, `BUTTON_W = 48`) tanpa teks `"Menu"`.
+    - Terapkan *grouped-window-list* (*icon-only*): aplikasi yang di-*pin* menyatu dengan jendela aktif, garis indikator aktif `2 px` di bawah berwarna `#35a854`, latar *hover/focus* `#41584d`, *padding* kiri-kanan `8 px`, *badge* angka `#35a854` untuk multi-jendela, serta *thumbnail preview* horizontal saat *hover*.
+    - System tray kanan: ikon reguler `24 px`, ikon simbolik `16 px`, jam 24-jam + tanggal, dan strip *show-desktop* di pojok kanan.
+  - **Start Menu (`server/menu.rs`):**
+    - Terapkan palet `Mint-Y-Dark`: latar `#222226`, *border*/rail `#303036`, teks `#e1e1e1`, aksen `#35a854` / `#71d28b`, ikon kategori `22 px` dan daftar aplikasi `22 px` (tetap mendukung *favorites rail*, *Places*, dan *Recent files*).
+  - **Desktop Bersih & Wallpaper/Logo 7.0 (`server/desktop.rs`, `wallpaper.rs`, `crates/moolux-desk/assets/`):**
+    - Default desktop bersih seperti 6.0: matikan 6 ikon sistem bawaan (`Computer`, `Home`, `Browser`, `Terminal`, `Trash`, `Editor`) secara default dan hanya tampilkan shortcut/file di `~/Desktop`.
+    - Adaptasi wallpaper & logo resmi MooLux 6.0 (salinan mentah di `/tmp/moolux6-wallpaper.png` `1920×1080` dan `/tmp/moolux6-logo.png` `512×512` pada mesin build): ubah teks `LINUX 6.0` menjadi `LINUX 7.0`, simpan ke `crates/moolux-desk/assets/moolux-wallpaper.png` dan `moolux-logo.png`, lalu muat di `wallpaper.rs` via `moolux_picture::decode_bytes()`.
+  - **Tema Warna & Ikon Vektor `Mint-Y` (`crates/moolux-ui/src/theme.rs`, `ui.rs`):**
+    - Perbarui aksen default `mint` dari `#6f8f57` ke `#35a854` (seleksi/hover `#41584d` pada tema gelap, `#35a854` dengan teks `#ffffff` pada tema terang).
+    - Perbarui warna folder vektor ke palet `Mint-Y`: badan depan `#50c16f`, tab belakang `#1f953f`, selipan kertas `#e4e4e4`, serta emblem gelap `#2f3e1f` di tengah badan folder untuk folder standar (`Home`, `Documents`, `Downloads`, `Pictures`, `Music`, `Videos`, `Desktop`).
+    - Jaga ikon tombol toolbar & kategori sidebar tetap bergaya simbolik monokrom (`16 px`) agar kontras dengan ikon file berwarna.
+  - **File Explorer `desk files` — Proporsi & Variasi Ikon Ala `Nemo` (`crates/moolux-desk/src/files.rs`, `files/view.rs`):**
+    - Perlebar sidebar `SIDE` dari `176 → 216 px`, tinggi baris sidebar `SIDE_ROW` dari `24 → 30 px` (padding horizontal `10 px`, ikon `16 px` + jarak `8 px`).
+    - Naikkan tinggi baris *List View* `LIST_H` dari `24 → 28 px` (kolom `Name`, `Size`, `Type`, `Date Modified`).
+    - Perbesar skala default *Icon View* agar ukuran ikon & *thumbnail* default mendekati `56–64 px` (setara `standard` Nemo di `1920×1080`).
+    - Perkaya `Kind` & ikon tipe file di `files.rs` agar membedakan warna/lencana untuk **PDF** (merah), **Video**, **Audio**, **Code/Script**, **Spreadsheet/Document**, dan **Executable/AppImage**.
+  - *Verify:* `cargo test -p moolux-ui -p moolux-desk --target x86_64-unknown-linux-musl` dan uji visual di NUC.
 
 ### Menunggu Verifikasi Langsung di NUC (`[~]` — Kode Sudah Ada, Jangan Dikerjakan Ulang Sebelum Tes NUC)
 
@@ -145,7 +168,7 @@
 
 ## Deferred Queue (Post-Beta — Tidak Dikerjakan Sebelum Prioritas Utama Selesai)
 
-> Item di bawah sengaja dipisah dari `Active Queue for Claude` agar `claude-watch.sh` fokus pada prioritas rilis & rekomendasi utama (`[Q-72]`–`[Q-86]`) terlebih dahulu.
+> Item di bawah sengaja dipisah dari `Active Queue for Claude` agar `claude-watch.sh` fokus pada prioritas rilis & rekomendasi utama (`[Q-72]`–`[Q-87]`) terlebih dahulu.
 
 - [~] **[REC-01] Slim Initramfs + SquashFS/EROFS Read-Only di Media Boot** *(sistem terinstal sudah memindahkan driver ke disk lewat `drivers.rs`, RAM 391→310 MiB; ubah format bundel hanya jika dibutuhkan pasca-beta)*.
 - [ ] **[REC-23] Akselerasi SIMD Manual (`SSE2`/`AVX2`) di `canvas.rs`** *(ditunda — pasca `REC-22`, blend 1080p hanya 1,3 ms & shadow 0,24 ms; ukur ulang di hardware lemah dulu)*.
@@ -492,7 +515,7 @@ Do not block early public releases on long-horizon items. Ship iteratively:
 
 ## Indeks Status Rekomendasi Strategis (`[REC-01]`–`[REC-31]`)
 
-> Seluruh rekomendasi yang belum selesai telah dipromosikan menjadi tiket eksekusi `[Q-72]`–`[Q-86]` di **Active Queue for Claude** di atas (atau masuk **Deferred Queue** di bawah), sehingga tidak ada duplikasi antrean.
+> Seluruh rekomendasi yang belum selesai telah dipromosikan menjadi tiket eksekusi `[Q-72]`–`[Q-87]` di **Active Queue for Claude** di atas (atau masuk **Deferred Queue** di bawah), sehingga tidak ada duplikasi antrean.
 
 | ID | Ringkasan | Status | Lokasi / Referensi |
 |---|---|---|---|
