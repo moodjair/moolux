@@ -87,7 +87,7 @@ pub fn startup_toggled(value: &str, name: &str) -> String {
     list.join(",")
 }
 
-const PAGES: [&str; 19] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Printers", "Update", "Backup", "Power", "Battery", "Remote", "Web", "Touchpad", "Startup", "Shortcuts", "Web Apps"];
+const PAGES: [&str; 19] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Print & Scan", "Update", "Backup", "Power", "Battery", "Remote", "Web", "Touchpad", "Startup", "Shortcuts", "Web Apps"];
 /// For everybody; each user's own choice is in `~/.desk.conf`.
 pub const CONFIG: &str = "/etc/desk.conf";
 pub const BACKGROUNDS: [(&str, u32); 5] = [("Mint", 0x1f2b24), ("Blue", 0x1d2b3a), ("Purple", 0x2c2140), ("Grey", 0x2a2a2a), ("Red", 0x3a1d22)];
@@ -226,6 +226,16 @@ enum Do {
     Bt(crate::bluetooth::Act),
     PickPrinter(String),
     SearchPrinters,
+    /// A found printer, saved in one click under a name made from its own.
+    AddFound(String),
+    /// The Printers or the Scanners side of the page.
+    ScanTab(bool),
+    SearchScanners,
+    PickScanner(String),
+    /// Scan a page into `~/Scans` as "pdf" or "jpg".
+    ScanTo(&'static str),
+    ScanGray,
+    ScanDpi,
     PrinterStatus,
     TestPage,
     DefaultPrinter,
@@ -240,6 +250,7 @@ enum Do {
 /// Answers from the network, which take seconds, arrive from threads.
 enum PrinterNews {
     Found(Result<Vec<print::mdns::Found>, String>),
+    Scanners(Result<Vec<print::scan::Scanner>, String>),
     /// A short message and the lines to show under the list.
     Said(String, Vec<String>),
     /// A message, and the page's own state to read again.
@@ -249,6 +260,29 @@ enum PrinterNews {
 }
 
 /// A name for a found printer that `print add` takes: "HP LaserJet M110w (1A2B)" -> "hp-laserjet-m110w".
+/// A new file name in `dir` for a scan: the date and time, and a number if that is taken.
+fn scan_file(dir: &str, kind: &str) -> String {
+    let stamp = {
+        // SAFETY: time and localtime_r only fill what they are given.
+        unsafe {
+            let t = libc::time(std::ptr::null_mut());
+            let mut tm: libc::tm = std::mem::zeroed();
+            if libc::localtime_r(&t, &mut tm).is_null() {
+                format!("{}", t)
+            } else {
+                format!("{:04}{:02}{:02}-{:02}{:02}{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
+            }
+        }
+    };
+    let mut file = format!("{}/scan-{}.{}", dir, stamp, kind);
+    let mut n = 2;
+    while std::path::Path::new(&file).exists() {
+        file = format!("{}/scan-{}-{}.{}", dir, stamp, n, kind);
+        n += 1;
+    }
+    file
+}
+
 fn printer_name(found: &str) -> String {
     let base = found.split('(').next().unwrap_or(found).trim().to_lowercase();
     let mut out = String::new();
@@ -374,6 +408,14 @@ pub struct Settings {
     outputs: Vec<String>,
     inputs: Vec<String>,
     searching: bool,
+    /// The Scanners side of the Print & Scan page: what answered, the chosen one (its address),
+    /// colour or grey, and the resolution.
+    scan_tab: bool,
+    scanners: Vec<print::scan::Scanner>,
+    scanner: String,
+    scan_gray: bool,
+    scan_dpi: u32,
+    finding_scanners: bool,
     news: Option<(Sender<PrinterNews>, Receiver<PrinterNews>)>,
     waiting: usize,
     bt: crate::bluetooth::Page,
@@ -554,7 +596,7 @@ impl Settings {
                 self.strength = value("nightlight-strength=").trim().parse().unwrap_or(light::STRENGTH);
                 Vec::new()
             }
-            "Printers" => {
+            "Print & Scan" => {
                 if self.found.is_empty() && !self.searching {
                     self.search_printers();
                 }
@@ -834,8 +876,27 @@ impl Settings {
                 button(&mut out, LEFT + 156, 338, 120, "Add timer", Do::AddTimer, ui::ACCENT);
                 text(&mut out, 372, "When: every 30m | at 02:00,14:30 | cron */5 * * * *".into());
             }
-            "Printers" => {
-                text(&mut out, 8, "Network printers need no driver (IPP Everywhere, AirPrint).".into());
+            "Print & Scan" => {
+                button(&mut out, LEFT + width - 250, 2, 120, "Printers", Do::ScanTab(false), if self.scan_tab { ui::BUTTON } else { ui::ACCENT });
+                button(&mut out, LEFT + width - 124, 2, 120, "Scanners", Do::ScanTab(true), if self.scan_tab { ui::ACCENT } else { ui::BUTTON });
+                if self.scan_tab {
+                    text(&mut out, 8, "Network scanners (eSCL, AirScan)".into());
+                    if self.scanners.is_empty() {
+                        text(&mut out, 34, if self.finding_scanners { "Searching the network...".into() } else { "None found: press Search.".into() });
+                    }
+                    for (i, sc) in self.scanners.iter().take(5).enumerate() {
+                        let label = format!("{} ({})", sc.name.chars().take(26).collect::<String>(), print::short_address(&sc.base));
+                        button(&mut out, LEFT, 28 + i as i32 * 26, width - 130, &label, Do::PickScanner(sc.base.clone()), if sc.base == self.scanner { ui::ACCENT } else { ui::BUTTON });
+                    }
+                    button(&mut out, LEFT + width - 120, 28, 120, if self.finding_scanners { "Searching" } else { "Search" }, Do::SearchScanners, ui::BUTTON);
+                    let dpi = if self.scan_dpi == 0 { 300 } else { self.scan_dpi };
+                    button(&mut out, LEFT, 170, 130, "Scan to PDF", Do::ScanTo("pdf"), ui::ACCENT);
+                    button(&mut out, LEFT + 138, 170, 130, "Scan to JPG", Do::ScanTo("jpg"), ui::ACCENT);
+                    button(&mut out, LEFT + 276, 170, 110, if self.scan_gray { "Grey" } else { "Colour" }, Do::ScanGray, ui::BUTTON);
+                    button(&mut out, LEFT + 394, 170, 110, &format!("{} dpi", dpi), Do::ScanDpi, ui::BUTTON);
+                    text(&mut out, 206, "One page from the glass, saved in the Scans folder of your home.".into());
+                } else {
+                    text(&mut out, 8, "No driver needed (IPP, AirPrint).".into());
                 let list = print::choices(&print::conf::Conf::load(), &self.found);
                 if list.is_empty() {
                     text(&mut out, 34, if self.searching { "Searching the network...".into() } else { "None found: add one by its address below.".into() });
@@ -849,7 +910,12 @@ impl Settings {
                         let name: String = p.name.chars().take(22).collect();
                         format!("{} (found at {})", name, print::short_address(&p.uri))
                     };
-                    button(&mut out, LEFT, y, width - 130, &label, Do::PickPrinter(p.uri.clone()), if p.uri == self.printer { ui::ACCENT } else { ui::BUTTON });
+                    // A printer that was found and not saved has its own Add button: one click.
+                    let room = if p.saved { width - 130 } else { width - 206 };
+                    button(&mut out, LEFT, y, room, &label, Do::PickPrinter(p.uri.clone()), if p.uri == self.printer { ui::ACCENT } else { ui::BUTTON });
+                    if !p.saved {
+                        button(&mut out, LEFT + width - 200, y, 66, "Add", Do::AddFound(p.uri.clone()), ui::ACCENT);
+                    }
                 }
                 button(&mut out, LEFT + width - 120, 28, 120, if self.searching { "Searching" } else { "Search" }, Do::SearchPrinters, ui::BUTTON);
                 if let Some(p) = list.iter().find(|p| p.uri == self.printer) {
@@ -867,6 +933,7 @@ impl Settings {
                 button(&mut out, LEFT + 156, 258, 130, "Save printer", Do::AddPrinter, ui::ACCENT);
                 for (i, l) in self.printer_lines.iter().take(5).enumerate() {
                     text(&mut out, 292 + i as i32 * 18, l.clone());
+                }
                 }
             }
             "Bluetooth" => {
@@ -1015,7 +1082,7 @@ impl Settings {
             }
         }
         // Changing the system takes an administrator's own password.
-        if !admin::am_root() && matches!(PAGES[self.page], "Time" | "Network" | "Bluetooth" | "Users" | "Timers" | "Printers" | "Remote" | "Web" | "Backup" | "Update" | "Power") {
+        if !admin::am_root() && matches!(PAGES[self.page], "Time" | "Network" | "Bluetooth" | "Users" | "Timers" | "Print & Scan" | "Remote" | "Web" | "Backup" | "Update" | "Power") {
             field(&mut out, H - 72, "Your password", MINE, true);
         }
         out
@@ -1451,6 +1518,56 @@ impl Settings {
                     self.search_printers();
                 }
             }
+            Do::AddFound(uri) => {
+                let Some(f) = self.found.iter().find(|f| f.uri() == uri) else { return };
+                let name = free_name(&print::conf::Conf::load(), &printer_name(&f.name), &uri);
+                let r = as_root(&mine, &["/bin/print", "add", &name, &uri], "");
+                if r.is_ok() {
+                    self.printer = uri;
+                }
+                self.report(r, "printer added");
+            }
+            Do::ScanTab(on) => {
+                self.scan_tab = on;
+                if on && self.scanners.is_empty() && !self.finding_scanners {
+                    self.finding_scanners = true;
+                    self.in_background(|| PrinterNews::Scanners(print::scan::discover()));
+                }
+            }
+            Do::SearchScanners => {
+                if !self.finding_scanners {
+                    self.finding_scanners = true;
+                    self.in_background(|| PrinterNews::Scanners(print::scan::discover()));
+                }
+            }
+            Do::PickScanner(base) => self.scanner = base,
+            Do::ScanGray => self.scan_gray = !self.scan_gray,
+            Do::ScanDpi => {
+                let next = |d: u32| match d {
+                    0 | 300 => 600,
+                    600 => 150,
+                    _ => 300,
+                };
+                self.scan_dpi = next(self.scan_dpi);
+            }
+            Do::ScanTo(kind) => {
+                if self.scanner.is_empty() {
+                    self.message = "no scanner chosen: press Search".into();
+                    return;
+                }
+                let dir = format!("{}/Scans", std::env::var("HOME").unwrap_or_default());
+                if let Err(e) = fs::create_dir_all(&dir) {
+                    self.message = format!("{}: {}", dir, e);
+                    return;
+                }
+                let file = scan_file(&dir, kind);
+                let (base, gray, dpi) = (self.scanner.clone(), self.scan_gray, if self.scan_dpi == 0 { 300 } else { self.scan_dpi });
+                self.message = "scanning...".into();
+                self.in_background(move || match print::scan::scan_to(&base, &file, gray, dpi) {
+                    Ok(n) => PrinterNews::Said(format!("saved {} ({} kB)", file, n / 1024), Vec::new()),
+                    Err(e) => PrinterNews::Said(e, Vec::new()),
+                });
+            }
             Do::PrinterStatus => {
                 let uri = self.printer.clone();
                 self.message = "asking the printer...".into();
@@ -1760,6 +1877,13 @@ impl App for Settings {
             match news {
                 PrinterNews::Found(Ok(found)) => (self.found, self.searching) = (found, false),
                 PrinterNews::Found(Err(e)) => (self.message, self.searching) = (e, false),
+                PrinterNews::Scanners(Ok(list)) => {
+                    if self.scanner.is_empty() || !list.iter().any(|s| s.base == self.scanner) {
+                        self.scanner = list.first().map(|s| s.base.clone()).unwrap_or_default();
+                    }
+                    (self.scanners, self.finding_scanners) = (list, false);
+                }
+                PrinterNews::Scanners(Err(e)) => (self.message, self.finding_scanners) = (e, false),
                 PrinterNews::Reload(said) => again = Some(said),
                 PrinterNews::Updated(said) => {
                     self.update_note = said;
@@ -1838,6 +1962,45 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_scan_gets_a_new_name_each_time() {
+        use crate::settings::scan_file;
+        let d = std::env::temp_dir().join(format!("desk-scans-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let dir = d.to_str().unwrap();
+        let first = scan_file(dir, "pdf");
+        assert!(first.starts_with(&format!("{}/scan-", dir)) && first.ends_with(".pdf"), "{}", first);
+        std::fs::write(&first, b"x").unwrap();
+        let second = scan_file(dir, "pdf");
+        assert_ne!(first, second, "an earlier scan is never overwritten");
+        assert!(scan_file(dir, "jpg").ends_with(".jpg"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_print_and_scan_page_offers_one_click_add_and_scanning() {
+        use crate::settings::{Do, Settings, Widget};
+        // The scanners side: a found scanner is listed, and the scan buttons are there.
+        let mut s = Settings::new(Some("Print & Scan"));
+        s.scan_tab = true;
+        s.scanners = vec![moolux_desk::print::scan::Scanner { name: "HP Scanner".into(), base: "http://10.0.0.5:80/eSCL".into() }];
+        s.scanner = s.scanners[0].base.clone();
+        let acts: Vec<Do> = s.widgets().into_iter().filter_map(|(_, w)| if let Widget::Button(_, d, _) = w { Some(d) } else { None }).collect();
+        for want in [Do::ScanTo("pdf"), Do::ScanTo("jpg"), Do::SearchScanners, Do::ScanGray, Do::ScanDpi, Do::PickScanner("http://10.0.0.5:80/eSCL".into()), Do::ScanTab(false)] {
+            assert!(acts.contains(&want), "missing a button");
+        }
+        // Colour/grey and resolution go round.
+        s.act(Do::ScanGray);
+        assert!(s.scan_gray);
+        let seen: Vec<u32> = (0..3).map(|_| { s.act(Do::ScanDpi); s.scan_dpi }).collect();
+        assert_eq!(seen, [600, 150, 300]);
+        // Nothing chosen: no scan, and it says why.
+        s.scanner.clear();
+        s.act(Do::ScanTo("pdf"));
+        assert!(s.message.contains("no scanner"));
+    }
+
     #[test]
     fn the_startup_list_keeps_known_programs_once_and_toggles() {
         use crate::settings::{startup_list, startup_toggled};
