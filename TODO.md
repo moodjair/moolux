@@ -459,6 +459,7 @@ Ordered; stage 1 blocks the first public `v0.9.0-beta.1`. Stage 3 and the deferr
 - [x] **[R-11] Safe installer:** *(2026-12-17: the disk preview and typed confirmation existed; a disk with NTFS/BitLocker/Windows now says on both pages that Windows will be DELETED. Unit-tested; not yet seen on a screen.)* disk preview before erasing, clear warning when Windows is on the disk (P5.4).
   - [x] 2026-12-17: seen on a screen (QEMU, an NTFS partition): the warning did **not** appear, because only mounted partitions had a file system name. Fixed; the warning shows. `moolux install` on the command line warns too (unit-tested).
 - [ ] **[R-12] `stable` / `testing` update channels** as GitHub releases (tags `stable`, `testing`; `CHANNEL=` in `scripts/publish-release.sh`, 2026-12-18), preset in the ISOs (P5.2). Still to do: publish a `stable` release, set it as the ISOs' default source, and try `apply --reboot` from an older image.
+  - 2026-12-18 (QEMU, 7.0.0 image, 2 GB RAM, real GitHub `latest`): `check` offers 7.1.1, `apply` stages slot b, after the restart it runs 7.1.1 from slot b. Not yet: the next boot confirming it (`default slot` becomes b), and a signed `stable` release. With 256 MB RAM `apply` is killed (exit 137): the whole bundle (151 MiB) is held in memory; worth streaming it to the slot for small machines.
 
 ### Deferred until after beta feedback
 ARM64, [Q-44] per-app mixer and hotspot, browser sync and [Q-54]-[Q-56].
