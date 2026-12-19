@@ -5,10 +5,11 @@
 use url::Url;
 
 use crate::library;
+use crate::vault;
 use crate::logic::{self, escape, ENGINES, INTERNAL_HOST};
 
 /// The names typed or shown in the address bar for each page.
-pub const NAMES: [&str; 5] = ["about:newtab", "about:history", "about:downloads", "about:bookmarks", "about:settings"];
+pub const NAMES: [&str; 6] = ["about:newtab", "about:history", "about:downloads", "about:bookmarks", "about:passwords", "about:settings"];
 
 const STYLE: &str = "<meta charset=utf-8><meta name=color-scheme content=dark><style>
 body{background:#2b2b2b;color:#dadada;font-family:sans-serif;margin:0;padding:32px 48px}
@@ -44,7 +45,7 @@ fn page(html: &str) -> Url {
 
 fn side(on: &str) -> String {
     let mut out = String::from("<div class=side>");
-    for (name, label) in [("history", "History"), ("downloads", "Downloads"), ("bookmarks", "Bookmarks"), ("settings", "Settings")] {
+    for (name, label) in [("history", "History"), ("downloads", "Downloads"), ("bookmarks", "Bookmarks"), ("passwords", "Passwords"), ("settings", "Settings")] {
         out += &format!("<a href=\"{}\"{}>{}</a>", action(&format!("open?page={}", name)), if name == on { " class=on" } else { "" }, label);
     }
     out + "</div><div class=main>"
@@ -57,6 +58,7 @@ pub fn make(name: &str) -> Option<Url> {
         "about:history" => history(),
         "about:downloads" => downloads(),
         "about:bookmarks" => bookmarks(),
+        "about:passwords" => passwords(),
         "about:settings" => settings(),
         _ => return None,
     })
@@ -157,6 +159,63 @@ fn bookmarks() -> Url {
         html += "<div class=empty>No bookmarks yet.</div>";
     }
     page(&(html + "</div></div>"))
+}
+
+/// A link to a button of the passwords page, with its values in the address.
+fn link(path: &str, pairs: &[(&str, &str)]) -> String {
+    escape(&Url::parse_with_params(&action(path), pairs).map(|u| u.to_string()).unwrap_or_default())
+}
+
+fn passwords() -> Url {
+    let mut html = format!("{}<title>Passwords</title>{}<h1>Passwords</h1>", STYLE, side("passwords"));
+    let note = library::setting("vaultnote", "");
+    if !note.is_empty() {
+        html += &format!("<p style='color:#e0c060'>{}</p>", escape(&note));
+        library::set_setting("vaultnote", "");
+    }
+    if !vault::available() {
+        html += "<div class=card style='padding:14px 22px'>There is no password vault in a private window.</div>";
+        return page(&(html + "</div>"));
+    }
+    let master = |what: &str, button: &str| {
+        format!(
+            "<form action=\"{}\" method=get><div class=card style='padding:6px 22px 20px'><label>{}</label>\
+<input type=password name=pw size=34 autofocus><p style='margin-top:18px'><button class='btn green' type=submit>{}</button></p></div></form>",
+            action(if button == "Create" { "vault-create" } else { "vault-unlock" }),
+            what,
+            button
+        )
+    };
+    if !vault::exists() {
+        html += "<p style='color:#9d9d9d'>Logins are kept in an encrypted file in your profile. Choose a master password: it is asked once each time the browser starts, and there is no way to get the passwords back without it.</p>";
+        html += &master(&format!("New master password ({} characters at least)", vault::MIN_MASTER), "Create");
+    } else if !vault::is_unlocked() {
+        html += &master("Master password", "Unlock");
+    } else {
+        html += &format!("<p><a class=btn href=\"{}\">Lock</a> <a class=btn href=\"{}\">Import from Downloads</a></p>", action("vault-lock"), action("vault-import"));
+        html += &format!(
+            "<form action=\"{}\" method=get><div class=card style='padding:6px 22px 20px'><label>Add a login: site address, user name, password</label>\
+<input name=site size=30 placeholder=\"https://example.com\"> <input name=user size=18> <input type=password name=pw size=18> <button class='btn green' type=submit>Save</button></div></form><div class=card>",
+            action("vault-add")
+        );
+        let list = vault::entries();
+        for c in &list {
+            // The passwords are never put into the page (it stays in the tab's history after a
+            // lock): a button copies one to the clipboard.
+            html += &format!(
+                "<div class=row><div class=t>{}<small>{}</small></div><a class=btn href=\"{}\">Copy password</a> &nbsp;<a class=btn href=\"{}\">Remove</a></div>",
+                escape(&c.origin),
+                escape(&c.username),
+                link("vault-copy", &[("o", &c.origin), ("u", &c.username)]),
+                link("vault-remove", &[("o", &c.origin), ("u", &c.username)])
+            );
+        }
+        if list.is_empty() {
+            html += "<div class=empty>No saved logins yet.</div>";
+        }
+        html += "</div>";
+    }
+    page(&(html + "</div>"))
 }
 
 fn settings() -> Url {

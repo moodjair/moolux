@@ -2,6 +2,7 @@ mod dhcp;
 mod dhcp6;
 mod dhcpd;
 mod dnsfwd;
+mod doh;
 mod diag;
 mod firewall;
 mod ifconfig;
@@ -120,6 +121,7 @@ MooLux network tools (run as `netctl <cmd>` or directly by name)
              ifup <if> | ifdown <if>
              dhclient [-r] [if]               (netctl dhcp [renew|release] [if])
              dhcp6 [-S] [if]                  DHCPv6: an address, or with -S only name servers
+  dns        doh on [--server URL] | off | status   DNS over HTTPS (a resolver on 127.0.0.53)
   router     router setup <wan> <lan> [cidr]    NAT + DHCP + DNS for the LAN
              router status | stop | start
   diagnose   ping [-c N] [-i S] host   traceroute [-n] [-m N] host    nslookup name
@@ -146,6 +148,7 @@ fn run_plain(cmd: &str, args: &[String]) -> Option<Result<(), String>> {
         "nc" => telnet::run_nc_cli(args),
         "ntp" | "ntpdate" => ntp::run_ntp(args),
         "firewall" => firewall::run(args),
+        "doh" => doh::run(args),
         // Used by `box run --net private`: masquerade for the containers' addresses.
         "boxnat" => run_boxnat(args),
         "wol" => wol::run(args),

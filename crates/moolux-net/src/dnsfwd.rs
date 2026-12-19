@@ -210,7 +210,7 @@ fn ask(query: &[u8], server: SocketAddr) -> io::Result<Vec<u8>> {
 }
 
 /// Run `work` on its own thread unless too many are already waiting.
-fn limited(pending: &Arc<AtomicUsize>, work: impl FnOnce() + Send + 'static) {
+pub(crate) fn limited(pending: &Arc<AtomicUsize>, work: impl FnOnce() + Send + 'static) {
     if pending.fetch_add(1, Ordering::SeqCst) >= MAX_PENDING {
         pending.fetch_sub(1, Ordering::SeqCst);
         return;

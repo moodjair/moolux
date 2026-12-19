@@ -26,6 +26,7 @@ mod draw;
 mod library;
 mod logic;
 mod pages;
+mod vault;
 /// The same encoder `netctl qr` uses. The browser runs without any right to ask the desktop
 /// for a terminal, so it draws the code itself.
 #[allow(dead_code)]
@@ -257,6 +258,8 @@ enum Act {
     Reload,
     NewTab,
     Reopen,
+    /// Put a saved login (site, user name) into the page's form.
+    Fill(String, String),
     /// Another window of this program that keeps nothing (`--private`).
     PrivateWindow,
     OpenTab(String),
@@ -921,7 +924,14 @@ impl Browser {
 
     fn app_menu(&self) -> Popup {
         let zoom = self.tabs[self.active].zoom;
-        let items = vec![
+        let mut fills: Vec<Option<Item>> = Vec::new();
+        if self.seen().page.borrow().is_empty() {
+            for c in vault::matching(&self.seen().url.borrow()).into_iter().take(3) {
+                let who = if c.username.is_empty() { "saved login".to_string() } else { c.username.clone() };
+                fills.push(item(&format!("Fill {}", who), "", Act::Fill(c.origin, c.username)));
+            }
+        }
+        let mut items = vec![
             item("New tab", "Ctrl+T", Act::NewTab),
             Some(Item { label: "Reopen closed tab".into(), key: "Ctrl+Shift+T", act: Act::Reopen, enabled: !self.closed_tabs.is_empty() }),
             item("New private window", "Ctrl+Shift+N", Act::PrivateWindow),
@@ -929,6 +939,7 @@ impl Browser {
             item("History", "Ctrl+H", Act::Page("about:history")),
             item("Downloads", "Ctrl+J", Act::Page("about:downloads")),
             item("Bookmarks", "Ctrl+Shift+O", Act::Page("about:bookmarks")),
+            item("Passwords", "", Act::Page("about:passwords")),
             item(if self.bar { "Hide bookmarks bar" } else { "Show bookmarks bar" }, "Ctrl+Shift+B", Act::ToggleBar),
             None,
             item("Zoom in", "Ctrl++", Act::ZoomIn),
@@ -946,6 +957,10 @@ impl Browser {
             item("Settings", "", Act::Page("about:settings")),
             item("Close tab", "Ctrl+W", Act::CloseTab(self.active)),
         ];
+        if !fills.is_empty() {
+            fills.push(None);
+            items.splice(2..2, fills);
+        }
         let p = Popup { x: 0, y: TABS_H + TOOL_H - 4, items, servo: None };
         Popup { x: self.win.0 - p.width() - 8, ..p }
     }
@@ -1056,6 +1071,16 @@ impl Browser {
                 library::remove_bookmark(&u);
             }
             Act::SavePage => self.save_page(),
+            Act::Fill(origin, user) => {
+                if let Some(c) = vault::entries().into_iter().find(|c| c.origin == origin && c.username == user) {
+                    // Only into a page of the same origin as the login (the page may have changed).
+                    if vault::origin_of(&self.seen().url.borrow()).as_deref() == Some(c.origin.as_str()) {
+                        self.view().evaluate_javascript(vault::fill_script(&c.username, &c.password), |_| {});
+                        self.busy = Instant::now();
+                        self.servo.spin_event_loop();
+                    }
+                }
+            }
             Act::Reader => self.reader_view(),
             Act::Source => self.view_source(),
             Act::Picture => self.save_picture(),
@@ -1139,6 +1164,32 @@ impl Browser {
                         let note = library::import_bookmarks();
                         library::set_setting("imported", &note);
                         self.show_page(i, "about:bookmarks");
+                    }
+                    "/vault-copy" | "/vault-create" | "/vault-unlock" | "/vault-lock" | "/vault-add" | "/vault-remove" | "/vault-import" => {
+                        let pw = logic::query_value(&url, "pw").unwrap_or_default();
+                        let said = match url.path() {
+                            "/vault-create" => vault::create(&pw).map(|()| "Vault created and unlocked.".to_string()),
+                            "/vault-unlock" => vault::unlock(&pw).map(|()| "Unlocked.".to_string()),
+                            "/vault-copy" => {
+                                let (o, u) = (logic::query_value(&url, "o").unwrap_or_default(), logic::query_value(&url, "u").unwrap_or_default());
+                                match vault::entries().into_iter().find(|c| c.origin == o && c.username == u) {
+                                    Some(c) => {
+                                        clip::copy(&c.password);
+                                        Ok("Password copied to the clipboard.".to_string())
+                                    }
+                                    None => Err("no such login".to_string()),
+                                }
+                            }
+                            "/vault-lock" => {
+                                vault::lock();
+                                Ok("Locked.".to_string())
+                            }
+                            "/vault-add" => vault::add(&logic::query_value(&url, "site").unwrap_or_default(), &logic::query_value(&url, "user").unwrap_or_default(), &pw).map(|()| "Saved.".to_string()),
+                            "/vault-remove" => vault::remove(&logic::query_value(&url, "o").unwrap_or_default(), &logic::query_value(&url, "u").unwrap_or_default()).map(|()| "Removed.".to_string()),
+                            _ => Ok(vault::import_downloads()),
+                        };
+                        library::set_setting("vaultnote", &said.unwrap_or_else(|e| e));
+                        self.show_page(i, "about:passwords");
                     }
                     "/set" => {
                         for key in ["engine", "home", "bar", "startup", "https_only"] {
