@@ -190,25 +190,27 @@ def desktop():
         vm.send('rahasia123\r', until=r'Retype')
         out = vm.send('rahasia123\r')
         check('account with a password', 'password updated' in out, out)
+        # The clicks below are counted in pixels: no pointer acceleration.
+        vm.run('echo pointer_accel=off >> /etc/desk.conf')
         vm.send('desk --boot 2>/tmp/desk.log &\r')
         # The login screen is up once the desktop has listed the screen's modes.
         until(vm, 'ls /run/desk', 'modes', 60)
         time.sleep(3)
 
-        key('tab')
         type_text('salah\n', 4)
         out = vm.run('ls /run/user 2>/dev/null | wc -l')
         check('wrong password stays on the login screen', out.split()[:1] == ['0'], out)
         type_text('rahasia123\n', 4)
         expect(vm, 'login opens a session', 'ls /run/user/1000', 'desk.sock')
 
-        click(84 + 8 + 2 * 34 + 15, 783, 3)  # terminal on the panel: window 0
+        key('ctrl-alt-t', wait=5)  # a terminal: window 0
+        screen('first-terminal')
         type_text('id -u > /tmp/who\n')
         expect(vm, 'programs run as the user', 'cat /tmp/who', '1000')
         # The on-screen keyboard, opened from its panel icon (the fifth quick icon). On this
         # 1280x800 screen its keys are where server/osk.rs's keys_at_points test says.
         type_text('touch /tmp/osk-', 0.5)
-        click(84 + 8 + 4 * 34 + 15, 783, 2)
+        click(72 + 4 * 38, 783, 2)
         screen('osk')
         click(829, 650, 0.5)               # l
         click(298, 650, 0.5)               # s
@@ -627,12 +629,13 @@ def dragging():
         vm.send('rahasia123\r')
         home = '/data/home/budi'
         vm.run('mkdir -p %s; echo isi > %s/seret.txt; chown -R 1000:1000 %s' % (home, home, home))
+        # The clicks below are counted in pixels: no pointer acceleration.
+        vm.run('echo pointer_accel=off >> /etc/desk.conf')
         vm.send('desk --boot 2>/tmp/desk.log &\r')
         until(vm, 'ls /run/desk', 'modes', 60)
         time.sleep(3)
-        key('tab')
         type_text('rahasia123\n', 8)
-        click(84 + 8 + 15, 783, 8)  # files on the panel
+        click(72, 783, 8)  # files on the panel
         # From empty space up over the folders and the file, then a click to let them go.
         drag(900, 400, 250, 110, 'lasso')
         goto(700, 400)
@@ -660,7 +663,7 @@ def dragging():
         key('meta_l-down', wait=4)
         check('Super+Down puts it back to its size', at('tile-restored', 300, 720) == outside)
         # A second window, then Alt held over the switcher.
-        click(84 + 8 + 2 * 34 + 15, 783, 6)
+        click(72 + 2 * 38, 783, 6)
         # QEMU waits the hold time after each key of a chord: Alt goes down at once, Tab
         # after three seconds, and Alt is let go after about nine.
         monitor(SOCKET, 'sendkey alt-tab 3000')
@@ -690,7 +693,7 @@ def dragging():
         key('ctrl-alt-t', wait=6)
         out = running('term')
         check('Ctrl+Alt+T opens a terminal', 'ada-ya' in out, out)
-        click(84 + 8 + 3 * 34 + 15, 783, 6)  # the editor on the panel
+        click(72 + 3 * 38, 783, 6)  # the editor on the panel
         type_text('belum disimpan', 2)
 
         def log_out():

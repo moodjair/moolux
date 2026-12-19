@@ -173,6 +173,14 @@ pub struct Device {
     fingers: Fingers,
 }
 
+/// Pointer acceleration off (`pointer_accel=off` in Settings > Touchpad): one count is one
+/// pixel (times the speed), which tests and people with a steady hand like.
+static FLAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_flat(on: bool) {
+    FLAT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Libinput-inspired adaptive pointer acceleration for relative mice:
 /// slow motion is damped slightly for pixel precision; fast sweeps accelerate smoothly.
 #[derive(Default)]
@@ -217,7 +225,8 @@ impl MouseAccel {
         self.last_us = time_us;
         let dt_ms = dt_us as f64 / 1_000.0;
         let v = ((dx as f64).hypot(dy as f64)) / dt_ms;
-        let gain = Self::factor(v) * (speed_pct.clamp(20, 400) as f64 / 100.0);
+        let curve = if FLAT.load(std::sync::atomic::Ordering::Relaxed) { 1.0 } else { Self::factor(v) };
+        let gain = curve * (speed_pct.clamp(20, 400) as f64 / 100.0);
         let fx = dx as f64 * gain + self.rem_x;
         let fy = dy as f64 * gain + self.rem_y;
         let ox = fx.trunc() as i32;

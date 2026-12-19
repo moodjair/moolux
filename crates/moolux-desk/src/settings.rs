@@ -741,11 +741,12 @@ impl Settings {
             }
             "Touchpad" => {
                 let value = |key: &str| self.pad.lines().find_map(|l| l.split_once('=').filter(|p| p.0 == key).map(|p| p.1));
-                let rows: [(&str, &str, &str, &[(&str, &str)]); 4] = [
+                let rows: [(&str, &str, &str, &[(&str, &str)]); 5] = [
                     ("Tap to click (two fingers: right button)", "tap", "on", &[("On", "on"), ("Off", "off")]),
                     ("Scrolling with two fingers", "natural", "off", &[("Natural", "on"), ("Like a wheel", "off")]),
                     ("Ignore the touchpad while typing", "typing", "on", &[("On", "on"), ("Off", "off")]),
                     ("Pointer speed", "pointer_speed", "100", &[("Slow", "60"), ("Normal", "100"), ("Fast", "150"), ("Faster", "220")]),
+                    ("Pointer acceleration (a fast sweep goes further)", "pointer_accel", "on", &[("On", "on"), ("Off", "off")]),
                 ];
                 for (i, (label, key, usual, choices)) in rows.into_iter().enumerate() {
                     let y = 16 + i as i32 * 70;

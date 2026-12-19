@@ -734,6 +734,7 @@ fn read_pads(home: Option<&str>, pads: &mut input::Pads) {
     pads.tap = value("tap=") != "off";
     pads.natural = value("natural=") == "on";
     pads.typing = value("typing=") != "off";
+    input::set_flat(value("pointer_accel=") == "off");
     pads.speed = value("pointer_speed=").trim().parse().map_or(100, |v: i32| v.clamp(20, 400));
 }
 
