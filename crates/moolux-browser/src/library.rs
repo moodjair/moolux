@@ -142,6 +142,35 @@ pub fn set_setting(key: &str, value: &str) {
 }
 
 /// The files in the downloads folder, newest first: name and size.
+/// A file name for a saved page: the title (or the host) with only plain characters.
+pub fn snapshot_name(title: &str, url: &str) -> String {
+    let base = if title.trim().is_empty() { Url::parse(url).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_else(|| "page".into()) } else { title.trim().to_string() };
+    let clean: String = base.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' }).take(60).collect();
+    let clean = clean.trim_matches(|c| c == '.' || c == '_').to_string();
+    format!("{}.html", if clean.is_empty() { "page".into() } else { clean })
+}
+
+/// Write the page as it is now (after its scripts) into Downloads, under a name that is free.
+pub fn save_snapshot(title: &str, url: &str, html: &str) -> Result<String, String> {
+    let name = snapshot_name(title, url);
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, "html"));
+    let text = crate::privacy::build_offline_snapshot_html(url, html);
+    for n in 0..100 {
+        let candidate = if n == 0 { name.clone() } else { format!("{} ({}).{}", stem, n + 1, ext) };
+        let path = std::path::Path::new("/downloads").join(&candidate);
+        // create_new: never over an existing file.
+        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                std::io::Write::write_all(&mut f, text.as_bytes()).map_err(|e| e.to_string())?;
+                return Ok(candidate);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("too many saved pages with this name".into())
+}
+
 pub fn downloaded() -> Vec<(String, u64)> {
     let mut list: Vec<(std::time::SystemTime, String, u64)> = fs::read_dir("/downloads")
         .into_iter()
@@ -284,6 +313,14 @@ mod session_tests {
         ];
         assert_eq!(merge(&mut marks, found), 1);
         assert_eq!(marks[1], ("https://b.example/?x=1&y=2".to_string(), "B & co".to_string()));
+    }
+
+    #[test]
+    fn saved_pages_get_plain_names() {
+        assert_eq!(snapshot_name("Rust: a language / 2024", "https://x.org/"), "Rust__a_language___2024.html");
+        assert_eq!(snapshot_name("  ", "https://example.com/a"), "example.com.html");
+        assert_eq!(snapshot_name("../../etc", "https://x"), "etc.html");
+        assert_eq!(snapshot_name("", "data:,"), "page.html");
     }
 
     #[test]

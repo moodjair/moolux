@@ -80,6 +80,8 @@ struct Shared {
     /// The page's HTML, asked for by Reader view (F9), until `ready` shows it.
     reader: RefCell<Option<String>>,
     source: RefCell<Option<String>>,
+    /// The page's HTML, asked for by Save page (Ctrl+S), until `ready` writes it.
+    snapshot: RefCell<Option<String>>,
 }
 
 /// What Servo told about one tab.
@@ -290,6 +292,10 @@ struct Item {
     key: &'static str,
     act: Act,
     enabled: bool,
+}
+
+fn snapshot_label(title: &str) -> String {
+    library::snapshot_name(title, "")
 }
 
 fn item(label: &str, key: &'static str, act: Act) -> Option<Item> {
@@ -816,6 +822,24 @@ impl Browser {
         self.servo.spin_event_loop();
     }
 
+    /// Save page (Ctrl+S): the page as it is now, in Downloads, to read offline. A page of the
+    /// browser's own, or one that is not a web page, has nothing to save.
+    fn save_page(&mut self) {
+        let url = self.seen().url.borrow().clone();
+        if !url.starts_with("http") {
+            return;
+        }
+        let shared = self.shared.clone();
+        self.view().evaluate_javascript("document.documentElement.outerHTML", move |r| {
+            if let Ok(JSValue::String(html)) = r {
+                *shared.snapshot.borrow_mut() = Some(html);
+                shared.changed.set(true);
+            }
+        });
+        self.busy = Instant::now();
+        self.servo.spin_event_loop();
+    }
+
     /// Ask the page for its HTML; `ready` opens it as text. It is the page as it is now,
     /// after its scripts, not the bytes the server sent.
     fn view_source(&mut self) {
@@ -1031,10 +1055,7 @@ impl Browser {
             Act::Unbookmark(u) => {
                 library::remove_bookmark(&u);
             }
-            Act::SavePage => {
-                let url = self.seen().url.borrow().clone();
-                self.download(&url);
-            }
+            Act::SavePage => self.save_page(),
             Act::Reader => self.reader_view(),
             Act::Source => self.view_source(),
             Act::Picture => self.save_picture(),
@@ -2129,6 +2150,23 @@ impl App for Browser {
                 self.view().load(url);
             }
         }
+        let snapshot = self.shared.snapshot.borrow_mut().take();
+        if let Some(html) = snapshot {
+            let (title, address) = (self.seen().title.borrow().clone(), self.seen().url.borrow().clone());
+            match library::save_snapshot(&title, &address, &html) {
+                Ok(name) => {
+                    self.shelf.insert(0, (State::Done, name));
+                    self.shelf.truncate(6);
+                    self.relayout();
+                }
+                Err(e) => {
+                    eprintln!("moo-browser: cannot save the page: {}", e);
+                    self.shelf.insert(0, (State::Failed, snapshot_label(&title)));
+                    self.shelf.truncate(6);
+                    self.relayout();
+                }
+            }
+        }
         let source = self.shared.source.borrow_mut().take();
         if let Some(html) = source {
             let address = self.seen().url.borrow().clone();
@@ -2220,7 +2258,7 @@ fn run() -> Result<(), String> {
     let mut opts = Opts::default();
     opts.config_dir = (!private && std::path::Path::new("/profile").is_dir()).then(|| "/profile".into());
     let servo = ServoBuilder::default().opts(opts).event_loop_waker(Box::new(Waker(pipe[1]))).build();
-    let shared = Rc::new(Shared { context, opened: RefCell::new(Vec::new()), changed: Cell::new(true), pages: RefCell::new(HashMap::new()), found: RefCell::new(String::new()), reader: RefCell::new(None), source: RefCell::new(None) });
+    let shared = Rc::new(Shared { context, opened: RefCell::new(Vec::new()), changed: Cell::new(true), pages: RefCell::new(HashMap::new()), found: RefCell::new(String::new()), reader: RefCell::new(None), source: RefCell::new(None), snapshot: RefCell::new(None) });
     let mut browser = Browser {
         servo,
         shared,

@@ -264,6 +264,7 @@
 
 - [ ] **[Q-55] Browser Migration & Offline Polish: Chrome/Firefox Import & Offline HTML Snapshot (`moolux-browser`)**
   - 2026-12-17: **bookmark import** done (button on about:bookmarks, reads `bookmarks*.html` from Downloads; seen in QEMU). Open: password import (waits for a real vault), offline snapshot (Ctrl+S already saves the HTML).
+  - **2026-12-19 (Claude):** **offline snapshot done**: Save page (Ctrl+S, menu, context menu) now saves the page as it is after its scripts (`outerHTML`) with the `<!-- Saved from URL -->` header into `/downloads/TITLE.html` (never over an existing file: `TITLE (2).html`), shown in the downloads shelf (`library::save_snapshot`, `snapshot_name` with a unit test; the file name takes only plain characters). Compiles; not seen on a screen. Pictures and styles stay links (not inlined). **Still open:** password import (there is no vault in the browser yet: no master password dialog, no autofill; `privacy::import_passwords_csv` waits for it).
   - **[BLOCKED 2026-12-15]** `moolux-browser` is outside the workspace (it needs Servo 0.8 on glibc, built by `scripts/build-browser.sh` in Docker, hours and many GB). Its UI code could not be compiled or run on this machine, so none of the wiring was written blind. Do it where the browser builds.
   - *(Already done in `moolux-browser/src/privacy.rs`: `import_netscape_bookmarks_html`, `import_passwords_csv`, and `build_offline_snapshot_html`.)*
   - Wire **Import Bookmarks/Passwords** and **Save Page Offline (`Ctrl+S`)** into `moolux-browser` menu.
