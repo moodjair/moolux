@@ -149,6 +149,63 @@ def archives():
     check('tar takes out only the chosen members', r.returncode == 0 and got == ['e', 'top'] and os.path.exists(work + '/o2/e/z'), (got, r.stderr))
 
 
+def user_services():
+    """An account's own `svcd`: services of its own, run as itself, restarted, in its folders."""
+    print('user services')
+    source = ROOT + '/build/rootfs/bin/svc'
+    if not os.path.exists(source):
+        print('  (no svc in the rootfs: skipped)')
+        return
+    shutil.copy(source, BIN + '/svc')
+    for name in ('svcd', 'service'):
+        os.symlink('svc', BIN + '/' + name)
+    home = folder('svc', 'home')
+    runtime = folder('svc', 'run')
+    os.chmod(runtime, 0o700)
+    env = {'PATH': BIN, 'HOME': home, 'USER': 'tester', 'XDG_RUNTIME_DIR': runtime}
+
+    def service(*argv):
+        return subprocess.run([BIN + '/service'] + list(argv), env=env, capture_output=True, text=True, timeout=30)
+
+    daemon = subprocess.Popen([BIN + '/svcd'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        r = service('add', 'ticker', '--restart', 'always', '--', 'echo tick-$USER-$HOME; sleep 30')
+        check('service add works for an ordinary account', r.returncode == 0 and os.path.exists(home + '/.config/services/ticker.conf'), r.stdout + r.stderr)
+        deadline = time.time() + 10
+        while time.time() < deadline and 'running' not in service('status', 'ticker').stdout:
+            time.sleep(0.2)
+        status = service('status', 'ticker').stdout
+        check('the service is running as that account', 'running' in status, status)
+        pid = re.search(r'pid (\d+)', status)
+        check('it runs as the current user', pid is not None and os.stat('/proc/%s' % pid.group(1)).st_uid == os.getuid())
+        time.sleep(0.5)
+        logged = service('logs', 'ticker').stdout
+        check('its log is in the account\'s own folder', 'tick-tester-' + home in logged and os.path.exists(home + '/.local/state/services/ticker.log'), logged)
+        # Killed, it comes back (restart always).
+        os.kill(int(pid.group(1)), 9)
+        deadline = time.time() + 15
+        again = None
+        while time.time() < deadline:
+            m = re.search(r'pid (\d+)', service('status', 'ticker').stdout)
+            if m and m.group(1) != pid.group(1):
+                again = m.group(1)
+                break
+            time.sleep(0.3)
+        check('a killed service is started again', again is not None)
+        r = service('add', 'bad', '--user', 'root', '--', 'true')
+        check('--user is refused for an account', r.returncode != 0 and not os.path.exists(home + '/.config/services/bad.conf'), r.stderr)
+        service('stop', 'ticker')
+        check('stop stops it', 'running' not in service('status', 'ticker').stdout)
+        check('remove deletes the definition', service('remove', 'ticker').returncode == 0 and not os.path.exists(home + '/.config/services/ticker.conf'))
+    finally:
+        daemon.terminate()
+        try:
+            daemon.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            daemon.kill()
+    check('the system folders were not touched', not os.path.exists('/etc/services/ticker.conf'))
+
+
 def agent():
     print('ssh-agent')
     if not link_ssh_tools():
@@ -378,6 +435,7 @@ if __name__ == '__main__':
         shell()
         history()
         archives()
+        user_services()
         agent()
         nano()
         nano_view()

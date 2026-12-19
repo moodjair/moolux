@@ -21,10 +21,23 @@ pub struct Session {
     runtime: String,
     /// The account's `ssh-agent`, which lives as long as the session.
     agent: Option<Child>,
+    /// The account's own `svcd`: the services it asked for (`service add`), kept running.
+    services: Option<Child>,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
+        if let Some(mut svc) = self.services.take() {
+            // Asked to stop: it stops its services first (and kills what stays after 5 s).
+            // SAFETY: plain signal to our own child.
+            unsafe { libc::kill(svc.id() as i32, libc::SIGTERM) };
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(7);
+            while std::time::Instant::now() < end && matches!(svc.try_wait(), Ok(None)) {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            let _ = svc.kill();
+            let _ = svc.wait();
+        }
         if let Some(mut a) = self.agent.take() {
             let _ = a.kill();
             let _ = a.wait();
@@ -41,9 +54,27 @@ fn agent_socket(runtime: &str) -> String {
 /// nobody else can reach the socket (0600 in a 0700 directory). A missing program is no error:
 /// the session works without an agent.
 fn start_agent(u: &User, runtime: &str) -> Option<Child> {
-    let mut c = Command::new("/bin/ssh-agent");
-    c.args(["-D", "-a", &agent_socket(runtime)])
+    start_as(u, runtime, "/bin/ssh-agent", &["-D", "-a", &agent_socket(runtime)])
+}
+
+/// The account's supervisor of its own services (`service add ...` as that account). Not for
+/// root: the system's `svcd` is root's.
+fn start_services(u: &User, runtime: &str) -> Option<Child> {
+    if u.uid == 0 {
+        return None;
+    }
+    start_as(u, runtime, "/bin/svcd", &[])
+}
+
+/// A program of the session, run as the account with its runtime folder and home.
+fn start_as(u: &User, runtime: &str, program: &str, args: &[&str]) -> Option<Child> {
+    let mut c = Command::new(program);
+    c.args(args)
         .env("XDG_RUNTIME_DIR", runtime)
+        .env("SSH_AUTH_SOCK", agent_socket(runtime))
+        .env("PATH", "/bin:/data/bin:/data/dev/bin:/usr/bin")
+        .env("USER", &u.name)
+        .env("LOGNAME", &u.name)
         .env("HOME", &u.home)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -90,7 +121,8 @@ impl Session {
         // For `who` and `last`; the desktop process lives as long as the session.
         users::sessions::start(&user.name, "seat0", "-", std::process::id());
         let agent = start_agent(&user, &runtime);
-        Ok(Session { user, requests, runtime, agent })
+        let services = start_services(&user, &runtime);
+        Ok(Session { user, requests, runtime, agent, services })
     }
 
     /// Start `desk ARGS` for this account. The browsers start as root, because they have to

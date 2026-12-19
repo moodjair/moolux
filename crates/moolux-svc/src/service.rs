@@ -7,9 +7,55 @@ use std::time::{Duration, Instant};
 
 use crate::schedule::{self, Schedule};
 
+/// Where services live when `svcd` runs as root (the system's own).
 pub const CONF_DIR: &str = "/etc/services";
 pub const RUN_DIR: &str = "/run/services";
 pub const LOG_DIR: &str = "/var/log";
+
+/// Run by an ordinary account, `svcd` and `service` work on that account's own services,
+/// in its own folders, and start nothing as anyone else (like `systemctl --user`).
+pub fn user_mode() -> bool {
+    // SAFETY: plain getter.
+    unsafe { libc::geteuid() != 0 }
+}
+
+/// The three folders of an account: definitions, state of the running ones, logs.
+pub fn user_dirs_from(home: &str, runtime: Option<&str>, state: Option<&str>, uid: u32) -> [String; 3] {
+    let runtime = match runtime {
+        Some(r) if r.starts_with('/') => r.to_string(),
+        _ => format!("/run/user/{}", uid),
+    };
+    let state = match state {
+        Some(s) if s.starts_with('/') => s.to_string(),
+        _ => format!("{}/.local/state", home),
+    };
+    [format!("{}/.config/services", home), format!("{}/services", runtime), format!("{}/services", state)]
+}
+
+fn dirs() -> &'static [String; 3] {
+    static DIRS: std::sync::OnceLock<[String; 3]> = std::sync::OnceLock::new();
+    DIRS.get_or_init(|| {
+        if !user_mode() {
+            return [CONF_DIR.into(), RUN_DIR.into(), LOG_DIR.into()];
+        }
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+        // SAFETY: plain getter.
+        let uid = unsafe { libc::geteuid() };
+        user_dirs_from(&home, std::env::var("XDG_RUNTIME_DIR").ok().as_deref(), std::env::var("XDG_STATE_HOME").ok().as_deref(), uid)
+    })
+}
+
+pub fn conf_dir() -> &'static str {
+    &dirs()[0]
+}
+
+pub fn run_dir() -> &'static str {
+    &dirs()[1]
+}
+
+pub fn log_dir() -> &'static str {
+    &dirs()[2]
+}
 
 const USAGE: &str = "usage:
   service add NAME [--restart always|on-failure|never] [--dir DIR] [--env K=V]...
@@ -23,6 +69,19 @@ const USAGE: &str = "usage:
 A service with --every, --at or --cron is a timer: it runs at those times (local time,
 see `timezone`) instead of all the time; `service start` runs it once now, and a run
 missed while the machine was off is made up when it is back.";
+
+#[cfg(test)]
+mod dir_tests {
+    use super::*;
+
+    #[test]
+    fn an_accounts_services_are_in_its_own_folders() {
+        let d = user_dirs_from("/data/home/budi", Some("/run/user/1000"), None, 1000);
+        assert_eq!(d, ["/data/home/budi/.config/services", "/run/user/1000/services", "/data/home/budi/.local/state/services"]);
+        // A relative or missing runtime folder is not trusted.
+        assert_eq!(user_dirs_from("/h", Some("tmp"), Some("/s"), 7), ["/h/.config/services", "/run/user/7/services", "/s/services"]);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Restart {
@@ -127,19 +186,19 @@ fn restart_policy(value: &str) -> Result<Restart, String> {
 }
 
 pub fn conf_path(name: &str) -> String {
-    format!("{}/{}.conf", CONF_DIR, name)
+    format!("{}/{}.conf", conf_dir(), name)
 }
 
 fn disabled_path(name: &str) -> String {
-    format!("{}/{}.disabled", CONF_DIR, name)
+    format!("{}/{}.disabled", conf_dir(), name)
 }
 
 pub fn run_path(name: &str, what: &str) -> String {
-    format!("{}/{}.{}", RUN_DIR, name, what)
+    format!("{}/{}.{}", run_dir(), name, what)
 }
 
 pub fn names() -> Vec<String> {
-    let mut v: Vec<String> = fs::read_dir(CONF_DIR)
+    let mut v: Vec<String> = fs::read_dir(conf_dir())
         .into_iter()
         .flatten()
         .flatten()
@@ -177,7 +236,7 @@ fn existing(name: Option<&String>) -> Result<&str, String> {
 }
 
 fn want(name: &str, state: &str) -> Result<(), String> {
-    fs::create_dir_all(RUN_DIR).map_err(|e| e.to_string())?;
+    fs::create_dir_all(run_dir()).map_err(|e| e.to_string())?;
     fs::write(run_path(name, "want"), state).map_err(|e| e.to_string())
 }
 
@@ -229,6 +288,9 @@ fn add(args: &[String]) -> Result<(), String> {
                 if account(u).is_none() {
                     return Err(format!("no account named '{}'", u));
                 }
+                if user_mode() {
+                    return Err("--user is only for root: an account's services run as that account".into());
+                }
                 s.user = Some(u.clone());
             }
             _ => return Err(USAGE.into()),
@@ -237,7 +299,7 @@ fn add(args: &[String]) -> Result<(), String> {
     if s.command.is_empty() || s.command.contains('\n') {
         return Err(USAGE.into());
     }
-    fs::create_dir_all(CONF_DIR).map_err(|e| e.to_string())?;
+    fs::create_dir_all(conf_dir()).map_err(|e| e.to_string())?;
     if s.schedule.is_some() {
         // Nothing was missed before the timer existed.
         schedule::record(name, schedule::now(), "added");
@@ -317,7 +379,7 @@ fn logs(args: &[String]) -> Result<(), String> {
         }
     }
     let name = name.filter(|n| valid_name(n)).ok_or(USAGE)?;
-    let path = format!("{}/{}.log", LOG_DIR, name);
+    let path = format!("{}/{}.log", log_dir(), name);
     let mut file = fs::File::open(&path).map_err(|e| format!("{}: {}", path, e))?;
     let mut text = Vec::new();
     file.read_to_end(&mut text).map_err(|e| e.to_string())?;
@@ -372,7 +434,7 @@ pub fn command(args: &[String]) -> Result<(), String> {
             let n = existing(rest.first())?;
             if is_timer(n) {
                 // Run once now; the schedule goes on as before.
-                fs::create_dir_all(RUN_DIR).map_err(|e| e.to_string())?;
+                fs::create_dir_all(run_dir()).map_err(|e| e.to_string())?;
                 let asked = schedule::now();
                 fs::write(run_path(n, "now"), "").map_err(|e| e.to_string())?;
                 // Until it has started (and perhaps already finished).

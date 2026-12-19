@@ -15,7 +15,7 @@ use crate::metrics;
 use crate::ntp;
 use crate::schedule;
 use crate::thermal;
-use crate::service::{self, Restart, Service, LOG_DIR, RUN_DIR};
+use crate::service::{self, Restart, Service};
 
 /// Service logs are kept to this size, with one older copy (NAME.log.1).
 pub const LOG_LIMIT: u64 = 1 << 20;
@@ -84,7 +84,7 @@ impl Entry {
         Entry {
             config: None,
             log: Arc::new(Mutex::new(Log {
-                path: format!("{}/{}.log", LOG_DIR, name),
+                path: format!("{}/{}.log", service::log_dir(), name),
             })),
             child: None,
             started: Instant::now(),
@@ -123,6 +123,14 @@ impl Entry {
 
     fn spawn(&mut self, name: &str) {
         let Some(s) = &self.config else { return };
+        // An account's own supervisor starts things as that account and no other.
+        let mine = service::user_mode();
+        if mine && s.user.is_some() {
+            self.note("cannot start: user= is for the system supervisor");
+            set_status(name, "failed: user= is only for services of root");
+            self.done = true;
+            return;
+        }
         let account = s.user.as_deref().map(|u| (u, service::account(u)));
         if let Some((u, None)) = account {
             self.note(&format!("cannot start: no account named '{}'", u));
@@ -132,6 +140,7 @@ impl Entry {
         }
         let (user, uid, gid, home) = match account {
             Some((u, Some((uid, gid, home)))) => (u.to_string(), uid, gid, home),
+            _ if mine => (std::env::var("USER").unwrap_or_default(), 0, 0, std::env::var("HOME").unwrap_or_else(|_| "/".into())),
             _ => ("root".into(), 0, 0, "/root".into()),
         };
         let mut cmd = Command::new("/bin/sh");
@@ -143,11 +152,21 @@ impl Entry {
             .env("USER", &user)
             .env("LOGNAME", &user)
             .envs(s.env.iter().map(|(k, v)| (k, v)))
-            .current_dir(s.directory.as_deref().unwrap_or(if uid == 0 { "/" } else { &home }))
+            .current_dir(s.directory.as_deref().unwrap_or(if uid == 0 && !mine { "/" } else { &home }))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
+        if mine {
+            // What the session gave us stays: its runtime folder and the agent.
+            for k in ["XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "WAYLAND_DISPLAY", "LANG", "PATH"] {
+                if let Ok(v) = std::env::var(k) {
+                    cmd.env(k, v);
+                }
+            }
+            // Later settings of the service itself win.
+            cmd.envs(s.env.iter().map(|(k, v)| (k, v)));
+        }
         // svcd itself is protected from the OOM killer (init starts it so); the services
         // it runs are ordinary programs again, or they would inherit that protection.
         // SAFETY: only async-signal-safe calls (open, write, close) between fork and exec.
@@ -341,17 +360,20 @@ fn set_status(name: &str, text: &str) {
 }
 
 pub fn run() -> Result<(), String> {
-    for dir in [RUN_DIR, LOG_DIR] {
+    for dir in [service::run_dir(), service::log_dir()] {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {}", dir, e))?;
     }
     for s in [libc::SIGTERM, libc::SIGINT] {
         // SAFETY: the handler only stores to an atomic.
         unsafe { libc::signal(s, quit as extern "C" fn(libc::c_int) as libc::sighandler_t) };
     }
-    thread::spawn(ntp::keep_synchronised);
-    thread::spawn(metrics::serve);
-    thread::spawn(disk::watch);
-    thread::spawn(thermal::watch);
+    // The machine's own watching is the system supervisor's; an account's has services only.
+    if !service::user_mode() {
+        thread::spawn(ntp::keep_synchronised);
+        thread::spawn(metrics::serve);
+        thread::spawn(disk::watch);
+        thread::spawn(thermal::watch);
+    }
 
     let mut entries: HashMap<String, Entry> = HashMap::new();
     let (mut offset, mut offset_read) = (schedule::zone_offset(), Instant::now());
