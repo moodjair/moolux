@@ -153,7 +153,14 @@ impl Files {
             return;
         }
         let good = format!("extracted into {}", to.display());
-        self.work(|| job::Job::run("Extracting", cmd, to, false, good, "could not extract"));
+        let made = to.clone();
+        // An archive whose contents are one folder gives that folder, not a folder in a folder.
+        self.work(|| {
+            job::Job::run_then("Extracting", cmd, to, false, good, "could not extract", move |good| match job::lift_single_folder(&made) {
+                Some(now) => format!("extracted into {}", now.display()),
+                None => good,
+            })
+        });
     }
 
     /// Pack the chosen items into a .tar.gz (or a .zip) beside them, named after the first one.

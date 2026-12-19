@@ -127,7 +127,13 @@ impl Job {
 
     /// Run a packing or unpacking program that writes `made`, which is taken away again
     /// when it is cancelled (or fails, with `remove_on_failure`).
-    pub fn run(what: &'static str, mut command: Command, made: PathBuf, remove_on_failure: bool, good: String, bad: &'static str) -> Job {
+    pub fn run(what: &'static str, command: Command, made: PathBuf, remove_on_failure: bool, good: String, bad: &'static str) -> Job {
+        Job::run_then(what, command, made, remove_on_failure, good, bad, |good| good)
+    }
+
+    /// `run`, and when the program succeeds `then` gets the good message and gives the one
+    /// to show (it may tidy up what was made first).
+    pub fn run_then(what: &'static str, mut command: Command, made: PathBuf, remove_on_failure: bool, good: String, bad: &'static str, then: impl FnOnce(String) -> String + Send + 'static) -> Job {
         Job::start(what, move |p| {
             if let Ok(mut n) = p.current.lock() {
                 *n = made.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -149,7 +155,7 @@ impl Job {
                 }
                 match child.try_wait() {
                     Ok(None) => {}
-                    Ok(Some(status)) if status.success() => return good,
+                    Ok(Some(status)) if status.success() => return then(good),
                     _ => {
                         if remove_on_failure {
                             remove();
@@ -165,6 +171,47 @@ impl Job {
             }
         })
     }
+}
+
+/// An archive unpacked into the new folder `made` that holds one folder alone (`pack.zip`
+/// with everything under `pack/`) loses the extra level: that folder takes `made`'s place
+/// beside it, as "Extract here" does elsewhere. Only when nothing of that name is there; no
+/// rename ever replaces anything (RENAME_NOREPLACE). Gives where the files are now.
+pub fn lift_single_folder(made: &Path) -> Option<PathBuf> {
+    let parent = made.parent()?;
+    let mut inside = fs::read_dir(made).ok()?;
+    let only = inside.next()?.ok()?;
+    if inside.next().is_some() || !only.file_type().ok()?.is_dir() {
+        return None;
+    }
+    let name = only.file_name();
+    let target = parent.join(&name);
+    if target != made && fs::symlink_metadata(&target).is_ok() {
+        return None;
+    }
+    // Out of `made` to a hidden name first, since `target` may be `made` itself.
+    let tmp = parent.join(format!(".moolux-extract-{}-{}", std::process::id(), name.to_string_lossy()));
+    rename_new(&only.path(), &tmp).ok()?;
+    if fs::remove_dir(made).is_err() {
+        let _ = rename_new(&tmp, &only.path());
+        return None;
+    }
+    if rename_new(&tmp, &target).is_err() {
+        // Taken meanwhile: put it back into a folder of the old name.
+        let _ = fs::create_dir(made).and_then(|()| rename_new(&tmp, &made.join(&name)));
+        return None;
+    }
+    Some(target)
+}
+
+/// rename(2) that fails instead of replacing what is at `to`.
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let (a, b) = (CString::new(from.as_os_str().as_bytes())?, CString::new(to.as_os_str().as_bytes())?);
+    // SAFETY: two valid C strings; renameat2 only reads them.
+    let r = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) };
+    if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
 /// The bytes of the ordinary files at and under a path (links are not followed).
@@ -277,6 +324,35 @@ pub fn paste_policy(from: &Path, into: &Path, cut: bool, policy: Policy, p: &Pro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_folder_alone_takes_the_new_folders_place() {
+        let base = std::env::temp_dir().join(format!("lift-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        // pack.zip -> pack/pack/a.txt becomes pack/a.txt.
+        fs::create_dir_all(base.join("pack/pack")).unwrap();
+        fs::write(base.join("pack/pack/a.txt"), "1").unwrap();
+        assert_eq!(lift_single_folder(&base.join("pack")), Some(base.join("pack")));
+        assert_eq!(fs::read_to_string(base.join("pack/a.txt")).unwrap(), "1");
+        // Another name, free beside it.
+        fs::create_dir_all(base.join("tool-1.0/tool")).unwrap();
+        fs::write(base.join("tool-1.0/tool/b"), "2").unwrap();
+        assert_eq!(lift_single_folder(&base.join("tool-1.0")), Some(base.join("tool")));
+        assert!(base.join("tool/b").exists() && !base.join("tool-1.0").exists());
+        // That name is taken: nothing moves.
+        fs::create_dir_all(base.join("again/tool")).unwrap();
+        assert_eq!(lift_single_folder(&base.join("again")), None);
+        assert!(base.join("again/tool").is_dir() && base.join("tool/b").exists());
+        // Two things, or a file alone: as unpacked.
+        fs::create_dir_all(base.join("two/x")).unwrap();
+        fs::write(base.join("two/y"), "").unwrap();
+        assert_eq!(lift_single_folder(&base.join("two")), None);
+        fs::create_dir_all(base.join("one-file")).unwrap();
+        fs::write(base.join("one-file/z"), "").unwrap();
+        assert_eq!(lift_single_folder(&base.join("one-file")), None);
+        assert!(fs::read_dir(&base).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".moolux-extract")));
+        fs::remove_dir_all(&base).unwrap();
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("desk-job-{}-{}", name, std::process::id()));
