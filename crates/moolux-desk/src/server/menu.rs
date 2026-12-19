@@ -220,7 +220,7 @@ impl State {
         if self.search.is_empty() && self.start_menu.group == ALL_GROUP {
             list.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
         }
-        let min_rows = (RAIL_TOP.len() + RAIL_BOT.len() + 2).max(10);
+        let min_rows = menu_rows(self.screen.1);
         let room = ((self.screen.1 - PANEL_H - HEAD - 16) / ROW_H).max(4) as usize;
         let rows = min_rows.min(room);
         let page_size = rows;
@@ -519,6 +519,12 @@ impl State {
             ui::icon(c, kind, rx + 7, ry + 7, 24);
         }
         let mut named = None;
+        for (k, (label, _)) in RAIL_TOP.iter().enumerate() {
+            let ry = menu_top + 10 + k as i32 * 44;
+            if over_rect(7, ry, 38, 38) {
+                named = Some((RAIL_W + 4, ry + 6, crate::canvas::text_width(label) + 16, *label));
+            }
+        }
         for (k, (label, kind)) in RAIL_BOT.iter().enumerate() {
             let (rx, ry) = (7, panel - 10 - (RAIL_BOT.len() - k) as i32 * 44);
             let hovered = over_rect(rx, ry, 38, 38);
@@ -629,6 +635,13 @@ pub(super) fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// How many rows the Start menu shows: ten, twelve on a tall screen so that fewer
+/// programs need scrolling.
+fn menu_rows(screen_h: i32) -> usize {
+    let base = (RAIL_TOP.len() + RAIL_BOT.len() + 2).max(10);
+    if screen_h >= 900 { base.max(12) } else { base }
+}
+
 fn grid(screen: (i32, i32), count: usize) -> Grid {
     let cols = ((screen.0 - 40) / CELL.0).clamp(1, 7) as usize;
     let rows = ((screen.1 - PANEL_H - GRID_Y - 30) / CELL.1).max(1) as usize;
@@ -676,6 +689,14 @@ mod tests {
             let first = panel::find_entries(&labels, typed).first().map(|&i| MENU[i].0);
             assert_eq!(first, Some(wanted), "typed {}", typed);
         }
+    }
+
+    #[test]
+    fn a_tall_screen_gets_a_taller_menu() {
+        assert_eq!(menu_rows(768), 10);
+        assert_eq!(menu_rows(899), 10);
+        assert_eq!(menu_rows(900), 12);
+        assert_eq!(menu_rows(1440), 12);
     }
 
     #[test]

@@ -228,7 +228,7 @@ impl State {
             } else {
                 let w = self.screen.0;
                 let opened = |p: Popup| closed == Some(std::mem::discriminant(&p));
-                if x >= self.clock_x() && x < self.clock_x() + 50 {
+                if x >= self.clock_x() && x < self.clock_x() + CLOCK_W {
                     let (year, month, _) = panel::today();
                     let p = Popup::Calendar(year, month);
                     self.popup = (!opened(p)).then_some(p);

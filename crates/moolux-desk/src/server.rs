@@ -121,8 +121,10 @@ enum Popup {
 const QUICK_W: i32 = 38;
 /// The bell of the notifications, left of the clock.
 const BELL_W: i32 = 30;
+/// The panel's clock: the time, and under it the date (day/month/year).
+const CLOCK_W: i32 = 88;
 /// Room at the right end of the panel for the network, the bell and the clock.
-const LINK_W: i32 = 116 + BELL_W;
+const LINK_W: i32 = 66 + CLOCK_W + BELL_W;
 const SOUND_W: i32 = 56;
 /// The "show the desktop" strip at the end of the classic panel.
 const CORNER: i32 = 6;

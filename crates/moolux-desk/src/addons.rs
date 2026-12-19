@@ -392,7 +392,7 @@ pub fn command(args: &[String]) -> Result<(), String> {
             fs::remove_file(format!("/data/dev/bin/{}", tool)).map_err(|e| format!("{}: {}", tool, e))
         }
         ["remove", id] if crate::apps::find(id).is_some() => crate::apps::remove(crate::apps::find(id).ok_or("")?),
-        _ => return Err("usage: desk addon list | check | install chromium FILE|URL | install NAME | remove NAME\nNAME: chrome artcraft vscode agy claude devtools uv cloudflared opencode remmina vlc onlyoffice firefox tn5250j antigravity obsidian zed".into()),
+        _ => return Err("usage: desk addon list | check | install chromium FILE|URL | install NAME | remove NAME\nNAME: chrome artcraft vscode agy claude devtools uv cloudflared opencode remmina vlc onlyoffice firefox tn5250j antigravity obsidian zed rustyteams".into()),
     };
     let _ = fs::remove_dir_all(staging);
     clear_progress();

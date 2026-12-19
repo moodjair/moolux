@@ -84,6 +84,7 @@ fn catalog_id(desktop: &str) -> Option<&'static str> {
         "code" | "vscode" | "visual-studio-code" | "code-url-handler" => "vscode",
         "antigravity" | "antigravity-url-handler" => "antigravity",
         "obsidian" => "obsidian",
+        "rusty-teams" | "rustyteams" | "rusty_teams" => "rustyteams",
         "zed" | "dev.zed.zed" | "dev.zed.zed-preview" => "zed",
         "onlyoffice-desktopeditors" | "onlyoffice" => "onlyoffice",
         "firefox" | "firefox-esr" | "org.mozilla.firefox" => "firefox",
@@ -235,7 +236,7 @@ mod tests {
         assert_eq!(catalog_id("Obsidian.desktop"), Some("obsidian"));
         assert_eq!(catalog_id("dev.zed.Zed.desktop"), Some("zed"));
         assert_eq!(catalog_id("PdfCraft.desktop"), None);
-        for id in ["vscode", "antigravity", "obsidian", "zed", "onlyoffice", "firefox", "vlc", "remmina", "tn5250j"] {
+        for id in ["vscode", "antigravity", "obsidian", "zed", "rustyteams", "onlyoffice", "firefox", "vlc", "remmina", "tn5250j"] {
             assert!(crate::apps::find(id).is_some(), "{}", id);
         }
     }

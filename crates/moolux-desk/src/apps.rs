@@ -53,7 +53,7 @@ pub struct App {
     command: Option<&'static str>,
 }
 
-pub const APPS: [App; 10] = [
+pub const APPS: [App; 11] = [
     App {
         id: "artcraft",
         name: "ArtCraft Launcher",
@@ -207,6 +207,25 @@ pub const APPS: [App; 10] = [
         args: &["--foreground"],
         env: &[],
         command: None,
+    },
+    App {
+        id: "rustyteams",
+        name: "Rusty Teams",
+        about: "Microsoft Teams chat, a native client from github.com/danieldaeschle/rusty-teams (MIT, unofficial). About 450 MB",
+        group: "Internet",
+        need: 900,
+        // One native program (GPUI); the packages are the libraries it opens, and the Mesa
+        // drivers it draws with.
+        packages: &["ca-certificates", "xdg-utils", "libglib2.0-0", "libpulse0", "libasound2", "libfontconfig1", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0", "libegl1", "libgl1-mesa-dri", "libvulkan1", "mesa-vulkan-drivers"],
+        source: Source::Archive {
+            version: "0.11.0",
+            url: "https://github.com/danieldaeschle/rusty-teams/releases/download/v0.11.0/rusty-teams-0.11.0-linux-amd64.tar.gz",
+            sha256: "cd90f7ba954dfd2d562c745fef59460b56d1094e9887bc47634b336816ce35f2",
+        },
+        program: "/opt/rustyteams/teams",
+        args: &[],
+        env: &[],
+        command: Some("rustyteams"),
     },
 ];
 
@@ -846,7 +865,7 @@ fn appimage_unpacked(image: &str, home: &str) -> Result<PathBuf, String> {
 /// `desk app ID [FILE...]`, or `desk app artcraft --entry FILE.desktop` for what the
 /// launcher installed.
 pub fn run(args: &[String]) -> Result<(), String> {
-    let app = args.first().and_then(|a| find(a)).ok_or("usage: desk app artcraft|vscode|remmina|vlc|onlyoffice|firefox|tn5250j|antigravity|obsidian|zed [FILE...]")?;
+    let app = args.first().and_then(|a| find(a)).ok_or("usage: desk app artcraft|vscode|remmina|vlc|onlyoffice|firefox|tn5250j|antigravity|obsidian|zed|rustyteams [FILE...]")?;
     if version(app.id).is_none() {
         return Err(format!("{} is not installed: see Software in the menu", app.name));
     }

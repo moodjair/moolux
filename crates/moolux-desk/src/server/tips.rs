@@ -63,9 +63,9 @@ impl State {
         let area = |from: i32, to: i32| Rect { x: from, y: top, w: to - from, h: PANEL_H };
         let w = self.screen.0;
         let (link, right) = (w - self.link_w(), w - self.right_w());
-        if x >= self.clock_x() && x < self.clock_x() + 50 {
+        if x >= self.clock_x() && x < self.clock_x() + super::CLOCK_W {
             let (year, month, day) = panel::today();
-            return Some((area(self.clock_x(), self.clock_x() + 50), format!("{:04}-{:02}-{:02}", year, month, day)));
+            return Some((area(self.clock_x(), self.clock_x() + super::CLOCK_W), format!("{:04}-{:02}-{:02}", year, month, day)));
         }
         if x >= self.bell_x() && x < self.clock_x() {
             return Some((area(self.bell_x(), self.clock_x()), "Notifications".into()));

@@ -51,7 +51,13 @@ pub(super) fn window_icon(title: &str) -> &'static str {
     ["chromium", "chrome", "firefox", "vlc", "remmina", "tn5250j", "onlyoffice", "antigravity", "artcraft", "obsidian", "zed"]
         .into_iter()
         .find(|name| lower.contains(name))
-        .unwrap_or(if lower.contains("visual studio code") { "vscode" } else { "folder" })
+        .unwrap_or(if lower.contains("visual studio code") {
+            "vscode"
+        } else if lower.contains("rusty teams") || lower.contains("rusty-teams") {
+            "rustyteams"
+        } else {
+            "folder"
+        })
 }
 
 /// Where the dock and its items are, for `pinned` programs and `windows` open ones.
@@ -134,9 +140,9 @@ impl State {
     /// The bell, then the clock: at the right end, or in the middle of the top bar.
     pub(super) fn bell_x(&self) -> i32 {
         if self.is_modern() {
-            (self.screen.0 - super::BELL_W - 50) / 2
+            (self.screen.0 - super::BELL_W - super::CLOCK_W) / 2
         } else {
-            self.screen.0 - 50 - super::BELL_W
+            self.screen.0 - super::CLOCK_W - super::BELL_W
         }
     }
 
@@ -146,8 +152,8 @@ impl State {
 
     /// Room from the screen's right edge to the end of the network's place.
     pub(super) fn link_w(&self) -> i32 {
-        let after = if self.is_modern() { 4 } else { 50 + super::BELL_W };
-        super::LINK_W - 50 - super::BELL_W + after
+        let after = if self.is_modern() { 4 } else { super::CLOCK_W + super::BELL_W };
+        super::LINK_W - super::CLOCK_W - super::BELL_W + after
     }
 
     pub(super) fn dock(&self) -> (Rect, Vec<Rect>) {
@@ -218,6 +224,15 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_widest_date_and_the_time_fit_the_clock() {
+        for text in ["30/12/2026", "28/08/2088", "88/88/8888", "00:00", "23:59"] {
+            assert!(crate::canvas::text_width(text) <= super::super::CLOCK_W - 8, "{} is {} wide", text, crate::canvas::text_width(text));
+        }
+        // Two lines of text stay inside the panel.
+        assert!(2 * crate::canvas::GLYPH_H + 6 <= super::super::PANEL_H);
+    }
 
     #[test]
     fn the_dock_stays_on_the_screen() {

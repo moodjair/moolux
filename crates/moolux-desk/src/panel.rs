@@ -73,7 +73,7 @@ pub fn filter(labels: &[&str], query: &str) -> Vec<usize> {
 
 /// Other words people look for a menu entry by, by its label: English names it is also
 /// known by, and Indonesian ones, so that "konsol" finds the terminal and "berkas" the files.
-pub const MENU_WORDS: [(&str, &str); 33] = [
+pub const MENU_WORDS: [(&str, &str); 34] = [
     ("Suspend", "sleep tidur"),
     ("Power off", "poweroff shutdown matikan"),
     ("Restart", "reboot mulai ulang"),
@@ -85,6 +85,7 @@ pub const MENU_WORDS: [(&str, &str); 33] = [
     ("Antigravity", "google agent ai editor program"),
     ("Obsidian", "catatan notes markdown vault"),
     ("Zed", "code editor program kode"),
+    ("Rusty Teams", "microsoft teams chat rapat meeting kantor"),
     ("ArtCraft Launcher", "pdf word craft dokumen"),
     ("VS Code", "visual studio code editor program"),
     ("Remmina", "rdp vnc remote desktop jarak jauh"),

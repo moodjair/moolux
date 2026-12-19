@@ -112,8 +112,9 @@ impl State {
         if modern {
             c.text((self.start_w() - crate::canvas::text_width("Activities")) / 2, top + 9, "Activities", 0xdadada);
         } else {
-            ui::icon(c, "moolux", 8, bar + (PANEL_H - 26) / 2, 26);
-            c.text(40, top + 9, "Menu", 0xdadada);
+            // The icon alone, in the middle of the button: the word "Menu" did not fit in
+            // 48 pixels and the first quick icon covered its end.
+            ui::icon(c, "moolux", (super::BUTTON_W - 26) / 2, bar + (PANEL_H - 26) / 2, 26);
             for (k, args) in self.pins.list.iter().enumerate() {
                 let x = BUTTON_W + 8 + k as i32 * QUICK_W;
                 if self.on_bar(self.pointer.1) && self.pointer.0 >= x && self.pointer.0 < x + QUICK_W - 4 {
@@ -153,23 +154,28 @@ impl State {
             }
         }
         let (clock, link) = (self.clock_x(), self.link_w());
-        if hover(clock, clock + 50) {
-            c.round(clock - 2, bar + 4, 50, PANEL_H - 8, 4, 0x474747);
+        if hover(clock, clock + CLOCK_W) {
+            c.round(clock - 2, bar + 4, CLOCK_W, PANEL_H - 8, 4, 0x474747);
         }
         // The icon of an open popup stays lit, as it does under the pointer.
         let open = |p: Popup| self.popup.is_some_and(|q| std::mem::discriminant(&q) == std::mem::discriminant(&p));
         if hover(w - link - SOUND_W - 6, w - link - 6) || open(Popup::Volume(0, false)) {
             c.round(w - link - SOUND_W + 4, bar + 4, SOUND_W - 12, PANEL_H - 8, 4, 0x474747);
         }
-        if hover(w - link - 6, w - link + LINK_W - 50 - BELL_W) || open(Popup::Network) {
-            c.round(w - link - 4, bar + 4, LINK_W - 48 - BELL_W, PANEL_H - 8, 4, 0x474747);
+        if hover(w - link - 6, w - link + LINK_W - CLOCK_W - BELL_W) || open(Popup::Network) {
+            c.round(w - link - 4, bar + 4, LINK_W - CLOCK_W + 2 - BELL_W, PANEL_H - 8, 4, 0x474747);
         }
         let bell = self.bell_x();
         if hover(bell, clock) || open(Popup::Notes) {
             c.round(bell, bar + 4, BELL_W - 2, PANEL_H - 8, 4, 0x474747);
         }
         draw_bell(c, bell + 7, top + 8, self.history.quiet, self.history.unread() > 0);
-        c.text(clock + 40 - crate::canvas::text_width(&self.clock), top + 9, &self.clock, 0xdadada);
+        // The time over the date, each in the middle of the clock's place.
+        let (year, month, day) = panel::today();
+        let date = format!("{:02}/{:02}/{:04}", day, month, year);
+        let mid = |text: &str| clock + (CLOCK_W - 2 - crate::canvas::text_width(text)) / 2;
+        c.text(mid(&self.clock), bar + 3, &self.clock, 0xdadada);
+        c.text(mid(&date), bar + 3 + GLYPH_H, &date, 0xa8a8a8);
         self.draw_switcher(c);
         if let Some((level, charging)) = self.battery {
             // A battery outline filled to its charge; red when low.
@@ -528,7 +534,7 @@ impl State {
             return false;
         }
         let status = x >= self.screen.0 - self.right_w() - 6;
-        let clock = x >= self.bell_x() && x < self.clock_x() + 50;
+        let clock = x >= self.bell_x() && x < self.clock_x() + CLOCK_W;
         // The classic panel also has the shortcuts and the windows' buttons.
         let launchers = !self.is_modern() && x >= self.start_w() && x < self.tasks_left() + self.task_width() * self.tasks().len() as i32;
         x < self.start_w() || status || clock || launchers

@@ -181,22 +181,28 @@
     - **Belum:** (1) callback `antigravity://` dari Chrome/aplikasi di dalam sandbox: sandbox hanya melihat soket Wayland, bukan `desk.sock`; menyambungkannya berarti memberi sandbox jalur ke sesi desktop (perlu keputusan: soket terbatas hanya untuk `xdg-open`). (2) Obsidian/Zed belum dijalankan (Zed butuh Vulkan; paket pustakanya tebakan), ikon baru belum dilihat. (3) Tampilan daftar arsip belum dicoba di QEMU/NUC (`tests/desktop.py` rusak di HEAD). (4) `moolux dev check` belum tahu `uv`/`cloudflared`/`opencode`.
   - 2026-12-19 (Claude), last note: `moolux dev check` now also lists uv, cloudflared and opencode (`update uv VERSION`) when the installed one differs from this MooLux's pin; the Add-ons screen already reads that output. Left: the `antigravity://` callback from sandboxed apps (needs the declined sandbox->desk bridge), and running Obsidian/Zed/the list view on a real screen.
 
-- [ ] **[Q-91] Update Built-in Wallpaper & Branding Asset from `LINUX 6.0` to MooLux 7 (`crates/moolux-desk/assets/moolux-wallpaper.png`)**
+- [x] **[Q-91] Update Built-in Wallpaper & Branding Asset from `LINUX 6.0` to MooLux 7 (`crates/moolux-desk/assets/moolux-wallpaper.png`)**
   - Currently `crates/moolux-desk/assets/moolux-wallpaper.png` (added in `63b2a91`) literally displays **`MooLux — LINUX 6.0`**.
   - Replace it with a MooLux **7.0 / 7.1** wallpaper asset (keeping the clean green `M` logo from `moolux-logo.png` and Mint-Y-Dark aesthetic), without any `6.0` text.
   - *Verify:* inspect PNG visually, `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-92] Add `RustyTeams` to Software Store / Add-ons (`crates/moolux-desk/src/apps.rs`, `addons.rs`, `server/menu.rs`)**
+  - 2026-12-19 (Claude): `moolux-wallpaper.png` now says "MOOLUX 7" under the logo (the owner asked for "MooLux 7", no ".0"); the old "LINUX 6.0" text is gone.
+
+- [~] **[Q-92] Add `RustyTeams` to Software Store / Add-ons (`crates/moolux-desk/src/apps.rs`, `addons.rs`, `server/menu.rs`)**
   - Add **RustyTeams** (or check its release artifact/URL with the owner) into the Software Store catalog (`desk addon install rustyteams` / `desk app rustyteams`) with its own icon, `.desktop` / Start Menu entry, and sandboxed launch (`wayland` + mic/camera `/dev/video*` + audio + sandbox open-door bridge).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
-- [ ] **[Q-93] Start Menu Polish & Refresh `docs/img/menu.png` (`crates/moolux-desk/src/server/menu.rs`, `moolux-ui`)**
+  - 2026-12-19 (Claude): Rusty Teams v0.11.0 (MIT, unofficial Teams client, one native binary `teams` from the release `linux-amd64.tar.gz`, SHA-256 pinned) is in `apps.rs` as `rustyteams` (Internet group, `desk app rustyteams`, `desk addon install rustyteams`), with its own icon, menu search words, `.desktop` association and window-title icon. Libraries are the Debian packages it opens (glib, pulse, alsa, fontconfig, xcb, xkbcommon, wayland, EGL/Vulkan with Mesa). Not run yet: needs a Teams account and a GPU, check on the NUC (sign-in goes through xdg-open and the sandbox door).
+
+- [x] **[Q-93] Start Menu Polish & Refresh `docs/img/menu.png` (`crates/moolux-desk/src/server/menu.rs`, `moolux-ui`)**
   - `menu.rs` already has the 3-column Mint-Y-Dark layout, `moolux` icon for `All Applications`, and hover labels on `RAIL_BOT`. Remaining polish:
     - Give `RAIL_TOP` quick-launch icons hover tooltips matching `RAIL_BOT`.
     - Make the `Log out` icon visually distinct from `Power off` (e.g. door/exit arrow instead of a second power-circle icon).
     - Allow slightly taller Start Menu on large screens (e.g. 12 rows on ≥900px height) so fewer apps require scrolling.
     - Re-capture `docs/img/desktop.png`, `docs/img/files.png`, and `docs/img/menu.png` after `[Q-91]` (MooLux 7 wallpaper).
   - *Verify:* `cargo test -p moolux-desk -p moolux-ui --target x86_64-unknown-linux-musl` and visually inspect `docs/img/menu.png`.
+
+  - 2026-12-19 (Claude): Rail-top icons show their name like the bottom ones; the menu has 12 rows from 900 px of height (`menu_rows`); "Log out" already was a door with an arrow (own colour and test). Also: the word "Menu" on the Start button was cut off by the first quick icon, so the button shows the icon alone; the panel clock shows the time over the date (`CLOCK_W` 88). `tests/shots.py` retakes `docs/img/{desktop,menu,files}.png` (they are new).
 
 ### Menunggu Verifikasi Langsung di NUC (`[~]` — Kode Sudah Ada, Jangan Dikerjakan Ulang Sebelum Tes NUC)
 

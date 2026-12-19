@@ -904,6 +904,12 @@ fn draw_icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
             }
             c.fill(cx - p(1), top + p(10), p(2).max(1), p(20), 0x4c3592);
         }
+        "rustyteams" => {
+            // A violet tile with a white T, for the chat client.
+            c.round(x + p(4), y + p(4), p(32), p(32), p(7), 0x5b5fc7);
+            c.fill(x + p(11), y + p(11), p(18), p(5), 0xffffff);
+            c.fill(x + p(17), y + p(11), p(6), p(19), 0xffffff);
+        }
         "zed" => {
             // A bold Z in a dark tile.
             c.round(x + p(4), y + p(4), p(32), p(32), p(6), 0x1f2937);
