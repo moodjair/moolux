@@ -192,7 +192,8 @@ fn apply_identity(data: &str, who: &Identity) -> Result<(), String> {
         fs::write(etc.join("hostname"), format!("{}\n", name)).map_err(|e| format!("hostname: {}", e))?;
     }
     if let Some((name, password)) = &who.user {
-        moolux_users::provision(&etc, Path::new(data), name, password)?;
+        // The running system's /data is the `data` folder of the persistent partition.
+        moolux_users::provision(&etc, &Path::new(data).join("data"), name, password)?;
         println!("[install] account {} (administrator)", name);
     }
     Ok(())

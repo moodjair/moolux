@@ -1054,7 +1054,7 @@ def identity_on(image):
     root = subprocess.run(['/usr/sbin/debugfs', '-R', 'stat /overlay/etc/ssh/password.root', '%s?offset=%d' % (image, start)],
                           capture_output=True, text=True)
     out += 'ROOT-LOCKED\n' if 'not found' in (root.stdout + root.stderr).lower() else 'ROOT-HAS-PASSWORD\n'
-    out += subprocess.run(['/usr/sbin/debugfs', '-R', 'ls -l /home', '%s?offset=%d' % (image, start)], capture_output=True, text=True).stdout
+    out += subprocess.run(['/usr/sbin/debugfs', '-R', 'ls -l /data/home', '%s?offset=%d' % (image, start)], capture_output=True, text=True).stdout
     return out
 
 
@@ -1104,6 +1104,7 @@ def install():
         check('the second disk has the name, the account and a hashed password',
               'kantor-dua' in who and 'budi:x:1000:1000' in who and '/data/home/budi' in who and '$argon2' in who and 'rahasia' not in who, who)
         check('root has no password and is locked beside the first account', 'ROOT-LOCKED' in who, who)
+        check('the first account\'s home is in /data/home and is its own', re.search(r'\b1000\s+1000\b.*\bbudi\b', who) is not None, who)
     finally:
         vm.kill()
 
@@ -1674,24 +1675,29 @@ def datadisk():
     def disk_boot(command):
         vm = VM(boot=[], extra=disks)
         try:
-            # With a second account the console asks who is there.
+            # With an account of its own the console asks who is there (root has no password
+            # then, and is locked: Q-72), so the account signs in.
             seen = ANSI.sub('', vm.term.read(240, until=r'moolux login:|Common commands', idle=3.0))
             if not check('boots from the system disk', 'moolux login:' in seen or 'Common commands' in seen, seen):
                 return ''
-            vm.send('root\r' if 'moolux login:' in seen else '\r')
+            if 'moolux login:' in seen:
+                vm.send('tono\r', 10, r'assword')
+                vm.send('rahasia-123\r')
+            else:
+                vm.send('\r')
             out = vm.run(command, 60)
             vm.poweroff()
             return out
         finally:
             vm.kill()
 
-    if not live('moolux install /dev/vda --data /dev/vdb --serial --yes', 'installs with a data disk'):
+    if not live("echo 'rahasia-123' | moolux install /dev/vda --data /dev/vdb --user tono --password-stdin --serial --yes", 'installs with a data disk'):
         return
-    out = disk_boot('adduser tono; echo disimpan > /data/f; grep " /persist " /proc/mounts')
+    out = disk_boot('echo disimpan > /data/home/tono/f; grep " /persist " /proc/mounts')
     check('data lives on the second disk', '/dev/vdb1' in out, out)
     if not live('moolux install /dev/vda --data /dev/vdb --keep-data --serial --yes', 'installs again keeping the data', entry=3):
         return
-    out = disk_boot('cat /data/f; grep -c ^tono: /etc/passwd')
+    out = disk_boot('cat /data/home/tono/f; grep -c ^tono: /etc/passwd')
     check('files and accounts survive', out.split() == ['disimpan', '1'], out)
 
 
