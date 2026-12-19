@@ -43,6 +43,7 @@ mod vpn;
 mod warnings;
 mod xdg;
 mod welcome;
+mod bridge;
 
 use moolux_desk::{app, canvas, clip, dialog, i18n, ipc, keys, rfb, theme, ui};
 
@@ -54,7 +55,13 @@ fn run() -> Result<(), String> {
     if std::env::args().next().is_some_and(|a| a.rsplit('/').next() == Some("print")) {
         return moolux_desk::print::cli::run(&args);
     }
+    // Inside a program's sandbox this program is mounted as `xdg-open`.
+    if std::env::args().next().is_some_and(|a| a.rsplit('/').next() == Some("xdg-open")) {
+        return bridge::client(&args);
+    }
     match args.first().map(String::as_str) {
+        Some("open-serve") => bridge::run_server(),
+        Some("open-bridge") => bridge::client(&args[1..]),
         Some("print") => moolux_desk::print::cli::run(&args[1..]),
         Some("cups-bridge") => moolux_desk::print::cups::bridge(args.get(1).map_or(".", String::as_str), args.get(2).map(String::as_str)),
         Some("print-dialog") => printdlg::run(&args[1..]),

@@ -968,6 +968,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if let Err(e) = moolux_desk::print::cups::start(&at(moolux_desk::print::cups::SOCKET_IN), uid, gid, &downloads) {
         eprintln!("desk: {}: no printing: {}", app.name, e);
     }
+    // The one thing it may ask of the desktop: to open an address (xdg-open, sign-in callbacks).
+    let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| format!("/run/user/{}", session_uid));
+    let door = (|| -> Result<(), String> {
+        let _ = fs::create_dir_all(at("/usr/local/bin"));
+        fs::File::create(at("/usr/local/bin/xdg-open")).map_err(|e| e.to_string())?;
+        mount("/bin/desk", &at("/usr/local/bin/xdg-open"), "none", libc::MS_BIND)?;
+        crate::bridge::start(&at(crate::bridge::SOCKET_IN), (uid, gid), (session_uid, session_gid), &runtime, &home)
+    })();
+    if let Err(e) = door {
+        eprintln!("desk: {}: cannot open addresses on the desktop: {}", app.name, e);
+    }
     let socket = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| crate::session::SOCKET.into());
     if session_uid == 0 {
         std::os::unix::fs::chown(&socket, None, Some(crate::chromium::AUDIO_GROUP))
@@ -1026,6 +1037,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .env("GDK_BACKEND", "wayland")
         .env("GTK_USE_PORTAL", "0")
         .env("WAYLAND_DISPLAY", "/run/wayland-0")
+        .env("BROWSER", "/usr/local/bin/xdg-open")
         .env("CUPS_SERVER", moolux_desk::print::cups::SOCKET_IN);
     // There is no FUSE: AppImages unpack themselves instead.
     c.env("APPIMAGE_EXTRACT_AND_RUN", "1");

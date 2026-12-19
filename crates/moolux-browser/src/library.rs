@@ -403,3 +403,22 @@ mod session_tests {
         assert!(!is_private());
     }
 }
+
+/// Ask the desktop, through the one door the launcher gave this browser (`desk`'s bridge), to
+/// show a web page in another browser. Only http(s) pages; the desktop decides the rest.
+pub fn open_elsewhere(browser: &str, url: &str) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let sock = std::env::var("MOOLUX_OPEN_SOCKET").map_err(|_| "this browser was not started by the desktop".to_string())?;
+    if !(url.starts_with("http://") || url.starts_with("https://")) || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("only web pages can be opened in another browser".into());
+    }
+    let mut stream = std::os::unix::net::UnixStream::connect(&sock).map_err(|e| format!("the desktop does not answer: {}", e))?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).map_err(|e| e.to_string())?;
+    stream.write_all(format!("browser {} {}\n", browser, url).as_bytes()).map_err(|e| e.to_string())?;
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).map_err(|e| e.to_string())?;
+    match reply.trim() {
+        "ok" => Ok(()),
+        other => Err(other.trim_start_matches("error: ").to_string()),
+    }
+}

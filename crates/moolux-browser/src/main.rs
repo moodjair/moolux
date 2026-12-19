@@ -294,6 +294,8 @@ enum Act {
     Bookmark,
     Unbookmark(String),
     SavePage,
+    /// The page in another browser (`chromium` or `chrome`), through the desktop.
+    OpenIn(&'static str),
     Reader,
     /// The page's HTML as text, in a tab of its own.
     Source,
@@ -999,6 +1001,7 @@ impl Browser {
             item("Find...", "Ctrl+F", Act::Find),
             item("Save page", "Ctrl+S", Act::SavePage),
             item("QR code of this page", "", Act::Qr),
+            item("Open in Chromium", "", Act::OpenIn("chromium")),
             item("Reader view", "F9", Act::Reader),
             item("View page source", "Ctrl+U", Act::Source),
             item("Save picture of page", "Ctrl+Shift+S", Act::Picture),
@@ -1158,6 +1161,12 @@ impl Browser {
                 library::remove_bookmark(&u);
             }
             Act::SavePage => self.save_page(),
+            Act::OpenIn(browser) => {
+                let url = self.seen().url.borrow().clone();
+                if let Err(e) = library::open_elsewhere(browser, &url) {
+                    library::set_setting("vaultnote", &format!("Open in {}: {}", browser, e));
+                }
+            }
             Act::Permission(origin, feature, state) => library::set_permission(&origin, &feature, state),
             Act::Agent(origin, name) => library::set_site_agent(&origin, &name),
             Act::Fill(origin, user) => {

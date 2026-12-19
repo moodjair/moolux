@@ -149,6 +149,38 @@ def archives():
     check('tar takes out only the chosen members', r.returncode == 0 and got == ['e', 'top'] and os.path.exists(work + '/o2/e/z'), (got, r.stderr))
 
 
+def open_door():
+    print('open door')
+    import socket
+    desk = ROOT + '/target/x86_64-unknown-linux-musl/debug/desk'
+    if not os.path.exists(desk):
+        print('  (no debug desk build: skipped)')
+        return
+    shutil.copy(desk, BIN + '/desk')
+    sock_path = WORK + '/door.sock'
+    listener = socket.socket(socket.AF_UNIX); listener.bind(sock_path); listener.listen(8)
+    server = subprocess.Popen([BIN + '/desk', 'open-serve'], stdin=listener.fileno(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    listener.close()
+    link = WORK + '/xdg-open'
+    os.symlink(BIN + '/desk', link)
+    env = {'PATH': BIN, 'MOOLUX_OPEN_SOCKET': sock_path}
+    try:
+        r = subprocess.run([link, 'file:///etc/shadow'], env=env, capture_output=True, text=True, timeout=20)
+        check('xdg-open in the sandbox: a file address is refused', r.returncode != 0 and 'not opened' in r.stderr, r.stdout + r.stderr)
+        r = subprocess.run([link, 'javascript:alert(1)'], env=env, capture_output=True, text=True, timeout=20)
+        check('a script address is refused', r.returncode != 0, r.stderr)
+        r = subprocess.run([link], env=env, capture_output=True, text=True, timeout=20)
+        check('no address: usage', r.returncode != 0 and 'usage' in r.stderr, r.stderr)
+        raw = socket.socket(socket.AF_UNIX); raw.connect(sock_path); raw.sendall(b'exec /bin/sh\n')
+        check('anything but open/browser is refused', raw.recv(100).startswith(b'error:'))
+        raw = socket.socket(socket.AF_UNIX); raw.connect(sock_path); raw.sendall(b'browser firefox https://x/\n')
+        check('only chromium and chrome can be asked for', raw.recv(100).startswith(b'error:'))
+        r = subprocess.run([link, 'https://example.com/'], env={'PATH': BIN}, capture_output=True, text=True, timeout=20)
+        check('without the door it says so', r.returncode != 0 and 'no way to ask' in r.stderr, r.stderr)
+    finally:
+        server.kill()
+
+
 def user_services():
     """An account's own `svcd`: services of its own, run as itself, restarted, in its folders."""
     print('user services')
@@ -452,6 +484,7 @@ if __name__ == '__main__':
         history()
         archives()
         user_services()
+        open_door()
         agent()
         nano()
         nano_view()

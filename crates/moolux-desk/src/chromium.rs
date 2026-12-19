@@ -385,6 +385,19 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         eprintln!("desk: {}: no printing: {}", command, e);
     }
 
+    // The one thing it may ask of the desktop: to open an address. Sign-in callbacks of other
+    // programs (`antigravity://...`) and mail links reach their program this way (bridge.rs).
+    let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| format!("/run/user/{}", session_uid));
+    let door = (|| -> Result<(), String> {
+        let _ = std::fs::create_dir_all(at("/usr/bin"));
+        std::fs::File::create(at("/usr/bin/xdg-open")).map_err(|e| e.to_string())?;
+        mount("/bin/desk", &at("/usr/bin/xdg-open"), "none", libc::MS_BIND)?;
+        crate::bridge::start(&at(crate::bridge::SOCKET_IN), (uid, gid), (session_uid, session_gid), &runtime, &mine)
+    })();
+    if let Err(e) = door {
+        eprintln!("desk: {}: cannot open addresses on the desktop: {}", command, e);
+    }
+
     // Expose the Wayland socket via bind-mount for both root and user sessions so GTK3
     // (Save As / Upload file chooser) can open a second Wayland connection alongside Ozone.
     let socket = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| crate::session::SOCKET.into());

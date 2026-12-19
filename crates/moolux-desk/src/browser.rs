@@ -148,6 +148,12 @@ pub fn run(url: Option<&str>, from: Option<&str>) -> Result<(), String> {
         mount(dir, &at(dir), "none", libc::MS_BIND | libc::MS_REC)?;
     }
     mount("tmpfs", &at("/tmp"), "tmpfs", 0)?;
+    // The one thing it may ask of the desktop: to open an address, or a page in Chromium
+    // (the menu's "Open in Chromium"; bridge.rs).
+    let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| format!("/run/user/{}", session_uid));
+    if let Err(e) = crate::bridge::start(&at("/tmp/moolux-open.sock"), (uid, gid), (session_uid, session_gid), &runtime, &home) {
+        eprintln!("desk: moo-browser: cannot open addresses on the desktop: {}", e);
+    }
     // Cookies and site data stay outside the bundle, so that an update keeps them.
     let profile = format!("/data/browser-profile/{}", name);
     for dir in [&profile, &downloads] {
@@ -205,7 +211,7 @@ pub fn run(url: Option<&str>, from: Option<&str>) -> Result<(), String> {
         return Err(format!("cannot drop privileges: {}", std::io::Error::last_os_error()));
     }
     let mut c = Command::new("/usr/bin/moo-browser");
-    c.env("WAYLAND_SOCKET", socket.to_string()).env("DESK_DOWNLOAD_FD", ours.to_string()).env("HOME", "/tmp").env("PATH", "/usr/bin:/bin").env("LIBGL_ALWAYS_SOFTWARE", "1");
+    c.env("MOOLUX_OPEN_SOCKET", "/tmp/moolux-open.sock").env("WAYLAND_SOCKET", socket.to_string()).env("DESK_DOWNLOAD_FD", ours.to_string()).env("HOME", "/tmp").env("PATH", "/usr/bin:/bin").env("LIBGL_ALWAYS_SOFTWARE", "1");
     if let Some(u) = url {
         c.arg(u);
     }
