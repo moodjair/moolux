@@ -815,6 +815,8 @@ fn zip(args: &[String]) -> Res {
 #[derive(Default)]
 struct UnzipOpts {
     list: bool,
+    /// `-Z1`: only the names, one a line (zipinfo's way).
+    names_only: bool,
     verbose: bool,
     test: bool,
     pipe: bool,
@@ -835,6 +837,13 @@ fn parse_unzip(args: &[String]) -> Result<UnzipOpts, String> {
     while let Some(a) = it.next() {
         if let Some(body) = a.strip_prefix('-').filter(|b| !b.is_empty()) {
             excluding = false;
+            if let Some(rest) = body.strip_prefix('Z') {
+                if !rest.chars().all(|c| c == '1') {
+                    return Err(format!("unzip: -Z{}: only -Z1 (names, one a line) is supported", rest));
+                }
+                o.names_only = true;
+                continue;
+            }
             for (i, c) in body.char_indices() {
                 match c {
                     'l' => o.list = true,
@@ -1022,6 +1031,17 @@ fn unzip(args: &[String]) -> Res {
             None => false,
         }
     };
+    if o.names_only {
+        let mut out = io::stdout().lock();
+        for i in 0..z.len() {
+            let f = z.by_index_raw(i).map_err(|e| format!("unzip: {}", e))?;
+            let name = entry_name(&f);
+            if wanted(&name) {
+                writeln!(out, "{}", name).map_err(|e| e.to_string())?;
+            }
+        }
+        return Ok(0);
+    }
     let loud = o.quiet == 0 && !o.pipe;
     if loud {
         println!("Archive:  {}", path);

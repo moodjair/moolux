@@ -48,7 +48,7 @@ pub(super) fn window_icon(title: &str) -> &'static str {
         return found.1;
     }
     let lower = title.to_lowercase();
-    ["chromium", "chrome", "firefox", "vlc", "remmina", "tn5250j", "onlyoffice", "antigravity", "artcraft"]
+    ["chromium", "chrome", "firefox", "vlc", "remmina", "tn5250j", "onlyoffice", "antigravity", "artcraft", "obsidian", "zed"]
         .into_iter()
         .find(|name| lower.contains(name))
         .unwrap_or(if lower.contains("visual studio code") { "vscode" } else { "folder" })

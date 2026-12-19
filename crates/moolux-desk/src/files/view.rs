@@ -377,6 +377,9 @@ impl App for Files {
         if let Some(look) = &self.preview {
             look.draw(c);
         }
+        if let Some(b) = &mut self.archive {
+            b.draw(c);
+        }
         if let Some(lines) = &self.properties {
             let r = Rect { x: w / 2 - 210, y: h / 2 - 120, w: 420, h: 240 };
             c.fill(r.x - 1, r.y - 1, r.w + 2, r.h + 2, ui::BUTTON);
@@ -453,6 +456,10 @@ impl App for Files {
             return self.answer_conflict(key);
         }
         let (ctrl, shift, alt) = (p.mods & 4 != 0, p.mods & 1 != 0, p.mods & 8 != 0);
+        if let Some(b) = &mut self.archive {
+            let act = b.key(p.code as u16, ctrl, shift);
+            return self.archive_act(act);
+        }
         // Space and Esc close the Quick Look; any other key does its work too.
         if self.preview.take().is_some() && matches!(p.code, 57 | 1) {
             return;
@@ -566,6 +573,10 @@ impl App for Files {
     }
 
     fn click(&mut self, x: i32, y: i32, double: bool) {
+        if let Some(b) = &mut self.archive {
+            let act = b.click(x, y, double, self.size);
+            return self.archive_act(act);
+        }
         if self.preview.take().is_some() || self.properties.take().is_some() {
             return;
         }
@@ -723,6 +734,9 @@ impl App for Files {
     }
 
     fn scroll(&mut self, steps: i32) {
+        if let Some(b) = &mut self.archive {
+            return b.scroll(steps);
+        }
         self.popup = None;
         if self.mods & 4 != 0 {
             return self.set_zoom(-steps.signum());

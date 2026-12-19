@@ -117,6 +117,38 @@ def history():
     check('HISTFILE chooses the file', 'echo viaenv' in read(home + '/other_history'))
 
 
+def archives():
+    """What `desk files` runs to list an archive and to take some members out of it."""
+    print('archives')
+    work = folder('archives', 'work')
+    for d in ('src/d', 'src/e'):
+        os.makedirs(work + '/' + d, exist_ok=True)
+    for name, text in (('src/d/x', 'x'), ('src/d/y', 'y'), ('src/e/z', 'z'), ('src/top', 't')):
+        write(work + '/' + name, text)
+    env = {'PATH': BIN, 'HOME': WORK}
+
+    def run(*argv, cwd=work):
+        return subprocess.run([BIN + '/' + argv[0]] + list(argv[1:]), cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+
+    run('zip', '-qr', '../a.zip', '.', cwd=work + '/src')
+    run('tar', '-czf', work + '/a.tgz', '-C', work + '/src', '.')
+    names = run('unzip', '-Z1', 'a.zip').stdout.split()
+    check('unzip -Z1 lists the names', 'd/x' in names and 'top' in names, names)
+    check('unzip -Z1 lists only the wanted names', run('unzip', '-Z1', 'a.zip', 'top').stdout.split() == ['top'])
+    listed = run('tar', '-tf', 'a.tgz').stdout.split()
+    check('tar -tf lists the names', './d/x' in listed, listed)
+    os.makedirs(work + '/o1', exist_ok=True)
+    os.makedirs(work + '/o2', exist_ok=True)
+    # A folder chosen in the list is "d/" and "d/*" for zip, "./d" for tar.
+    r = run('unzip', '-q', '-n', 'a.zip', '-d', 'o1', 'd/', 'd/*', 'top')
+    got = sorted(os.listdir(work + '/o1'))
+    check('unzip takes out only the chosen members', r.returncode == 0 and got == ['d', 'top'] and not os.path.exists(work + '/o1/e'), (got, r.stderr))
+    check('a chosen folder brings what is under it', sorted(os.listdir(work + '/o1/d')) == ['x', 'y'])
+    r = run('tar', '-xf', 'a.tgz', '-C', 'o2', './e', './top')
+    got = sorted(os.listdir(work + '/o2'))
+    check('tar takes out only the chosen members', r.returncode == 0 and got == ['e', 'top'] and os.path.exists(work + '/o2/e/z'), (got, r.stderr))
+
+
 def agent():
     print('ssh-agent')
     if not link_ssh_tools():
@@ -345,6 +377,7 @@ if __name__ == '__main__':
         setup()
         shell()
         history()
+        archives()
         agent()
         nano()
         nano_view()

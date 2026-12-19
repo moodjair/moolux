@@ -26,6 +26,7 @@ mod undo;
 pub use dual::Dual;
 mod job;
 mod preview;
+mod archive;
 pub use drag::drop_helper;
 
 const TOOL_H: i32 = 44;
@@ -210,6 +211,7 @@ impl Files {
             popup: None,
             properties: None,
             preview: None,
+            archive: None,
             deleting: Vec::new(),
             shown_sticks: Self::sticks(),
             finder: None,

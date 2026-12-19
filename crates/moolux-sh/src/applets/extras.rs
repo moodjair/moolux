@@ -1669,42 +1669,16 @@ fn parse_dns_answers(pkt: &[u8]) -> Result<Vec<(String, &'static str, u32, Strin
     Ok(out)
 }
 
+/// The desktop decides: the user's mimeapps.list first (`desk xdg-open`), then its viewers.
 fn xdg_open(args: &[String]) -> Res {
     let target = args.first().ok_or("usage: xdg-open URL_OR_FILE")?;
-    let cmd = classify_xdg_target(target);
-    let mut child = std::process::Command::new("/bin/desk");
-    child.arg(cmd).arg(target);
-    child.stdin(std::process::Stdio::null());
-    child.stdout(std::process::Stdio::null());
-    child.stderr(std::process::Stdio::null());
-    child.spawn().map_err(|e| format!("cannot launch desk {}: {}", cmd, e))?;
-    Ok(0)
-}
-
-pub fn classify_xdg_target(target: &str) -> &'static str {
-    let lower = target.to_ascii_lowercase();
-    if lower.starts_with("http://")
-        || lower.starts_with("https://")
-        || lower.ends_with(".html")
-        || lower.ends_with(".htm")
-        || lower.ends_with(".svg")
-    {
-        return "browser";
-    }
-    if Path::new(target).is_dir() {
-        return "files";
-    }
-    let ends = |all: &[&str]| all.iter().any(|ext| lower.ends_with(ext));
-    if ends(&[".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ppm", ".pgm"]) {
-        return "view";
-    }
-    if ends(&[".pdf"]) {
-        return "pdf";
-    }
-    if ends(&[".mp3", ".wav", ".ogg", ".flac", ".sbc", ".mp4", ".mkv", ".webm", ".avi", ".mov"]) {
-        return "play";
-    }
-    "edit"
+    let status = std::process::Command::new("/bin/desk")
+        .arg("xdg-open")
+        .arg(target)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("cannot launch desk xdg-open: {}", e))?;
+    Ok(status.code().unwrap_or(1))
 }
 
 #[cfg(test)]
@@ -1739,11 +1713,5 @@ mod tests {
         assert_eq!(fold_line("hello world", 6, true), vec!["hello ", "world"]);
         let pkt = build_dns_query("example.com", 1);
         assert_eq!(&pkt[12..25], b"\x07example\x03com\x00");
-        assert_eq!(classify_xdg_target("https://example.com"), "browser");
-        assert_eq!(classify_xdg_target("/tmp/photo.gif"), "view");
-        assert_eq!(classify_xdg_target("/tmp/photo.webp"), "view");
-        assert_eq!(classify_xdg_target("/tmp/paper.PDF"), "pdf");
-        assert_eq!(classify_xdg_target("/tmp/song.mp3"), "play");
-        assert_eq!(classify_xdg_target("/etc/hosts"), "edit");
     }
 }

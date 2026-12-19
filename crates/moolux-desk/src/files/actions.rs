@@ -11,6 +11,19 @@ impl Files {
         self.preview = Some(preview::Preview::new(&path, size, self.size));
     }
 
+    /// What the archive list asked for: close it, or take members out and close it.
+    pub(super) fn archive_act(&mut self, act: archive::Act) {
+        match act {
+            archive::Act::None => {}
+            archive::Act::Close => self.archive = None,
+            archive::Act::Extract(members) => {
+                if let Some(b) = self.archive.take() {
+                    self.extract_members(&b.path, &members);
+                }
+            }
+        }
+    }
+
     pub(super) fn set_zoom(&mut self, by: i32) {
         self.zoom = (self.zoom + by).clamp(1, 4);
         self.follow();
@@ -30,6 +43,13 @@ impl Files {
         }
         let name = e.name.clone();
         note_recent(&self.home, &path);
+        // What the user chose in ~/.config/mimeapps.list for this kind of file.
+        if let Some(open) = crate::xdg::chosen(&self.home.to_string_lossy(), &path) {
+            if let Err(e) = crate::ipc::open_remote(&open) {
+                self.message = e;
+            }
+            return;
+        }
         if let Some(addon) = addon_for(&name) {
             if crate::apps::version(addon).is_some() {
                 if let Err(e) = ipc::open(&["app", addon, &path.to_string_lossy()]) {
@@ -47,7 +67,10 @@ impl Files {
             _ if crate::play::is_audio(&name) || crate::play::is_video(&name) => "play",
             _ if crate::pdf::is_pdf(&name) => "pdf",
             Kind::Text => "edit",
-            Kind::Archive => return self.extract(&path),
+            Kind::Archive => {
+                self.archive = Some(archive::Browser::new(&path));
+                return;
+            }
             _ => {
                 // Unknown names are opened if they look like text.
                 let mut head = [0u8; 4096];
@@ -116,18 +139,15 @@ impl Files {
 
     /// Unpack into a new folder, so that nothing existing is overwritten.
     pub(super) fn extract(&mut self, path: &Path) {
+        self.extract_members(path, &[]);
+    }
+
+    /// Unpack the named members (all, when there are none) into a new folder.
+    pub(super) fn extract_members(&mut self, path: &Path, members: &[String]) {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let to = free_name(&self.dir(), archive_stem(&name));
         // Chosen by the first bytes: tar itself tells gzip, xz, bzip2 and zstd apart.
-        let cmd = if is_zip(path) {
-            let mut c = Command::new("/bin/unzip");
-            c.arg("-q").arg("-n").arg(path).arg("-d").arg(&to);
-            c
-        } else {
-            let mut c = Command::new("/bin/tar");
-            c.arg("-xf").arg(path).arg("-C").arg(&to);
-            c
-        };
+        let cmd = archive::extract_command(path, &to, members, is_zip(path));
         if self.job.is_none() && fs::create_dir(&to).is_err() {
             self.message = "could not extract".into();
             return;

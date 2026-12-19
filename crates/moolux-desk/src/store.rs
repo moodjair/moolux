@@ -201,7 +201,7 @@ impl Store {
                                 return;
                             }
                         }
-                    } else if !matches!(id, "claude" | "agy" | "devtools") && !Browser::Chromium.installed() {
+                    } else if !matches!(id, "claude" | "agy" | "devtools" | "uv" | "cloudflared" | "opencode") && !Browser::Chromium.installed() {
                         self.message = "install Chromium first: this runs on its libraries".into();
                         return;
                     }

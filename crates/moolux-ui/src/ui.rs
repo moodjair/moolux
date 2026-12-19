@@ -893,6 +893,26 @@ fn draw_icon(c: &mut Canvas, kind: &str, x: i32, y: i32, s: i32) {
                 c.fill(x + p(20) + k, y + p(22) + k, p(3).max(1), p(3).max(1), 0x1d3f3a);
             }
         }
+        "obsidian" => {
+            // A purple gem, seen from the side.
+            let (cx, top) = (x + p(20), y + p(4));
+            for k in 0..p(32) {
+                let half = if k < p(10) { k * 2 + p(6) } else { (p(32) - k) * p(18) / p(22).max(1) };
+                let half = half.min(p(15));
+                let shade = if k < p(10) { 0xa88bef } else { 0x7c5cd6 };
+                c.fill(cx - half, top + k, 2 * half + 1, 1, shade);
+            }
+            c.fill(cx - p(1), top + p(10), p(2).max(1), p(20), 0x4c3592);
+        }
+        "zed" => {
+            // A bold Z in a dark tile.
+            c.round(x + p(4), y + p(4), p(32), p(32), p(6), 0x1f2937);
+            c.fill(x + p(11), y + p(11), p(18), p(4), 0x3b9cf2);
+            c.fill(x + p(11), y + p(25), p(18), p(4), 0x3b9cf2);
+            for k in 0..p(14) {
+                c.fill(x + p(26) - k * p(14) / p(14).max(1), y + p(13) + k, p(4).max(2), 1, 0x3b9cf2);
+            }
+        }
         "tn5250j" => {
             // A beige green-screen terminal.
             c.round(x + p(3), y + p(4), p(34), p(27), p(4), 0xd8d0b0);

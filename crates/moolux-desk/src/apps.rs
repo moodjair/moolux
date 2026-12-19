@@ -53,7 +53,7 @@ pub struct App {
     command: Option<&'static str>,
 }
 
-pub const APPS: [App; 8] = [
+pub const APPS: [App; 10] = [
     App {
         id: "artcraft",
         name: "ArtCraft Launcher",
@@ -170,6 +170,41 @@ pub const APPS: [App; 8] = [
         },
         program: "/opt/antigravity/antigravity",
         args: &["--ozone-platform=wayland", "--disable-gpu", "--password-store=basic"],
+        env: &[],
+        command: None,
+    },
+    App {
+        id: "obsidian",
+        name: "Obsidian",
+        about: "Notes in Markdown files, from obsidian.md. About 400 MB",
+        group: "Office",
+        need: 900,
+        // Electron, like Antigravity: its libraries are Chromium's.
+        packages: &["ca-certificates", "xdg-utils"],
+        source: Source::Archive {
+            version: "1.15.1",
+            url: "https://github.com/obsidianmd/obsidian-releases/releases/download/v1.15.1/obsidian-1.15.1.tar.gz",
+            sha256: "09074f0635ecf366307d808d0fec06c01a87a0bcc66da6d34126ceece0eb8519",
+        },
+        program: "/opt/obsidian/obsidian",
+        args: &["--ozone-platform=wayland", "--disable-gpu", "--password-store=basic"],
+        env: &[],
+        command: None,
+    },
+    App {
+        id: "zed",
+        name: "Zed",
+        about: "Code editor, from zed.dev (GPL). About 350 MB",
+        group: "Programming",
+        need: 800,
+        packages: &["git", "ca-certificates", "libvulkan1", "mesa-vulkan-drivers", "libxkbcommon0", "libasound2"],
+        source: Source::Archive {
+            version: "1.33.0",
+            url: "https://github.com/zed-industries/zed/releases/download/v1.33.0/zed-linux-x86_64.tar.gz",
+            sha256: "6faf1458d6b77315b9db8d1e5d2ce8d38bf0b0ed31b70d546abc040760da3eba",
+        },
+        program: "/opt/zed/bin/zed",
+        args: &["--foreground"],
         env: &[],
         command: None,
     },
@@ -733,7 +768,7 @@ fn is_launcher_itself(exec: &str) -> bool {
 
 /// The folders the launcher's entries are in for a session: the user's own, and, in a root
 /// session (whose programs run as nobody, at /data/downloads), the nobody's.
-fn entry_dirs(home: &str) -> Vec<String> {
+pub(crate) fn entry_dirs(home: &str) -> Vec<String> {
     let mut dirs = vec![format!("{}/.local/share/applications", home)];
     if home == "/root" {
         dirs.push("/data/downloads/.local/share/applications".into());
@@ -811,7 +846,7 @@ fn appimage_unpacked(image: &str, home: &str) -> Result<PathBuf, String> {
 /// `desk app ID [FILE...]`, or `desk app artcraft --entry FILE.desktop` for what the
 /// launcher installed.
 pub fn run(args: &[String]) -> Result<(), String> {
-    let app = args.first().and_then(|a| find(a)).ok_or("usage: desk app artcraft|vscode|remmina|vlc|onlyoffice|firefox|tn5250j|antigravity [FILE...]")?;
+    let app = args.first().and_then(|a| find(a)).ok_or("usage: desk app artcraft|vscode|remmina|vlc|onlyoffice|firefox|tn5250j|antigravity|obsidian|zed [FILE...]")?;
     if version(app.id).is_none() {
         return Err(format!("{} is not installed: see Software in the menu", app.name));
     }

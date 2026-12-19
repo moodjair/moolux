@@ -53,6 +53,7 @@ pub fn all() -> Vec<Addon> {
         let terms = match app.id {
             "vscode" => Some("code.visualstudio.com/license"),
             "antigravity" => Some("antigravity.google/terms"),
+            "obsidian" => Some("obsidian.md/terms"),
             _ => None,
         };
         list.push(addon(app.id, app.name, app.about, terms));
@@ -60,6 +61,9 @@ pub fn all() -> Vec<Addon> {
     list.insert(4, addon("agy", "Antigravity CLI (agy)", "Google's command line, in the terminal: agy", Some("antigravity.google/terms")));
     list.insert(5, addon("claude", "Claude Code", "Anthropic's command line, in the terminal: claude", Some("anthropic.com/legal/consumer-terms")));
     list.insert(6, addon("devtools", "Python, Git, Node.js", "python3, pip, venv, git, node, npm for the terminal (Alpine)", None));
+    list.insert(7, addon("uv", "uv", "Python packages and projects, in the terminal: uv, uvx (astral.sh)", None));
+    list.insert(8, addon("cloudflared", "cloudflared", "Cloudflare Tunnel, in the terminal: cloudflared", None));
+    list.insert(9, addon("opencode", "opencode", "Coding agent, in the terminal: opencode", None));
     list
 }
 
@@ -68,7 +72,7 @@ pub fn version(id: &str) -> Option<String> {
     match id {
         "chromium" => browser_version(Browser::Chromium),
         "chrome" => browser_version(Browser::Chrome),
-        "agy" | "claude" => Path::new("/data/dev/bin").join(id).exists().then(String::new),
+        "agy" | "claude" | "uv" | "cloudflared" | "opencode" => Path::new("/data/dev/bin").join(id).exists().then(String::new),
         "devtools" => fs::read_to_string("/data/dev/lib/apk-installed").ok()?.lines().find_map(|l| l.strip_prefix("python3 ").map(|v| format!("Python {}", v))),
         _ => crate::apps::version(id),
     }
@@ -321,7 +325,7 @@ fn check(staging: &str) -> Result<(), String> {
         Ok(apps) => found.extend(apps.into_iter().map(|(id, v)| (id.to_string(), v))),
         Err(e) => failed.push(e),
     }
-    if ["devtools", "claude", "agy"].iter().any(|id| version(id).is_some()) {
+    if ["devtools", "claude", "agy", "uv", "cloudflared", "opencode"].iter().any(|id| version(id).is_some()) {
         match Command::new("/bin/moolux").args(["dev", "check"]).stdin(Stdio::null()).output() {
             Ok(out) if out.status.success() => found.extend(String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.strip_prefix("update ")?.split_once(' ').map(|(a, b)| (a.to_string(), b.to_string())))),
             Ok(out) => failed.push(String::from_utf8_lossy(&out.stderr).trim().to_string()),
@@ -371,7 +375,7 @@ pub fn command(args: &[String]) -> Result<(), String> {
         ["install", "chromium", from] => fresh().and_then(|()| install_chromium(from, staging)),
         ["install", "chrome"] => fresh().and_then(|()| install_chrome(staging)),
         ["install", "devtools"] => developer("install"),
-        ["install", tool @ ("claude" | "agy")] => developer(tool),
+        ["install", tool @ ("claude" | "agy" | "uv" | "cloudflared" | "opencode")] => developer(tool),
         ["install", id] if crate::apps::find(id).is_some() => crate::apps::install(crate::apps::find(id).ok_or("")?),
         // Settings, documents and downloads are elsewhere and stay.
         ["remove", "chromium"] => {
@@ -380,9 +384,15 @@ pub fn command(args: &[String]) -> Result<(), String> {
         }
         ["remove", "chrome"] => fs::remove_dir_all(CHROME).map_err(|e| format!("{}: {}", CHROME, e)),
         ["remove", "devtools"] => developer("remove"),
-        ["remove", tool @ ("claude" | "agy")] => fs::remove_file(format!("/data/dev/bin/{}", tool)).map_err(|e| format!("{}: {}", tool, e)),
+        ["remove", tool @ ("claude" | "agy" | "uv" | "cloudflared" | "opencode")] => {
+            // uv comes with uvx.
+            if tool == "uv" {
+                let _ = fs::remove_file("/data/dev/bin/uvx");
+            }
+            fs::remove_file(format!("/data/dev/bin/{}", tool)).map_err(|e| format!("{}: {}", tool, e))
+        }
         ["remove", id] if crate::apps::find(id).is_some() => crate::apps::remove(crate::apps::find(id).ok_or("")?),
-        _ => return Err("usage: desk addon list | check | install chromium FILE|URL | install NAME | remove NAME\nNAME: chrome artcraft vscode agy claude devtools remmina vlc onlyoffice firefox tn5250j antigravity".into()),
+        _ => return Err("usage: desk addon list | check | install chromium FILE|URL | install NAME | remove NAME\nNAME: chrome artcraft vscode agy claude devtools uv cloudflared opencode remmina vlc onlyoffice firefox tn5250j antigravity obsidian zed".into()),
     };
     let _ = fs::remove_dir_all(staging);
     clear_progress();

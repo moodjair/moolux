@@ -20,6 +20,8 @@ const USAGE: &str = "usage:
                                      (and any other Alpine package named), in /data/dev
   moolux dev claude                 download Claude Code (the claude command)
   moolux dev agy                    download the Antigravity CLI (the agy command)
+  moolux dev uv|cloudflared|opencode
+                                    download that command (pinned version, checksum checked)
   moolux dev status                 what is installed
   moolux dev check                  which of these have a newer version
   moolux dev remove                 delete /data/dev
@@ -119,7 +121,7 @@ fn install(extra: &[String]) -> Result<(), String> {
     println!("Ready. Open a new terminal (or run: . /etc/profile), then for example:");
     println!("  python3 -m venv ~/venv && ~/venv/bin/pip install requests");
     println!("  git --version; node --version");
-    println!("Claude Code: moolux dev claude.  Antigravity CLI: moolux dev agy");
+    println!("Claude Code: moolux dev claude.  Antigravity CLI: moolux dev agy.  Also: moolux dev uv|cloudflared|opencode");
     Ok(())
 }
 
@@ -368,7 +370,8 @@ fn du(path: &Path) -> u64 {
 fn status() -> Result<(), String> {
     let root = root();
     let have = installed();
-    if have.is_empty() && !root.join("bin/claude").exists() && !root.join("bin/agy").exists() {
+    let pinned_here = PINNED.iter().any(|t| root.join("bin").join(t.name).exists());
+    if have.is_empty() && !pinned_here && !root.join("bin/claude").exists() && !root.join("bin/agy").exists() {
         println!("nothing installed (moolux dev install)");
         return Ok(());
     }
@@ -378,7 +381,7 @@ fn status() -> Result<(), String> {
             println!("  {:8} {}", name, v);
         }
     }
-    for (tool, name) in [("claude", "Claude Code"), ("agy", "Antigravity CLI")] {
+    for (tool, name) in [("claude", "Claude Code"), ("agy", "Antigravity CLI"), ("uv", "uv"), ("cloudflared", "cloudflared"), ("opencode", "opencode")] {
         if root.join("bin").join(tool).exists() {
             println!("  {:8} {} ({})", tool, name, root.join("bin").join(tool).display());
         }
@@ -455,6 +458,90 @@ fn check() -> Result<(), String> {
             println!("update agy {}", latest);
         }
     }
+    Ok(())
+}
+
+/// A command line program from its project's own release, pinned here by SHA-256 (a newer
+/// version comes with a newer MooLux): downloaded, checked, then put in /data/dev/bin.
+struct Pinned {
+    name: &'static str,
+    about: &'static str,
+    version: &'static str,
+    url: &'static str,
+    sha256: &'static str,
+    /// What to take out of a .tar.gz (`path-in-archive` -> installed name); empty when the
+    /// download is the program itself.
+    members: &'static [(&'static str, &'static str)],
+}
+
+const PINNED: [Pinned; 3] = [
+    Pinned {
+        name: "uv",
+        about: "Python packages and projects (astral.sh)",
+        version: "0.14.0",
+        url: "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-musl.tar.gz",
+        sha256: "faea6f7a44be208b108a0356a889cad02491e558920276c8622cf8c9d2caca08",
+        members: &[("uv", "uv"), ("uvx", "uvx")],
+    },
+    Pinned {
+        name: "cloudflared",
+        about: "Cloudflare Tunnel client",
+        version: "2026.12.2",
+        url: "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64",
+        sha256: "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2",
+        members: &[],
+    },
+    Pinned {
+        name: "opencode",
+        about: "The opencode coding agent for the terminal",
+        version: "2.6.4",
+        url: "https://github.com/anomalyco/opencode/releases/download/v2.6.4/opencode-linux-x64-musl.tar.gz",
+        sha256: "44dce88b7c3c451a78b082c430b2a554fa3abcd55df67f09fb0c3a0f45fda401",
+        members: &[("opencode", "opencode")],
+    },
+];
+
+fn pinned(name: &str) -> Result<(), String> {
+    let t = PINNED.iter().find(|t| t.name == name).ok_or_else(|| format!("{}: not a pinned tool", name))?;
+    if !t.url.starts_with("https://") || t.sha256.len() != 64 {
+        return Err(format!("{}: bad pin", t.name));
+    }
+    let bin = root().join("bin");
+    mkdirs(&bin)?;
+    println!("{} {}: downloading...", t.name, t.version);
+    let file = bin.join(format!("{}.download", t.name));
+    place::<Sha256>(t.url, t.sha256, &file)?;
+    let result = if t.members.is_empty() {
+        let dest = bin.join(t.name);
+        fs::rename(&file, &dest).map_err(|e| e.to_string()).and_then(|_| fs::set_permissions(&dest, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string()))
+    } else {
+        let done = (|| {
+            let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(&file).map_err(|e| e.to_string())?));
+            let mut found = 0;
+            for entry in tar.entries().map_err(|e| e.to_string())? {
+                let mut entry = entry.map_err(|e| e.to_string())?;
+                if !entry.header().entry_type().is_file() {
+                    continue;
+                }
+                let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+                // Only by file name: the archive's folders and links are never followed.
+                let Some(want) = t.members.iter().find(|(m, _)| path.file_name().is_some_and(|n| n == *m)) else { continue };
+                let dest = bin.join(want.1);
+                let temp = dest.with_extension("part");
+                let mut out = fs::File::create(&temp).map_err(|e| e.to_string())?;
+                std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+                fs::set_permissions(&temp, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+                fs::rename(&temp, &dest).map_err(|e| e.to_string())?;
+                found += 1;
+            }
+            if found == t.members.len() { Ok(()) } else { Err(format!("the archive lacks part of {}", t.name)) }
+        })();
+        let _ = fs::remove_file(&file);
+        done
+    };
+    result?;
+    note_version(t.name, t.version)?;
+    println!("{} {} installed in {} (checksum checked): {}", t.name, t.version, bin.display(), t.about);
     Ok(())
 }
 
@@ -542,6 +629,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Some("install") => install(&args[1..]),
         Some("claude") => claude(),
         Some("agy") => agy(),
+        Some(tool @ ("uv" | "cloudflared" | "opencode")) => pinned(tool),
         Some("status") => status(),
         Some("check") => check(),
         Some("remove") => remove(),
@@ -554,6 +642,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_tools_are_https_with_a_full_digest() {
+        for t in &PINNED {
+            assert!(t.url.starts_with("https://") && t.url.contains(t.version.trim_start_matches('v')), "{}", t.name);
+            assert!(t.sha256.len() == 64 && t.sha256.bytes().all(|b| b.is_ascii_hexdigit()), "{}", t.name);
+            assert!(t.members.iter().all(|(m, to)| !m.contains('/') && !to.contains('/')));
+        }
+        assert!(PINNED.iter().any(|t| t.name == "cloudflared" && t.members.is_empty()));
+    }
 
     #[test]
     fn manifests() {

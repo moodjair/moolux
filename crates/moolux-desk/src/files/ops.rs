@@ -87,6 +87,7 @@ pub struct Files {
     pub(super) properties: Option<Vec<String>>,
     /// The Quick Look over the window, while it is shown.
     pub(super) preview: Option<preview::Preview>,
+    pub(super) archive: Option<archive::Browser>,
     /// Paths waiting for a second press before they are destroyed.
     pub(super) deleting: Vec<PathBuf>,
     pub(super) shown_sticks: Vec<String>,
