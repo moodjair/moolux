@@ -179,7 +179,7 @@
     - **Belum:** (1) callback `antigravity://` dari Chrome/aplikasi di dalam sandbox: sandbox hanya melihat soket Wayland, bukan `desk.sock`; menyambungkannya berarti memberi sandbox jalur ke sesi desktop (perlu keputusan: soket terbatas hanya untuk `xdg-open`). (2) Obsidian/Zed belum dijalankan (Zed butuh Vulkan; paket pustakanya tebakan), ikon baru belum dilihat. (3) Tampilan daftar arsip belum dicoba di QEMU/NUC (`tests/desktop.py` rusak di HEAD). (4) `moolux dev check` belum tahu `uv`/`cloudflared`/`opencode`.
 
 ### Menunggu Verifikasi Langsung di NUC (`[~]` — Kode Sudah Ada, Jangan Dikerjakan Ulang Sebelum Tes NUC)
-
+  - 2026-12-19 (Claude), last note: `moolux dev check` now also lists uv, cloudflared and opencode (`update uv VERSION`) when the installed one differs from this MooLux's pin; the Add-ons screen already reads that output. Left: the `antigravity://` callback from sandboxed apps (needs the declined sandbox->desk bridge), and running Obsidian/Zed/the list view on a real screen.
 - [ ] NUC checks (the NUC is reachable again since 2026-12-17, login as root has no password; browser items still need a hosted Chromium bundle) (wizard browser button, Wi-Fi form in English, RAM and boot time with the desktop).
 
 - [~] **[Q-65] Native User Home, Styling & Persistent Resize for Chrome/Chromium "Save As" Dialog (`moolux-desk`)**

@@ -435,7 +435,7 @@ fn note_version(tool: &str, version: &str) -> Result<(), String> {
     fs::write(root().join("lib").join(format!("{}-version", tool)), version).map_err(|e| e.to_string())
 }
 
-/// Prints "update devtools|claude|agy WHAT" for each installed one that has something newer.
+/// Prints "update devtools|claude|agy|uv|cloudflared|opencode WHAT" for each installed one that has something newer.
 fn check() -> Result<(), String> {
     let root = root();
     let noted = |tool: &str| fs::read_to_string(root.join("lib").join(format!("{}-version", tool))).unwrap_or_default();
@@ -456,6 +456,13 @@ fn check() -> Result<(), String> {
         let latest = json_value(&String::from_utf8_lossy(&fetch(AGY)?), "", "version").ok_or("the manifest has no version")?;
         if latest != noted("agy") {
             println!("update agy {}", latest);
+        }
+    }
+    // The pinned ones: newer only when this MooLux carries a newer pin than the one installed
+    // (no network needed, and the new one is checked by its pinned SHA-256 like the first).
+    for t in PINNED.iter().filter(|t| root.join("bin").join(t.members[0].1).exists()) {
+        if noted(t.name).trim() != t.version {
+            println!("update {} {}", t.name, t.version);
         }
     }
     Ok(())
