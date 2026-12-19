@@ -226,6 +226,38 @@ pub fn toggle_bookmark(url: &str, title: &str) {
     });
 }
 
+/// Add bookmarks that came from elsewhere (a sync bundle); how many were new.
+pub fn merge_bookmarks(found: Vec<(String, String)>) -> usize {
+    with_marks(|m| {
+        let added = merge(m, found);
+        write("bookmarks", m);
+        added
+    })
+}
+
+/// What the user decided for a site and a feature (`camera`, `location`, ...): `Some(true)`
+/// allowed, `Some(false)` blocked, `None` not decided (which is blocked too).
+pub fn permission(origin: &str, feature: &str) -> Option<bool> {
+    let key = format!("{} {}", origin, feature);
+    read("permissions").into_iter().find(|e| e.0 == key).map(|e| e.1 == "allow")
+}
+
+pub fn set_permission(origin: &str, feature: &str, state: Option<bool>) {
+    let key = format!("{} {}", origin, feature);
+    let mut list = read("permissions");
+    list.retain(|e| e.0 != key);
+    if let Some(allow) = state {
+        list.push((key, if allow { "allow" } else { "block" }.to_string()));
+    }
+    write("permissions", &list);
+}
+
+/// The features that have a decision for the site.
+pub fn decided(origin: &str) -> Vec<String> {
+    let prefix = format!("{} ", origin);
+    read("permissions").into_iter().filter_map(|e| e.0.strip_prefix(&prefix).map(String::from)).collect()
+}
+
 /// The entities a bookmarks export writes in addresses and titles.
 fn unentity(text: &str) -> String {
     text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")

@@ -194,6 +194,11 @@ fn passwords() -> Url {
     } else {
         html += &format!("<p><a class=btn href=\"{}\">Lock</a> <a class=btn href=\"{}\">Import from Downloads</a></p>", action("vault-lock"), action("vault-import"));
         html += &format!(
+            "<form action=\"{}\" method=get><div class=card style='padding:6px 22px 20px'><label>Sync with another machine: a passphrase seals the file (bookmarks and logins) in Downloads</label>\
+<input type=password name=pw size=24> <button class=btn type=submit name=what value=export>Export</button> <button class=btn type=submit name=what value=import>Import</button></div></form>",
+            action("sync")
+        );
+        html += &format!(
             "<form action=\"{}\" method=get><div class=card style='padding:6px 22px 20px'><label>Add a login: site address, user name, password</label>\
 <input name=site size=30 placeholder=\"https://example.com\"> <input name=user size=18> <input type=password name=pw size=18> <button class='btn green' type=submit>Save</button></div></form><div class=card>",
             action("vault-add")

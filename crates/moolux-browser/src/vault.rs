@@ -149,6 +149,45 @@ pub fn import_downloads() -> String {
     }
 }
 
+const BUNDLE: &str = "/downloads/moolux-sync.moosync";
+
+/// Bookmarks (and the logins, when the vault is unlocked) into one sealed file in Downloads,
+/// to carry to another machine (a USB stick, the LAN, SFTP). `pass` seals it.
+pub fn export_sync(pass: &str) -> Result<String, String> {
+    if pass.chars().count() < MIN_MASTER {
+        return Err(format!("the passphrase needs {} characters at least", MIN_MASTER));
+    }
+    let creds = entries();
+    let bytes = privacy::export_sync_bundle(&crate::library::bookmarks(), &creds, pass)?;
+    // Beside and renamed, like the vault: an old bundle is replaced whole or not at all.
+    let new = format!("{}.new", BUNDLE);
+    fs::write(&new, &bytes).and_then(|()| fs::rename(&new, BUNDLE)).map_err(|e| e.to_string())?;
+    Ok(format!("Saved {} as {} bookmark(s) and {} login(s). Move it to the other machine and import it there with the same passphrase.", BUNDLE, crate::library::bookmarks().len(), creds.len()))
+}
+
+/// The newest `*.moosync` in Downloads, opened with `pass`: new bookmarks are added, and new
+/// logins too when the vault is unlocked.
+pub fn import_sync(pass: &str) -> Result<String, String> {
+    let name = crate::library::downloaded().into_iter().find(|(n, size)| n.to_ascii_lowercase().ends_with(".moosync") && *size < 16 << 20).ok_or("no .moosync file in Downloads")?.0;
+    let blob = fs::read(format!("/downloads/{}", name)).map_err(|e| e.to_string())?;
+    let (marks, creds) = privacy::import_sync_bundle(&blob, pass)?;
+    let marks = crate::library::merge_bookmarks(marks);
+    let mut text = format!("{}: {} new bookmark(s)", name, marks);
+    if is_unlocked() {
+        let mut added = 0;
+        for c in creds {
+            let known = entries().iter().any(|e| e.origin == c.origin && e.username == c.username);
+            if !known && add(&c.origin, &c.username, &c.password).is_ok() {
+                added += 1;
+            }
+        }
+        text += &format!(", {} new login(s).", added);
+    } else {
+        text += ". The vault is locked, so its logins were not taken in: unlock it and import again.";
+    }
+    Ok(text)
+}
+
 /// `scheme://host[:port]` of an http(s) address, lower case; the vault keys logins by it.
 pub fn origin_of(address: &str) -> Option<String> {
     let url = url::Url::parse(address).ok()?;

@@ -106,6 +106,8 @@ struct Seen {
     actions: RefCell<Vec<Url>>,
     /// The tab's page was let go to save memory: what its blank stand-in says is not shown.
     sleeping: Cell<bool>,
+    /// The features this page asked for (camera, location, ...), for the site menu.
+    asked: RefCell<Vec<String>>,
 }
 
 struct Delegate {
@@ -218,6 +220,24 @@ impl WebViewDelegate for Delegate {
             }
         }
     }
+    /// A page asks for the camera, the location and the like: only what the user allowed for
+    /// the site (in its lock menu) is given; the rest is refused, and listed there to allow.
+    fn request_permission(&self, _: WebView, request: servo::PermissionRequest) {
+        let feature = format!("{:?}", request.feature()).to_lowercase();
+        let feature = feature.split('(').next().unwrap_or("other").to_string();
+        let origin = vault::origin_of(&self.seen.url.borrow());
+        if let Some(origin) = origin {
+            if library::permission(&origin, &feature) == Some(true) {
+                return request.allow();
+            }
+            let mut asked = self.seen.asked.borrow_mut();
+            if !asked.contains(&feature) {
+                asked.push(feature);
+            }
+        }
+        request.deny();
+        self.shared.changed.set(true);
+    }
     /// A link that wants a window of its own gets a tab.
     fn request_create_new(&self, _: WebView, request: CreateNewWebViewRequest) {
         let (delegate, seen) = Delegate::new(&self.shared);
@@ -258,6 +278,8 @@ enum Act {
     Reload,
     NewTab,
     Reopen,
+    /// Allow or block a feature for a site (`None`: forget the decision).
+    Permission(String, String, Option<bool>),
     /// Put a saved login (site, user name) into the page's form.
     Fill(String, String),
     /// Another window of this program that keeps nothing (`--private`).
@@ -965,6 +987,37 @@ impl Browser {
         Popup { x: self.win.0 - p.width() - 8, ..p }
     }
 
+    /// The lock's menu: what this site may use.
+    fn site_menu(&self, x: i32, y: i32) -> Popup {
+        let url = self.seen().url.borrow().clone();
+        let mut items: Vec<Option<Item>> = Vec::new();
+        match vault::origin_of(&url) {
+            Some(origin) => {
+                items.push(Some(Item { label: origin.clone(), key: "", act: Act::Reload, enabled: false }));
+                items.push(None);
+                let mut features = library::decided(&origin);
+                for f in self.seen().asked.borrow().iter() {
+                    if !features.contains(f) {
+                        features.push(f.clone());
+                    }
+                }
+                for f in &features {
+                    let allowed = library::permission(&origin, f) == Some(true);
+                    let label = if allowed { format!("{}: allowed (click to block)", f) } else { format!("{}: blocked (click to allow)", f) };
+                    items.push(item(&label, "", Act::Permission(origin.clone(), f.clone(), Some(!allowed))));
+                }
+                if features.is_empty() {
+                    items.push(Some(Item { label: "This site has not asked for anything".into(), key: "", act: Act::Reload, enabled: false }));
+                } else {
+                    items.push(None);
+                    items.push(Some(Item { label: "Reload to use a changed choice".into(), key: "", act: Act::Reload, enabled: true }));
+                }
+            }
+            None => items.push(Some(Item { label: "A page of the browser".into(), key: "", act: Act::Reload, enabled: false })),
+        }
+        Popup { x, y, items, servo: None }
+    }
+
     fn tab_menu(&self, i: usize, x: i32, y: i32) -> Popup {
         Popup {
             x,
@@ -1071,6 +1124,7 @@ impl Browser {
                 library::remove_bookmark(&u);
             }
             Act::SavePage => self.save_page(),
+            Act::Permission(origin, feature, state) => library::set_permission(&origin, &feature, state),
             Act::Fill(origin, user) => {
                 if let Some(c) = vault::entries().into_iter().find(|c| c.origin == origin && c.username == user) {
                     // Only into a page of the same origin as the login (the page may have changed).
@@ -1165,11 +1219,16 @@ impl Browser {
                         library::set_setting("imported", &note);
                         self.show_page(i, "about:bookmarks");
                     }
-                    "/vault-copy" | "/vault-create" | "/vault-unlock" | "/vault-lock" | "/vault-add" | "/vault-remove" | "/vault-import" => {
+                    "/sync" | "/vault-copy" | "/vault-create" | "/vault-unlock" | "/vault-lock" | "/vault-add" | "/vault-remove" | "/vault-import" => {
                         let pw = logic::query_value(&url, "pw").unwrap_or_default();
                         let said = match url.path() {
                             "/vault-create" => vault::create(&pw).map(|()| "Vault created and unlocked.".to_string()),
                             "/vault-unlock" => vault::unlock(&pw).map(|()| "Unlocked.".to_string()),
+                            "/sync" => match logic::query_value(&url, "what").as_deref() {
+                                Some("export") => vault::export_sync(&pw),
+                                Some("import") => vault::import_sync(&pw),
+                                _ => Err("export or import?".to_string()),
+                            },
                             "/vault-copy" => {
                                 let (o, u) = (logic::query_value(&url, "o").unwrap_or_default(), logic::query_value(&url, "u").unwrap_or_default());
                                 match vault::entries().into_iter().find(|c| c.origin == o && c.username == u) {
@@ -2070,6 +2129,8 @@ impl App for Browser {
                 self.zoom(1.0);
             } else if l.star.has(x, y) && page && !self.typing {
                 self.bookmark();
+            } else if l.omni.has(x, y) && !self.typing && page && x < l.omni.x + 34 {
+                self.popup = Some(self.site_menu(l.omni.x, l.omni.y + l.omni.h));
             } else if l.omni.has(x, y) {
                 if !self.typing {
                     self.focus_omni();
