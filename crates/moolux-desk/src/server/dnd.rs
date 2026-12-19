@@ -19,6 +19,22 @@ use crate::canvas::Canvas;
 use crate::ui;
 use moolux_desk::uri::URI_LIST;
 
+/// While this file exists every step of a drag is written to `TRACE_LOG` (for finding out
+/// what a program is told and asks; see `[Q-100]`). Nothing is written otherwise.
+pub const TRACE_SWITCH: &str = "/run/desk-trace-dnd";
+const TRACE_LOG: &str = "/run/desk-dnd.log";
+
+pub fn trace(what: impl FnOnce() -> String) {
+    if !std::path::Path::new(TRACE_SWITCH).exists() {
+        return;
+    }
+    use std::io::Write;
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() % 100_000_000);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(TRACE_LOG) {
+        let _ = writeln!(f, "{} {}", ms, what());
+    }
+}
+
 pub const COPY: u32 = 1;
 pub const MOVE: u32 = 2;
 pub const ASK: u32 = 4;
@@ -117,6 +133,7 @@ impl State {
     /// that application's window: a program cannot take the pointer on its own.
     pub(super) fn start_drag(&mut self, source: Option<wl_data_source::WlDataSource>, origin: wl_surface::WlSurface, icon: Option<wl_surface::WlSurface>) {
         let allowed = self.held && !self.dragging() && !self.greeting() && self.inside.as_ref().is_some_and(|s| s.id().same_client_as(&origin.id()));
+        trace(|| format!("start_drag allowed={} source={:?} origin={:?}", allowed, source.as_ref().map(|s| s.id()), origin.id()));
         if !allowed {
             if let Some(s) = source {
                 s.cancelled();
@@ -152,6 +169,7 @@ impl State {
         let target = drag.target.clone().filter(|t| t.is_alive());
         match under {
             Some((s, ox, oy)) if Some(&s) == target.as_ref() => {
+                trace(|| format!("motion {:?} {},{}", s.id(), x - ox, y - oy));
                 let time = self.time();
                 for d in self.ext.devices.iter().filter(|d| d.is_alive() && d.id().same_client_as(&s.id())) {
                     d.motion(time, (x - ox) as f64, (y - oy) as f64);
@@ -279,6 +297,7 @@ impl State {
                 }
                 None => None,
             };
+            trace(|| format!("enter device={:?} surface={:?} offer={:?} at {:.0},{:.0} mimes={:?}", device.id(), surface.id(), offer.as_ref().map(|o| o.id()), sx, sy, mimes));
             device.enter(serial, &surface, sx, sy, offer.as_ref());
             made = made.or(offer);
         }
@@ -291,6 +310,7 @@ impl State {
         let Some(drag) = ext.dnd.drag.as_mut() else { return };
         if let Some(t) = drag.target.take() {
             for d in ext.devices.iter().filter(|d| d.is_alive() && d.id().same_client_as(&t.id())) {
+                trace(|| format!("leave device={:?}", d.id()));
                 d.leave();
             }
         }
@@ -336,6 +356,7 @@ impl State {
         };
         if let Some(t) = drag.target.as_ref().filter(|t| t.is_alive()) {
             for d in self.ext.devices.iter().filter(|d| d.is_alive() && d.id().same_client_as(&t.id())) {
+                trace(|| format!("{} device={:?} offer={:?}", if taken { "drop" } else { "leave (not taken)" }, d.id(), drag.offer.as_ref().map(|o| o.id())));
                 if taken {
                     d.drop();
                 } else {
@@ -344,6 +365,7 @@ impl State {
             }
         }
         if let Some(source) = drag.source.as_ref().filter(|s| s.is_alive()) {
+            trace(|| format!("source {:?}: {}", source.id(), if taken { "dnd_drop_performed" } else { "cancelled" }));
             if !taken {
                 source.cancelled();
             } else if source.version() >= 3 {
@@ -360,6 +382,7 @@ impl State {
 
     /// Give the drag up (the source went away, the screen was locked).
     pub(super) fn end_drag(&mut self) {
+        trace(|| "end_drag".into());
         self.drag_leave();
         if let Some(drag) = self.ext.dnd.drag.take() {
             if let Some(s) = drag.source.filter(|s| s.is_alive()) {
@@ -427,6 +450,7 @@ impl Dispatch<wl_data_offer::WlDataOffer, DragOffer> for State {
     fn request(state: &mut Self, _: &Client, offer: &wl_data_offer::WlDataOffer, request: wl_data_offer::Request, data: &DragOffer, _: &DisplayHandle, _: &mut DataInit<'_, Self>) {
         let current = state.ext.dnd.drag.as_ref().is_some_and(|d| d.offer.as_ref() == Some(offer));
         let source = data.source.as_ref().filter(|s| s.is_alive());
+        trace(|| format!("offer {:?} (current={}): {:?}", offer.id(), current, request));
         match request {
             wl_data_offer::Request::Accept { mime_type, .. } => {
                 if let Ok(mut st) = data.state.lock() {
@@ -464,6 +488,7 @@ impl Dispatch<wl_data_offer::WlDataOffer, DragOffer> for State {
     }
 
     fn destroyed(state: &mut Self, _: ClientId, offer: &wl_data_offer::WlDataOffer, data: &DragOffer) {
+        trace(|| format!("offer {:?} destroyed", offer.id()));
         if let Some(d) = state.ext.dnd.drag.as_mut().filter(|d| d.offer.as_ref() == Some(offer)) {
             d.offer = None;
         }

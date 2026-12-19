@@ -216,6 +216,8 @@ pub(crate) fn dir(path: &str) -> Result<(), String> {
 
 pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
     let command = browser.command();
+    // Read before /run is out of sight.
+    let tracing = std::path::Path::new("/run/desk-trace-dnd").exists();
     if !browser.installed() {
         return Err(format!("{} is not installed: see Software in the menu", command));
     }
@@ -450,6 +452,13 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .env("DBUS_SYSTEM_BUS_ADDRESS", "disabled:")
         .env("CUPS_SERVER", moolux_desk::print::cups::SOCKET_IN);
+    if tracing {
+        // The browser's side of a drag (see `server::dnd::trace`): every Wayland message.
+        c.env("WAYLAND_DEBUG", "1");
+        if let Ok(log) = std::fs::File::create("/tmp/wayland.log") {
+            c.stderr(log);
+        }
+    }
     // Use /dev/dri/renderD128 + zwp_linux_dmabuf_v1 when available; keep HTTP cache in RAM (/tmp).
     c.args([
         "--ozone-platform=wayland",
