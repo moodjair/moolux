@@ -27,6 +27,8 @@ Measured with `python3 tests/bench.py` (QEMU/KVM, 2 virtual CPUs; real hardware 
 | Boot to a shell | about 4 s | about 4 s |
 | Memory in use | 67 MiB | about 410 MiB with the desktop running |
 
+On a real laptop-class machine (Intel NUC, Core i7-7567U, 12 GB, NVMe, MooLux 7.1.8, desktop installed frugally on the disk): the kernel starts `/init` at 0.5 s, the drivers are loaded by 4.9 s, the login screen is drawn at **8.7 s** after the firmware hands over, and **612 MiB** are in use there (zram swap on, Wi-Fi and Bluetooth up). `dmesg | grep moolux:` shows each stage.
+
 With a data disk (an installed system), drivers and firmware are used from the disk instead of memory: about 80 MiB less on the desktop (QEMU, `free -m`).
 
 ## Try it

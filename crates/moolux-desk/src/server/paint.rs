@@ -23,6 +23,14 @@ impl State {
             }
             // With the on-screen keyboard up, the login screen fits into what is left above it.
             let free = self.osk_free().1;
+            // Once per boot: when the login screen is first drawn (`dmesg`, see init's `mark`).
+            static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                if let Ok(mut kmsg) = std::fs::OpenOptions::new().write(true).open("/dev/kmsg") {
+                    use std::io::Write;
+                    let _ = kmsg.write_all(b"<6>moolux: login screen drawn\n");
+                }
+            }
             self.greeter.draw(&mut Canvas { px: &mut c.px[..(w * free) as usize], w, h: free }, &self.clock, self.locked & 2 != 0);
             self.draw_osk(c);
             self.draw_osd(c);

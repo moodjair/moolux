@@ -287,6 +287,9 @@ impl Loader {
     }
 }
 
+/// For this long after the boot goes on, the watcher looks for devices no event told of, once a second.
+const LATE_SCANS: Duration = Duration::from_secs(15);
+
 fn watch() -> Result<(), String> {
     // Listen before looking, so that nothing falls between the two.
     let events = Events::open().map_err(|e| format!("device events: {}", e))?;
@@ -301,13 +304,23 @@ fn watch() -> Result<(), String> {
                     loader.device(alias);
                 }
             }
-            None if loader.scan() => {}
-            None => break,
+            // What a scan finds is loaded now, but it does not hold the boot: the sound
+            // codec is one (no event tells of it, and it showed up 1.5 s after the last
+            // one, which cost another 1.5 s of waiting on the NUC). Devices that appear in
+            // answer are found by the scans of the next seconds, or by their own events.
+            None => {
+                loader.scan();
+                break;
+            }
         }
     }
     let _ = fs::write(SETTLED, "");
+    let late = Instant::now() + LATE_SCANS;
     loop {
-        let Some(event) = events.next(None) else {
+        let Some(event) = events.next((Instant::now() < late).then(|| Duration::from_secs(1))) else {
+            if Instant::now() < late {
+                loader.scan();
+            }
             continue;
         };
         if event.is_empty() {

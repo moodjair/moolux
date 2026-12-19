@@ -543,9 +543,19 @@ fn share_media() {
     }
 }
 
+/// A line in the kernel's log (`dmesg`), which carries the time since the kernel started:
+/// where the boot spends its time, also on a machine with no console to look at.
+fn mark(what: &str) {
+    use std::io::Write;
+    if let Ok(mut kmsg) = fs::OpenOptions::new().write(true).open("/dev/kmsg") {
+        let _ = kmsg.write_all(format!("<6>moolux: {}\n", what).as_bytes());
+    }
+}
+
 fn main() {
     moolux_health::crash::record_panics("init");
     mount_filesystems();
+    mark("init started");
     share_media();
     // The kernel never kills PID 1 for memory; say so explicitly all the same (once /proc
     // is mounted, or there is nowhere to say it).
@@ -560,9 +570,11 @@ fn main() {
     }
     // Kept for as long as init runs; if it dies, hardware plugged in later is ignored.
     let _watcher = load_kernel_modules();
+    mark("drivers settled");
     splash::draw();
     // Before anything reads /etc.
     let disk = storage::mount_persistent();
+    mark(if disk.is_some() { "persistent storage mounted" } else { "no persistent storage" });
     // Ensure minimal /etc/passwd and /etc/group exist so C/musl binaries (e.g. tn5250 getpwuid) succeed.
     if !std::path::Path::new("/etc/passwd").exists() {
         let _ = fs::write("/etc/passwd", "root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/:/bin/sh\n");
@@ -583,6 +595,7 @@ fn main() {
     // After the sysctl settings (swappiness) and before services start using memory.
     let swap = moolux_health::swap::boot();
     init_network();
+    mark("network started");
     print_banner();
     let on_disk = disk.is_some();
     match disk {
@@ -600,5 +613,6 @@ fn main() {
     if on_disk {
         thread::spawn(drivers::to_disk);
     }
+    mark("starting services and the login");
     supervise_forever(bootlog);
 }

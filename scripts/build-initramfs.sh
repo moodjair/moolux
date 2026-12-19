@@ -318,7 +318,8 @@ echo "[build] Packing $OUTPUT..."
         # An update that leaves the kernel alone can then carry only the first (make-bundle.sh
         # DELTA=1), about a tenth of the size.
         find . \( -path './lib/modules/*' -o -path './lib/firmware/*' \) -prune -o -print0 | pack | squeeze > "$OUTPUT.user"
-        find ./lib/modules ./lib/firmware -mindepth 1 -exec touch -h -d "@$BASE_TIME" {} + 2>/dev/null
+        # (|| true: an image without firmware, such as the QEMU one, has no such folder.)
+        find ./lib/modules ./lib/firmware -mindepth 1 -exec touch -h -d "@$BASE_TIME" {} + 2>/dev/null || true
         find ./lib/modules ./lib/firmware -mindepth 1 -print0 2>/dev/null | pack_base | squeeze > "$OUTPUT.base"
         cat "$OUTPUT.user" "$OUTPUT.base" > "$OUTPUT"
         printf 'base_size=%s\nbase_sha256=%s\n' "$(wc -c < "$OUTPUT.base" | tr -d ' ')" "$(sha256sum "$OUTPUT.base" | cut -d' ' -f1)" > "$OUTPUT.layers"
