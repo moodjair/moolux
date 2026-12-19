@@ -75,6 +75,7 @@ pub fn is_blocked_host(host: Option<&str>) -> bool {
     loop {
         if list.contains(cur) {
             BLOCKED_COUNT.fetch_add(1, Ordering::Relaxed);
+            note_blocked(&h);
             return true;
         }
         let Some((_, rest)) = cur.split_once('.') else {
@@ -82,6 +83,28 @@ pub fn is_blocked_host(host: Option<&str>) -> bool {
         };
         cur = rest;
     }
+}
+
+/// The hosts stopped lately, with how many requests each: kept in memory only (never written),
+/// newest first, for the list on the settings page.
+static RECENT: std::sync::Mutex<Vec<(String, u32)>> = std::sync::Mutex::new(Vec::new());
+
+fn note_blocked(host: &str) {
+    if let Ok(mut list) = RECENT.lock() {
+        match list.iter().position(|(h, _)| h == host) {
+            Some(i) => {
+                let mut entry = list.remove(i);
+                entry.1 += 1;
+                list.insert(0, entry);
+            }
+            None => list.insert(0, (host.to_string(), 1)),
+        }
+        list.truncate(40);
+    }
+}
+
+pub fn recent_blocked() -> Vec<(String, u32)> {
+    RECENT.lock().map(|l| l.clone()).unwrap_or_default()
 }
 
 pub fn blocked_total() -> u64 {
@@ -119,5 +142,6 @@ mod tests {
         assert!(!is_blocked_host(Some("localhost")));
         assert!(!is_blocked_host(Some("moolux.invalid")));
         assert!(blocked_total() >= 3);
+        assert!(recent_blocked().iter().any(|(h, n)| h == "stats.g.doubleclick.net" && *n >= 1));
     }
 }

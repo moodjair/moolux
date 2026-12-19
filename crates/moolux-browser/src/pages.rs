@@ -163,6 +163,15 @@ fn settings() -> Url {
     let engine = library::setting("engine", ENGINES[0].0);
     let home = library::setting("home", "");
     let bar = library::setting("bar", "on");
+    let startup = library::setting("startup", "home");
+    let https_only = library::setting("https_only", "off");
+    let mut blocked = String::new();
+    for (host, n) in crate::adblock::recent_blocked() {
+        blocked += &format!("<tr><td>{}</td><td style='text-align:right'>{}</td></tr>", escape(&host), n);
+    }
+    if blocked.is_empty() {
+        blocked = "<tr><td style='color:#9d9d9d'>Nothing blocked since the browser started.</td></tr>".into();
+    }
     let mut html = format!(
         "{}<title>Settings</title>{}<h1>Settings</h1><form action=\"{}\" method=get><div class=card style='padding:6px 22px 20px'>
 <label>Search engine used in the address bar</label><select name=engine>",
@@ -176,14 +185,22 @@ fn settings() -> Url {
     html += &format!(
         "</select><label>Home page (empty: the new tab page)</label><input name=home size=50 value=\"{}\">
 <label>Bookmarks bar</label><select name=bar><option value=on{}>Show</option><option value=off{}>Hide</option></select>
+<label>When the browser starts</label><select name=startup><option value=home{}>Open the home page</option><option value=last{}>Open the tabs of last time</option></select>
+<label>Addresses you type</label><select name=https_only><option value=off{}>Open as typed</option><option value=on{}>Use https:// (HTTPS-only)</option></select>
 <p style='margin-top:22px'><button class='btn green' type=submit>Save</button></p></div></form>
 <div class=card style='padding:14px 22px'><b>Privacy</b><p style='color:#9d9d9d'>History and the most visited sites are kept in your profile. Cookies stay until you clear them.</p>
 <a class=btn href=\"{}\">Clear browsing history</a></div>
+<div class=card style='padding:14px 22px'><b>Blocked requests</b><p style='color:#9d9d9d'>Ads and trackers stopped since the browser started (not saved).</p><table style='width:100%'>{}</table></div>
 <div class=card style='padding:14px 22px'><b>About</b><p style='color:#9d9d9d'>MooLux Browser, built on the Servo engine.</p></div>",
         escape(&home),
         if bar == "on" { " selected" } else { "" },
         if bar == "off" { " selected" } else { "" },
-        action("clear-history")
+        if startup != "last" { " selected" } else { "" },
+        if startup == "last" { " selected" } else { "" },
+        if https_only != "on" { " selected" } else { "" },
+        if https_only == "on" { " selected" } else { "" },
+        action("clear-history"),
+        blocked
     );
     page(&(html + "</div>"))
 }

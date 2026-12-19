@@ -1141,9 +1141,17 @@ impl Browser {
                         self.show_page(i, "about:bookmarks");
                     }
                     "/set" => {
-                        for key in ["engine", "home", "bar"] {
+                        for key in ["engine", "home", "bar", "startup", "https_only"] {
                             if let Some(v) = logic::query_value(&url, key) {
-                                library::set_setting(key, &v);
+                                // Choices, not text: only the known ones are taken.
+                                let allowed = match key {
+                                    "startup" => ["home", "last"].contains(&v.as_str()),
+                                    "https_only" | "bar" => ["on", "off"].contains(&v.as_str()),
+                                    _ => true,
+                                };
+                                if allowed {
+                                    library::set_setting(key, &v);
+                                }
                             }
                         }
                         self.bar = library::setting("bar", "on") == "on";

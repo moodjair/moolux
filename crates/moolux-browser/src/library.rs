@@ -141,7 +141,6 @@ pub fn set_setting(key: &str, value: &str) {
     write("settings", &list);
 }
 
-/// The files in the downloads folder, newest first: name and size.
 /// A file name for a saved page: the title (or the host) with only plain characters.
 pub fn snapshot_name(title: &str, url: &str) -> String {
     let base = if title.trim().is_empty() { Url::parse(url).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_else(|| "page".into()) } else { title.trim().to_string() };
@@ -171,6 +170,7 @@ pub fn save_snapshot(title: &str, url: &str, html: &str) -> Result<String, Strin
     Err("too many saved pages with this name".into())
 }
 
+/// The files in the downloads folder, newest first: name and size.
 pub fn downloaded() -> Vec<(String, u64)> {
     let mut list: Vec<(std::time::SystemTime, String, u64)> = fs::read_dir("/downloads")
         .into_iter()
