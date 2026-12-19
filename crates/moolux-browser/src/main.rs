@@ -44,6 +44,8 @@ const MARKS_H: i32 = 30;
 const SHELF_H: i32 = 46;
 const TAB_MAX: i32 = 236;
 const TAB_MIN: i32 = 44;
+/// A tab not on show for this long lets go of its page.
+const IDLE_SUSPEND_SECS: u64 = 15 * 60;
 const MAX_TABS: usize = 20;
 const ROW_H: i32 = 30;
 
@@ -99,6 +101,8 @@ struct Seen {
     dialog: RefCell<Option<SimpleDialog>>,
     /// Buttons pressed on the browser's own pages.
     actions: RefCell<Vec<Url>>,
+    /// The tab's page was let go to save memory: what its blank stand-in says is not shown.
+    sleeping: Cell<bool>,
 }
 
 struct Delegate {
@@ -112,6 +116,10 @@ struct Tab {
     zoom: f32,
     /// The site's icon, 16 by 16, alpha in the top byte.
     icon: Option<Vec<u32>>,
+    /// When it was last the tab on show (it is idle from then on).
+    shown: Instant,
+    /// The address to load again when the tab is looked at after its page was let go.
+    asleep: Option<Url>,
 }
 
 impl Delegate {
@@ -129,6 +137,9 @@ impl WebViewDelegate for Delegate {
         self.shared.changed.set(true);
     }
     fn notify_url_changed(&self, _: WebView, url: Url) {
+        if self.seen.sleeping.get() {
+            return;
+        }
         let url = url.to_string();
         if url.starts_with("data:") {
             if let Some(name) = self.shared.pages.borrow().get(&url) {
@@ -142,6 +153,9 @@ impl WebViewDelegate for Delegate {
         self.shared.changed.set(true);
     }
     fn notify_page_title_changed(&self, _: WebView, title: Option<String>) {
+        if self.seen.sleeping.get() {
+            return;
+        }
         *self.seen.title.borrow_mut() = title.unwrap_or_default();
         self.shared.changed.set(true);
     }
@@ -150,6 +164,9 @@ impl WebViewDelegate for Delegate {
         self.shared.changed.set(true);
     }
     fn notify_history_changed(&self, _: WebView, entries: Vec<Url>, current: usize) {
+        if self.seen.sleeping.get() {
+            return;
+        }
         self.seen.back.set(current > 0);
         self.seen.forward.set(current + 1 < entries.len());
         self.shared.changed.set(true);
@@ -159,6 +176,9 @@ impl WebViewDelegate for Delegate {
         self.shared.changed.set(true);
     }
     fn notify_load_status_changed(&self, _: WebView, status: servo::LoadStatus) {
+        if self.seen.sleeping.get() {
+            return;
+        }
         self.seen.loading.set(status != servo::LoadStatus::Complete);
         if status == servo::LoadStatus::Complete {
             library::visited(&self.seen.url.borrow(), &self.seen.title.borrow());
@@ -199,7 +219,7 @@ impl WebViewDelegate for Delegate {
     fn request_create_new(&self, _: WebView, request: CreateNewWebViewRequest) {
         let (delegate, seen) = Delegate::new(&self.shared);
         let view = request.builder(self.shared.context.clone()).delegate(delegate).build();
-        self.shared.opened.borrow_mut().push(Tab { view, seen, zoom: 1.0, icon: None });
+        self.shared.opened.borrow_mut().push(Tab { view, seen, zoom: 1.0, icon: None, shown: Instant::now(), asleep: None });
         self.shared.changed.set(true);
     }
     fn show_embedder_control(&self, _: WebView, control: EmbedderControl) {
@@ -555,7 +575,7 @@ impl Browser {
     fn make_tab(&mut self, url: Url) -> Tab {
         let (delegate, seen) = Delegate::new(&self.shared);
         let view = WebViewBuilder::new(&self.servo, self.shared.context.clone()).url(url).delegate(delegate).build();
-        Tab { view, seen, zoom: 1.0, icon: None }
+        Tab { view, seen, zoom: 1.0, icon: None, shown: Instant::now(), asleep: None }
     }
 
     fn open(&mut self, url: Url) {
@@ -615,6 +635,8 @@ impl Browser {
         }
         self.active = to;
         self.busy = Instant::now();
+        self.tabs[to].shown = Instant::now();
+        self.wake_tab(to);
         let tab = &self.tabs[to];
         tab.view.show();
         tab.view.resize(dpi::PhysicalSize::new(self.size.0 as u32, self.size.1 as u32));
@@ -627,6 +649,40 @@ impl Browser {
         }
         self.shared.changed.set(true);
         self.servo.spin_event_loop();
+    }
+
+    /// Tabs not looked at for 15 minutes let go of their page (a blank one stands in; the
+    /// tab keeps its title and address) and load it again when they are shown.
+    fn suspend_idle(&mut self) {
+        self.tabs[self.active].shown = Instant::now();
+        let activity: Vec<privacy::TabActivity> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(id, t)| {
+                // Only ordinary pages that were loaded; the browser's own pages are cheap.
+                let ordinary = t.asleep.is_none() && t.seen.page.borrow().is_empty() && !t.seen.loading.get() && t.seen.url.borrow().starts_with("http");
+                privacy::TabActivity { id, idle_secs: if ordinary && id != self.active { t.shown.elapsed().as_secs() } else { 0 }, pinned: false, playing_audio: false }
+            })
+            .collect();
+        for id in privacy::tabs_to_suspend(&activity, IDLE_SUSPEND_SECS) {
+            let Ok(url) = Url::parse(&self.tabs[id].seen.url.borrow()) else { continue };
+            let seen = self.tabs[id].seen.clone();
+            seen.sleeping.set(true);
+            let delegate = Rc::new(Delegate { seen, shared: self.shared.clone() });
+            let blank = WebViewBuilder::new(&self.servo, self.shared.context.clone()).url(Url::parse("about:blank").expect("an address")).delegate(delegate).build();
+            blank.hide();
+            // The old view is dropped here, and with it the page.
+            self.tabs[id].view = blank;
+            self.tabs[id].asleep = Some(url);
+        }
+    }
+
+    fn wake_tab(&mut self, i: usize) {
+        if let Some(url) = self.tabs[i].asleep.take() {
+            self.tabs[i].seen.sleeping.set(false);
+            self.tabs[i].view.load(url);
+        }
     }
 
     fn close(&mut self, i: usize) {
@@ -2053,6 +2109,7 @@ impl App for Browser {
     }
 
     fn ready(&mut self) -> bool {
+        self.suspend_idle();
         let mut drain = [0u8; 256];
         // SAFETY: reads into the buffer from the non-blocking pipe.
         while unsafe { libc::read(self.wake, drain.as_mut_ptr().cast(), drain.len()) } > 0 {}
