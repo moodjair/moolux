@@ -232,6 +232,39 @@
 - [x] **[Q-100] Chrome gets a second, empty `drop` for every file dropped from Files** (see `[Q-70]`): the files arrive in the first one ("OK clip-note.txt"), then the page sees a `drop` with no files and no types. Not because of two data devices: sending the drag to one device only (tried in a 7.1.6 test build) changed nothing, so that was not kept. Next: a `WAYLAND_DEBUG=1` trace of desk and Chrome during one drop (`server/dnd.rs` `drop_drag`, the source's `finish`/`dnd_finished`, a `leave` or a second `enter` after the drop).
   - 2026-12-20 (Claude): **not a bug.** A switch-gated trace (`touch /run/desk-trace-dnd`: desk writes every drag step to `/run/desk-dnd.log`; Chrome/Chromium started meanwhile run with `WAYLAND_DEBUG=1` into `/run/chromium/UID/wayland.log`) showed one `enter`, one `drop`, then `finish`/`destroy` on both sides, and Files closes both pipes at once. The second line came from the test page itself: its `drop` handler was `async` and read `ev.dataTransfer.files` after an `await`, when the browser has already cut the DataTransfer off (HTML spec), so the same event printed "no files". A page logging every drag event saw one `drop` with one file. Noted: Chrome answers the copy-or-move offer with move (Files keeps the file; nothing to change). The trace stays as a tool (`server/dnd.rs` `trace`, `chromium.rs`).
 
+### Prioritas 4 — Public Beta, Polish Desktop, Audio & Ekosistem (`[Q-101]`–`[Q-108]`)
+
+- [ ] **[Q-101] Benchmark NUC (Desktop Aktif) & Refresh Visual README (`tests/bench.py`, `docs/img/`, `README.md`)** *(dari `[R-07]`, `[R-08]`)*
+  - Lengkapi angka benchmark boot-to-desktop dan idle RAM di NUC dengan desktop aktif (plus perbandingan dengan Alpine / Puppy / Ubuntu) serta jaga tetap dalam batas `scripts/size-budget.sh`.
+  - Refresh screenshot `docs/img/` setelah polish `Q-93`/`Q-96`, buat boot GIF singkat, dan rapikan README sebagai landing page (pitch, screenshot, download → verify → run).
+  - *Verify:* `python3 tests/bench.py`, `./scripts/size-budget.sh`, dan cek visual aset di `docs/img/`.
+- [ ] **[Q-102] Sistem Ikon Khusus Semua Add-on Software (`crates/moolux-desk/src/server/menu.rs`, `crates/moolux-ui/src/ui.rs`)** *(dari `P2.3`)*
+  - Buat ikon vektor/pixel khusus yang mudah dikenali untuk seluruh add-on Software (`vscode`, `onlyoffice`, `artcraft`, `antigravity`, `chrome`, `chromium`, `firefox`, `vlc`, `remmina`, `tn5250j`, `rusty-teams`) agar tidak lagi fallback ke ikon `"edit"`.
+  - Pastikan tampilan tajam di ukuran 20px (Start Menu), 32–40px (panel/dock/desktop), dan 64px (App Grid).
+  - *Verify:* `cargo test -p moolux-desk -p moolux-ui --target x86_64-unknown-linux-musl`.
+- [ ] **[Q-103] Software Audio Mixing & Seamless Output Routing (`moolux-sound`, `moolux-desk`)** *(dari `P2.3`)*
+  - Bangun/lengkapi software audio mixer pure-Rust agar beberapa aplikasi + browser (Chromium, Chrome, Firefox) dapat memutar suara bersamaan ke speaker lokal (HDA) tanpa terkunci ALSA eksklusif (memperluas bridge `snd-aloop` atau daemon mixer).
+  - Dukung kontrol volume per-aplikasi serta perpindahan output mulus antara Speakers / HDMI / USB DAC / Bluetooth A2DP + HFP mic.
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl` dan uji playback paralel.
+- [ ] **[Q-104] Video Call & Wayland Screen Sharing Readiness (`moolux-desk`)** *(dari `P2.3`)*
+  - Rapikan izin `/dev/video*` webcam di dalam sandbox, routing mikrofon (termasuk Bluetooth HFP), serta tambahkan bridge `wlr-screencopy` / minimal `xdg-desktop-portal` agar Google Meet, Zoom, dan Discord dapat melakukan video call & screen sharing di Chromium/Chrome.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+- [ ] **[Q-105] Utilitas Desktop Harian & Laptop Essentials (`moolux-desk`, `moolux-os`)** *(dari `P2.3`, `[R-10]`)*
+  - Tambahkan interactive region screenshot tool (`PrintScreen` / `Super+Shift+S` → simpan/salin ke clipboard), Lock screen dengan jam + status baterai/media, dan aplikasi GUI System Monitor (grafik CPU/RAM/disk/network + kill process).
+  - Perkuat dasar laptop: pelaporan multi-battery (`BAT*`), stabilitas suspend/resume, brightness, dan HiDPI.
+  - *Verify:* `cargo test -p moolux-desk -p moolux-os --target x86_64-unknown-linux-musl`.
+- [ ] **[Q-106] Official Signed Package Repository (`moolux pkg` v2) & Integrasi Store (`scripts/make-pkg-repo.sh`, `moolux-os`, `moolux-desk/src/store.rs`, `moolux-web`)** *(dari `P4.1`)*
+  - Rancang format repositori paket statis (CDN / GitHub Releases) bertanda tangan Ed25519, perluas CLI `moolux pkg`, dan buat `scripts/make-pkg-repo.sh` + pipeline CI untuk paket pure-Rust kurasi (`ripgrep`, `fd`, `bat`, `fzf`, `jq`, `gitoxide`, `bottom`, `helix`, `zellij`, `miniserve`).
+  - Sambungkan `store.rs` dan `moolux-web` langsung ke indeks repo remote (kategori, pencarian, badge update, one-click upgrade all).
+  - *Verify:* `cargo test -p moolux-os -p moolux-desk -p moolux-web --target x86_64-unknown-linux-musl`.
+- [ ] **[Q-107] Kepatuhan GPL ISO, Key Rotation & Verifikasi Ventoy (`.github/workflows/release.yml`, `scripts/`, `moolux-os`)** *(dari `[R-02]`, `[R-12]`, `P5.1`, `P5.2`)*
+  - Pastikan pemisahan production vs dev update key (backup offline) + dukungan rotasi key di updater dan dokumentasikan alur publish channel `stable` / `testing` serta uji tag `v0.9.0-beta.0`.
+  - Pastikan setiap ISO publik membawa referensi corresponding source GPL yang ter-pin (kernel/GRUB) dan verifikasi kompatibilitas boot hybrid BIOS/UEFI langsung dari USB Ventoy.
+  - *Verify:* `cargo test -p moolux-os --target x86_64-unknown-linux-musl` dan validasi YAML/skrip rilis.
+- [ ] **[Q-108] Lengkapi Cakupan Fuzzing Harness & Korpus Regresi (`fuzz/`, `crates/`)** *(dari `P0.4`)*
+  - Tutup parser protokol yang belum ter-cover penuh (`l2cap`, `att`, `eap`, `sae`, `tar`/`zip`, shell parser) dengan target `cargo-fuzz` / tes deterministik dan simpan korpus regresi dari setiap crash yang ditemukan.
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
+
 ### Menunggu Verifikasi Langsung di NUC (`[~]` — Kode Sudah Ada, Jangan Dikerjakan Ulang Sebelum Tes NUC)
 
   - 2026-12-19 (Claude), **sandbox-to-desktop door (approved by the owner):** `crates/moolux-desk/src/bridge.rs`. The sandbox still cannot reach `desk.sock`; instead each sandboxed program (catalog apps in `apps.rs`, Chromium/Chrome in `chromium.rs`, `moo-browser` in `browser.rs`) gets one socket (`/run/moolux-open.sock`, `/tmp/moolux-open.sock` for moo-browser) served by a helper outside that runs as the session user and understands only `open ADDRESS` (opened as the user's own `desk xdg-open`: mimeapps, then built-in; the program cannot pick the program) and `browser chromium|chrome http(s)-ADDRESS`. Addresses: no spaces/control characters, <= 2000 bytes, never `file:`/`javascript:`/`data:`/`blob:`/`about:`/`ftp:`..., at most 6 accepted a minute. Inside the sandbox `desk` is mounted as `xdg-open` (and `BROWSER` points to it in catalog apps), so `antigravity://` sign-in callbacks, mail links and the like reach their program. moo-browser's menu has **Open in Chromium** (error text shows on the passwords page note; no toast yet). Tests: 4 unit tests in `bridge.rs`, `tests/host.py` section `open door` (real helper process, refusals, client by argv0). **Not seen on a screen/NUC:** a callback end to end from Chromium to Antigravity, the menu item, root sessions (helper runs as root, program as nobody; socket owned by nobody). **Not built:** printing from moo-browser (Servo 0.8 has no print-to-PDF; Chromium prints through the CUPS bridge already), Firefox (there is no Firefox on MooLux).
