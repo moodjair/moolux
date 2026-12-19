@@ -190,6 +190,14 @@
   - Add **RustyTeams** (or check its release artifact/URL with the owner) into the Software Store catalog (`desk addon install rustyteams` / `desk app rustyteams`) with its own icon, `.desktop` / Start Menu entry, and sandboxed launch (`wayland` + mic/camera `/dev/video*` + audio + sandbox open-door bridge).
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
 
+- [ ] **[Q-93] Start Menu Polish & Refresh `docs/img/menu.png` (`crates/moolux-desk/src/server/menu.rs`, `moolux-ui`)**
+  - `menu.rs` already has the 3-column Mint-Y-Dark layout, `moolux` icon for `All Applications`, and hover labels on `RAIL_BOT`. Remaining polish:
+    - Give `RAIL_TOP` quick-launch icons hover tooltips matching `RAIL_BOT`.
+    - Make the `Log out` icon visually distinct from `Power off` (e.g. door/exit arrow instead of a second power-circle icon).
+    - Allow slightly taller Start Menu on large screens (e.g. 12 rows on ≥900px height) so fewer apps require scrolling.
+    - Re-capture `docs/img/desktop.png`, `docs/img/files.png`, and `docs/img/menu.png` after `[Q-91]` (MooLux 7 wallpaper).
+  - *Verify:* `cargo test -p moolux-desk -p moolux-ui --target x86_64-unknown-linux-musl` and visually inspect `docs/img/menu.png`.
+
 ### Menunggu Verifikasi Langsung di NUC (`[~]` — Kode Sudah Ada, Jangan Dikerjakan Ulang Sebelum Tes NUC)
 
   - 2026-12-19 (Claude), **sandbox-to-desktop door (approved by the owner):** `crates/moolux-desk/src/bridge.rs`. The sandbox still cannot reach `desk.sock`; instead each sandboxed program (catalog apps in `apps.rs`, Chromium/Chrome in `chromium.rs`, `moo-browser` in `browser.rs`) gets one socket (`/run/moolux-open.sock`, `/tmp/moolux-open.sock` for moo-browser) served by a helper outside that runs as the session user and understands only `open ADDRESS` (opened as the user's own `desk xdg-open`: mimeapps, then built-in; the program cannot pick the program) and `browser chromium|chrome http(s)-ADDRESS`. Addresses: no spaces/control characters, <= 2000 bytes, never `file:`/`javascript:`/`data:`/`blob:`/`about:`/`ftp:`..., at most 6 accepted a minute. Inside the sandbox `desk` is mounted as `xdg-open` (and `BROWSER` points to it in catalog apps), so `antigravity://` sign-in callbacks, mail links and the like reach their program. moo-browser's menu has **Open in Chromium** (error text shows on the passwords page note; no toast yet). Tests: 4 unit tests in `bridge.rs`, `tests/host.py` section `open door` (real helper process, refusals, client by argv0). **Not seen on a screen/NUC:** a callback end to end from Chromium to Antigravity, the menu item, root sessions (helper runs as root, program as nobody; socket owned by nobody). **Not built:** printing from moo-browser (Servo 0.8 has no print-to-PDF; Chromium prints through the CUPS bridge already), Firefox (there is no Firefox on MooLux).
