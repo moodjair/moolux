@@ -277,7 +277,7 @@ def desktop():
         key('ctrl-c', 'ctrl-v', wait=2)
         expect(vm, 'files: copy and paste', 'ls ' + home, 'c (2).txt')
         screen('files')
-        click(92 + 156, 88 + 326, 4)       # the eject mark beside the stick (SIDE-20, Devices row)
+        click(290, 479, 4)                # the eject mark beside the stick (Devices row)
         out = vm.run('grep -c " /media/sda " /proc/mounts')
         check('files: eject unmounts the stick', out.split()[:1] == ['0'], out)
         key('alt-f4')
@@ -288,7 +288,7 @@ def desktop():
         key('alt-f4')
 
         type_text('desk settings &\n', 4)  # window 3, its content at (156, 144)
-        click(220, 310)                    # Users
+        click(220, 296)                    # Users
         click(556, 252, 0.5)
         type_text('siti')
         click(556, 282, 0.5)
@@ -298,7 +298,7 @@ def desktop():
         screen('users')
         click(696, 312, 6)                 # Add user
         expect(vm, 'settings: add a user', 'grep -c ^siti: /etc/passwd; ls /etc/ssh', 'password.siti')
-        click(220, 336)                    # Timers
+        click(220, 319)                    # Timers
         click(556, 404, 0.5)
         type_text('gui')
         click(556, 434, 0.5)
@@ -397,7 +397,7 @@ def desktop():
 
         type_text('echo layout=modern > .desk.conf\n', 10)
         # The bar is frosted glass: its dark grey with a little of the wallpaper in it.
-        dark_bar = lambda shade: all(abs(v - 47) <= 9 for v in shade)
+        dark_bar = lambda shade: all(abs(v - 30) <= 9 for v in shade)
         check('modern layout: the bar moves to the top', dark_bar(top_bar('modern')), '%s' % (top_bar('modern'),))
         type_text('rm -f /tmp/grid-ran\n', 2)
         key('meta_l', wait=3)
