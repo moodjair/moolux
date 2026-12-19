@@ -305,6 +305,15 @@ pub enum UserAgentPreset {
     Mobile,
 }
 
+pub fn user_agent_preset(name: &str) -> UserAgentPreset {
+    match name {
+        "chrome" => UserAgentPreset::ChromeLinux,
+        "firefox" => UserAgentPreset::FirefoxLinux,
+        "mobile" => UserAgentPreset::Mobile,
+        _ => UserAgentPreset::Default,
+    }
+}
+
 pub fn user_agent_string(preset: UserAgentPreset) -> &'static str {
     match preset {
         UserAgentPreset::Default => "Mozilla/5.0 (X11; Linux x86_64) MooLux/7.0 Servo/0.8",

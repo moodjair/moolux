@@ -252,6 +252,44 @@ pub fn set_permission(origin: &str, feature: &str, state: Option<bool>) {
     write("permissions", &list);
 }
 
+/// How the site is told the browser is called (`default`, `chrome`, `firefox`, `mobile`).
+pub fn site_agent(origin: &str) -> String {
+    read("agents").into_iter().find(|e| e.0 == origin).map(|e| e.1).unwrap_or_else(|| "default".into())
+}
+
+pub fn set_site_agent(origin: &str, name: &str) {
+    let mut list = read("agents");
+    list.retain(|e| e.0 != origin);
+    if name != "default" {
+        list.push((origin.to_string(), name.to_string()));
+    }
+    write("agents", &list);
+}
+
+/// Sites whose cookies and storage are kept when the browser closes (if `cookies=session`).
+pub fn kept_sites() -> Vec<String> {
+    read("keepsites").into_iter().map(|e| e.0).collect()
+}
+
+pub fn keep_site(site: &str, keep: bool) {
+    let site = site.trim().trim_start_matches('.').to_ascii_lowercase();
+    if site.is_empty() || !site.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+        return;
+    }
+    let mut list = read("keepsites");
+    list.retain(|e| e.0 != site);
+    if keep {
+        list.push((site, String::new()));
+    }
+    write("keepsites", &list);
+}
+
+/// Whether a site named by the engine (`example.com`) is on the keep list (or under one).
+pub fn is_kept(site: &str, kept: &[String]) -> bool {
+    let site = site.trim_start_matches('.').to_ascii_lowercase();
+    kept.iter().any(|k| site == *k || site.ends_with(&format!(".{}", k)))
+}
+
 /// The features that have a decision for the site.
 pub fn decided(origin: &str) -> Vec<String> {
     let prefix = format!("{} ", origin);

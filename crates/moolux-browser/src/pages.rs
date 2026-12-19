@@ -236,6 +236,12 @@ fn settings() -> Url {
     if blocked.is_empty() {
         blocked = "<tr><td style='color:#9d9d9d'>Nothing blocked since the browser started.</td></tr>".into();
     }
+    let kept = library::kept_sites();
+    let mut keep_rows = String::new();
+    for site in &kept {
+        keep_rows += &format!("<tr><td>{}</td><td style='text-align:right'><a class=btn href=\"{}\">Remove</a></td></tr>", escape(site), action(&format!("keep-remove?site={}", site)));
+    }
+    let cookies = library::setting("cookies", "keep");
     let mut html = format!(
         "{}<title>Settings</title>{}<h1>Settings</h1><form action=\"{}\" method=get><div class=card style='padding:6px 22px 20px'>
 <label>Search engine used in the address bar</label><select name=engine>",
@@ -250,10 +256,13 @@ fn settings() -> Url {
         "</select><label>Home page (empty: the new tab page)</label><input name=home size=50 value=\"{}\">
 <label>Bookmarks bar</label><select name=bar><option value=on{}>Show</option><option value=off{}>Hide</option></select>
 <label>When the browser starts</label><select name=startup><option value=home{}>Open the home page</option><option value=last{}>Open the tabs of last time</option></select>
+<label>Cookies and site data</label><select name=cookies><option value=keep{}>Keep until I clear them</option><option value=session{}>Forget when the browser closes (except the sites below)</option></select>
 <label>Addresses you type</label><select name=https_only><option value=off{}>Open as typed</option><option value=on{}>Use https:// (HTTPS-only)</option></select>
 <p style='margin-top:22px'><button class='btn green' type=submit>Save</button></p></div></form>
 <div class=card style='padding:14px 22px'><b>Privacy</b><p style='color:#9d9d9d'>History and the most visited sites are kept in your profile. Cookies stay until you clear them.</p>
 <a class=btn href=\"{}\">Clear browsing history</a></div>
+<div class=card style='padding:14px 22px'><b>Sites that keep their cookies</b><p style='color:#9d9d9d'>Used when cookies are forgotten at close. A site here also keeps its other data.</p><table style='width:100%'>{}</table>
+<form action=\"{}\" method=get><input name=site size=30 placeholder=example.com> <button class=btn type=submit>Add</button></form></div>
 <div class=card style='padding:14px 22px'><b>Blocked requests</b><p style='color:#9d9d9d'>Ads and trackers stopped since the browser started (not saved).</p><table style='width:100%'>{}</table></div>
 <div class=card style='padding:14px 22px'><b>About</b><p style='color:#9d9d9d'>MooLux Browser, built on the Servo engine.</p></div>",
         escape(&home),
@@ -261,9 +270,13 @@ fn settings() -> Url {
         if bar == "off" { " selected" } else { "" },
         if startup != "last" { " selected" } else { "" },
         if startup == "last" { " selected" } else { "" },
+        if cookies != "session" { " selected" } else { "" },
+        if cookies == "session" { " selected" } else { "" },
         if https_only != "on" { " selected" } else { "" },
         if https_only == "on" { " selected" } else { "" },
         action("clear-history"),
+        if keep_rows.is_empty() { "<tr><td style='color:#9d9d9d'>None.</td></tr>".to_string() } else { keep_rows },
+        action("keep-add"),
         blocked
     );
     page(&(html + "</div>"))

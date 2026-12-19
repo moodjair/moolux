@@ -280,6 +280,8 @@ enum Act {
     Reopen,
     /// Allow or block a feature for a site (`None`: forget the decision).
     Permission(String, String, Option<bool>),
+    /// How a site is told the browser is called: default, chrome, firefox or mobile.
+    Agent(String, String),
     /// Put a saved login (site, user name) into the page's form.
     Fill(String, String),
     /// Another window of this program that keeps nothing (`--private`).
@@ -765,8 +767,16 @@ impl Browser {
         }
         // HTTPS-only (`https_only=on` in the profile settings) for typed and chosen addresses.
         let url = if library::setting("https_only", "off") == "on" { Url::parse(&privacy::upgrade_https(url.as_str(), true)).unwrap_or(url) } else { url };
+        self.apply_agent(&url);
         self.view().load(url);
         self.servo.spin_event_loop();
+    }
+
+    /// The name the site gets for the browser (its lock menu), set before the page is asked for.
+    fn apply_agent(&self, url: &Url) {
+        let name = vault::origin_of(url.as_str()).map(|o| library::site_agent(&o)).unwrap_or_else(|| "default".into());
+        let agent = privacy::user_agent_string(privacy::user_agent_preset(&name));
+        self.servo.set_preference("user_agent", servo::PrefValue::Str(agent.to_string()));
     }
 
     /// Go where the address bar says.
@@ -821,6 +831,24 @@ impl Browser {
     fn download(&mut self, url: &str) {
         if library::download(url) {
             self.started(url);
+        }
+    }
+
+    /// `cookies=session`: what the sites not on the keep list left (cookies, local storage)
+    /// goes when the browser closes. Never in a private window (it keeps nothing anyway).
+    fn forget_cookies(&self) {
+        if library::is_private() || library::setting("cookies", "keep") != "session" {
+            return;
+        }
+        let kept = library::kept_sites();
+        let all = servo::StorageType::Cookies | servo::StorageType::Local;
+        let manager = self.servo.site_data_manager();
+        let gone: Vec<String> = manager.site_data(all).into_iter().map(|s| s.name()).filter(|n| !library::is_kept(n, &kept)).collect();
+        if !gone.is_empty() {
+            manager.clear_site_data(&gone.iter().map(String::as_str).collect::<Vec<_>>(), all);
+            // The engine's storage threads do it in the background.
+            self.servo.spin_event_loop();
+            std::thread::sleep(Duration::from_millis(400));
         }
     }
 
@@ -1006,6 +1034,12 @@ impl Browser {
                     let label = if allowed { format!("{}: allowed (click to block)", f) } else { format!("{}: blocked (click to allow)", f) };
                     items.push(item(&label, "", Act::Permission(origin.clone(), f.clone(), Some(!allowed))));
                 }
+                let now = library::site_agent(&origin);
+                for (name, label) in [("default", "MooLux"), ("chrome", "Chrome"), ("firefox", "Firefox"), ("mobile", "a phone")] {
+                    let mark = if now == name { "[x]" } else { "[ ]" };
+                    items.push(item(&format!("{} Appear as {}", mark, label), "", Act::Agent(origin.clone(), name.to_string())));
+                }
+                items.push(None);
                 if features.is_empty() {
                     items.push(Some(Item { label: "This site has not asked for anything".into(), key: "", act: Act::Reload, enabled: false }));
                 } else {
@@ -1125,6 +1159,7 @@ impl Browser {
             }
             Act::SavePage => self.save_page(),
             Act::Permission(origin, feature, state) => library::set_permission(&origin, &feature, state),
+            Act::Agent(origin, name) => library::set_site_agent(&origin, &name),
             Act::Fill(origin, user) => {
                 if let Some(c) = vault::entries().into_iter().find(|c| c.origin == origin && c.username == user) {
                     // Only into a page of the same origin as the login (the page may have changed).
@@ -1251,11 +1286,12 @@ impl Browser {
                         self.show_page(i, "about:passwords");
                     }
                     "/set" => {
-                        for key in ["engine", "home", "bar", "startup", "https_only"] {
+                        for key in ["engine", "home", "bar", "startup", "https_only", "cookies"] {
                             if let Some(v) = logic::query_value(&url, key) {
                                 // Choices, not text: only the known ones are taken.
                                 let allowed = match key {
                                     "startup" => ["home", "last"].contains(&v.as_str()),
+                                    "cookies" => ["keep", "session"].contains(&v.as_str()),
                                     "https_only" | "bar" => ["on", "off"].contains(&v.as_str()),
                                     _ => true,
                                 };
@@ -1266,6 +1302,12 @@ impl Browser {
                         }
                         self.bar = library::setting("bar", "on") == "on";
                         self.relayout();
+                        self.show_page(i, "about:settings");
+                    }
+                    "/keep-add" | "/keep-remove" => {
+                        if let Some(site) = logic::query_value(&url, "site") {
+                            library::keep_site(&site, url.path() == "/keep-add");
+                        }
                         self.show_page(i, "about:settings");
                     }
                     "/started" => {
@@ -2427,7 +2469,9 @@ fn run() -> Result<(), String> {
             None => browser.new_tab(),
         },
     }
-    app::run_on(desktop, &mut browser)
+    let ran = app::run_on(desktop, &mut browser);
+    browser.forget_cookies();
+    ran
 }
 
 fn main() {
