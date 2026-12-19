@@ -121,6 +121,14 @@ impl Session {
         // For `who` and `last`; the desktop process lives as long as the session.
         users::sessions::start(&user.name, "seat0", "-", std::process::id());
         let agent = start_agent(&user, &runtime);
+        // The keys kept in the session keyring (opened at the login) go into the agent.
+        if agent.is_some() {
+            if let Some(mut load) = start_as(&user, &runtime, "/bin/ssh-add", &["-K"]) {
+                std::thread::spawn(move || {
+                    let _ = load.wait();
+                });
+            }
+        }
         let services = start_services(&user, &runtime);
         Ok(Session { user, requests, runtime, agent, services })
     }

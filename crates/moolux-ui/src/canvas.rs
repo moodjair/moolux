@@ -98,11 +98,16 @@ impl Canvas<'_> {
         let weight = if bold { FontWeight::Bold } else { FontWeight::Regular };
         let Some(r) = get_raster(c, weight, h) else { return false };
         for (dy, line) in r.raster().iter().enumerate() {
-            for (dx, &a) in line.iter().enumerate() {
-                self.blend(x + dx as i32, y + dy as i32, fg, a as u32);
-            }
+            self.blend_row_stripes(x, y + dy as i32, fg, line);
         }
         true
+    }
+
+    /// One row of a bitmap glyph with the edges made finer than the pixels (see `row_stripes`).
+    fn blend_row_stripes(&mut self, x: i32, y: i32, fg: u32, line: &[u8]) {
+        for (k, a) in row_stripes(line).into_iter().enumerate() {
+            self.blend_stripes(x - 1 + k as i32, y, fg, a);
+        }
     }
 
     /// As `glyph`, in `cells` cells: a terminal gives a wide character one cell
@@ -114,9 +119,7 @@ impl Canvas<'_> {
         let weight = if bold { FontWeight::Bold } else { FontWeight::Regular };
         if let Some(r) = get_raster(c, weight, RasterHeight::Size16) {
             for (dy, line) in r.raster().iter().enumerate() {
-                for (dx, &a) in line.iter().enumerate() {
-                    self.blend(x + dx as i32, y + dy as i32, fg, a as u32);
-                }
+                self.blend_row_stripes(x, y + dy as i32, fg, line);
             }
             return;
         }
@@ -484,6 +487,22 @@ pub fn mix(back: u32, front: u32, a: u32) -> u32 {
 }
 
 /// `mix` with a coverage for each of red, green and blue.
+/// The coverage of the red, green and blue stripes of each pixel of a row of a bitmap glyph,
+/// from its whole-pixel coverage: the pixel is taken as three equal parts and the usual
+/// five-tap LCD filter (1 2 3 2 1) is run over the parts, so a vertical edge gets a colour
+/// fringe that the eye reads as a sharper edge (the same trick as the outline fonts'). One
+/// pixel more on each side than the row: the filter reaches over the edges. For an RGB panel.
+pub fn row_stripes(line: &[u8]) -> Vec<[u32; 3]> {
+    let at = |i: i32| if i >= 0 && (i as usize) < line.len() { line[i as usize] as u32 } else { 0 };
+    (-1..=line.len() as i32)
+        .map(|x| {
+            let (l, c, r) = (at(x - 1), at(x), at(x + 1));
+            // Red leans on the pixel to the left, blue on the one to the right.
+            [(l + 2 * c) / 3, (l + 7 * c + r) / 9, (2 * c + r) / 3]
+        })
+        .collect()
+}
+
 pub fn mix_stripes(back: u32, front: u32, a: [u32; 3]) -> u32 {
     [(16, a[0]), (8, a[1]), (0, a[2])].iter().fold(0, |out, &(s, a)| {
         let (b, f) = ((back >> s) & 255, (front >> s) & 255);
@@ -590,5 +609,17 @@ mod speed {
         timed("round", &mut || c.round(10, 10, 1900, 1000, 24, 0x336699));
         timed("mix", &mut || c.px.iter_mut().for_each(|p| *p = mix(*p, 0x202020, 90)));
         std::hint::black_box(c.px[0]);
+    }
+
+    #[test]
+    fn a_bitmap_row_gets_finer_edges_and_keeps_its_middle() {
+        let s = row_stripes(&[0, 255, 255, 255, 0]);
+        assert_eq!(s.len(), 7);
+        // Inside a solid run the three stripes agree; at a left edge red is the last to light.
+        assert_eq!(s[3], [255, 255, 255]);
+        assert!(s[1][0] == 0 && s[1][1] > 0 && s[1][2] > s[1][1]);
+        assert!(s[2][0] < s[2][1] && s[2][1] < s[2][2] && s[2][2] == 255);
+        // Nothing in, nothing out.
+        assert!(row_stripes(&[0, 0, 0]).iter().all(|p| *p == [0, 0, 0]));
     }
 }

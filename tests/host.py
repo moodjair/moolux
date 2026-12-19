@@ -194,6 +194,12 @@ def user_services():
         check('a killed service is started again', again is not None)
         r = service('add', 'bad', '--user', 'root', '--', 'true')
         check('--user is refused for an account', r.returncode != 0 and not os.path.exists(home + '/.config/services/bad.conf'), r.stderr)
+        # A login shell's `svcd -d` leaves the running supervisor alone (one per account).
+        before = re.search(r'pid (\d+)', service('status', 'ticker').stdout)
+        r = subprocess.run([BIN + '/svcd', '-d'], env=env, capture_output=True, text=True, timeout=30)
+        time.sleep(1.0)
+        after = re.search(r'pid (\d+)', service('status', 'ticker').stdout)
+        check('svcd -d does not start a second supervisor', r.returncode == 0 and before and after and before.group(1) == after.group(1), r.stderr)
         service('stop', 'ticker')
         check('stop stops it', 'running' not in service('status', 'ticker').stdout)
         check('remove deletes the definition', service('remove', 'ticker').returncode == 0 and not os.path.exists(home + '/.config/services/ticker.conf'))
@@ -228,6 +234,16 @@ def agent():
     check('ssh-add adds a key', 'Identity added' in r.stdout, r.stdout + r.stderr)
     r = run([BIN + '/ssh-add', '-l'])
     check('and it is listed', 'SHA256:' in r.stdout and 'ssh-ed25519' in r.stdout, r.stdout + r.stderr)
+    # A login shell asks for the account's agent: the one that answers is used, none is started.
+    runtime = folder('agent', 'run')
+    os.chmod(runtime, 0o700)
+    renv = {'PATH': BIN, 'HOME': home, 'XDG_RUNTIME_DIR': runtime}
+    first = subprocess.run([BIN + '/ssh-agent', '-R'], env=renv, capture_output=True, text=True, timeout=30)
+    again = subprocess.run([BIN + '/ssh-agent', '-R'], env=renv, capture_output=True, text=True, timeout=30)
+    check('ssh-agent -R starts the account\'s agent once', 'SSH_AGENT_PID' in first.stdout and 'SSH_AGENT_PID' not in again.stdout and 'SSH_AUTH_SOCK=' + runtime + '/ssh-agent.sock' in again.stdout, first.stdout + again.stdout + again.stderr)
+    first_pid = re.search(r'SSH_AGENT_PID=(\d+)', first.stdout)
+    if first_pid:
+        os.kill(int(first_pid.group(1)), 15)
     # A private sshd (as this user): `ssh` logs in with the key file gone, through the agent.
     write(WORK + '/passwd', 'u:x:%d:%d::%s:/bin/sh\n' % (os.getuid(), os.getgid(), home))
     server = subprocess.Popen([BIN + '/sshd', '-p', '2297', '-b', '127.0.0.1', '-h', WORK + '/hostkey', '--passwd', WORK + '/passwd', '--log', WORK + '/sshd.log'],

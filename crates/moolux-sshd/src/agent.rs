@@ -8,6 +8,8 @@
 //!   ssh-agent [-a SOCKET]      listens; prints `SSH_AUTH_SOCK=...; export SSH_AUTH_SOCK;`
 //!   ssh-add [FILE...]          adds the keys (default ~/.ssh/id_ed25519 and id_rsa)
 //!   ssh-add -l | -D            lists the keys' fingerprints | removes them all
+//!   ssh-add -K                 adds the keys kept in the session keyring (`ssh-key:NAME`,
+//!                              see `moolux keyring set`); the desktop does it at login
 //!
 //! Keys protected by a passphrase are refused: nothing here asks for one.
 
@@ -33,14 +35,17 @@ pub fn default_socket(runtime_dir: Option<&str>, uid: u32) -> PathBuf {
 pub async fn run_agent(args: &[String]) -> i32 {
     let mut socket = None;
     let mut foreground = false;
+    let mut reuse = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "-a" => socket = it.next().map(PathBuf::from),
             // Stay in the foreground (as for a service that is supervised).
             "-D" => foreground = true,
+            // One agent for all of an account's logins: use the one that answers, else start it.
+            "-R" => reuse = true,
             "-h" | "--help" => {
-                println!("usage: ssh-agent [-D] [-a SOCKET]");
+                println!("usage: ssh-agent [-D] [-R] [-a SOCKET]");
                 return 0;
             }
             other => {
@@ -50,6 +55,15 @@ pub async fn run_agent(args: &[String]) -> i32 {
         }
     }
     let socket = socket.unwrap_or_else(|| default_socket(std::env::var("XDG_RUNTIME_DIR").ok().as_deref(), rustix::process::getuid().as_raw()));
+    if reuse && !foreground {
+        // Only an agent of this account: /tmp is shared, and a socket made there by somebody
+        // else would be handed our signing requests.
+        let mine = fs::metadata(&socket).is_ok_and(|m| std::os::unix::fs::MetadataExt::uid(&m) == rustix::process::getuid().as_raw());
+        if mine && std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+            println!("SSH_AUTH_SOCK={}; export SSH_AUTH_SOCK;", socket.display());
+            return 0;
+        }
+    }
     if !foreground {
         return detach(&socket);
     }
@@ -110,8 +124,69 @@ fn detach(socket: &Path) -> i32 {
     1
 }
 
+/// The private keys kept in the keyring under `ssh-key:NAME`, with their names. A name whose
+/// value is not a key without passphrase is left out (and said in the second part).
+pub fn keyring_keys(paths: &moolux_vault::keyring::Paths) -> Result<(Vec<(String, PrivateKey)>, Vec<String>), String> {
+    use moolux_vault::keyring as ring;
+    if !ring::exists(paths) {
+        return Err("there is no keyring yet".into());
+    }
+    if !ring::is_unlocked(paths) {
+        return Err("the keyring is locked (it opens at the login with a password)".into());
+    }
+    let (mut keys, mut skipped) = (Vec::new(), Vec::new());
+    for name in ring::names(paths)?.into_iter().filter(|n| n.starts_with("ssh-key:")) {
+        match ring::get(paths, &name)?.map(|t| parse(&t)) {
+            Some(Ok(key)) => keys.push((name, key)),
+            _ => skipped.push(name),
+        }
+    }
+    Ok((keys, skipped))
+}
+
+async fn add_from_keyring(agent: &mut AgentClient<tokio::net::UnixStream>) -> i32 {
+    // SAFETY: plain getter.
+    let uid = unsafe { libc::getuid() };
+    let Some(home) = std::env::var("HOME").ok().filter(|h| h.starts_with('/')) else {
+        eprintln!("ssh-add: no HOME");
+        return 1;
+    };
+    let (keys, skipped) = match keyring_keys(&moolux_vault::keyring::Paths::of(&home, uid)) {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("ssh-add: {}", e);
+            return 1;
+        }
+    };
+    let mut status = 0;
+    for name in skipped {
+        eprintln!("ssh-add: {}: not a key without passphrase", name);
+        status = 1;
+    }
+    for (name, key) in keys {
+        match agent.add_identity(&key, &[]).await {
+            Ok(()) => println!("Identity added from the keyring: {} ({})", name, key.comment()),
+            Err(e) => {
+                eprintln!("ssh-add: {}: {}", name, e);
+                status = 1;
+            }
+        }
+    }
+    status
+}
+
 pub async fn run_add(args: &[String]) -> i32 {
-    let mut agent = match AgentClient::connect_env().await {
+    // At login the agent is only just starting: for `-K` the socket is waited for.
+    let tries = if args.first().map(String::as_str) == Some("-K") { 40 } else { 1 };
+    let mut connected = AgentClient::connect_env().await;
+    for _ in 1..tries {
+        if connected.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        connected = AgentClient::connect_env().await;
+    }
+    let mut agent = match connected {
         Ok(a) => a,
         Err(_) => {
             eprintln!("ssh-add: could not open a connection to your authentication agent (is SSH_AUTH_SOCK set?)");
@@ -139,6 +214,7 @@ pub async fn run_add(args: &[String]) -> i32 {
                 }
             };
         }
+        Some("-K") => return add_from_keyring(&mut agent).await,
         Some("-D") => {
             drop(agent);
             return match remove_all().await {
@@ -245,6 +321,28 @@ mod tests {
         let pem = key.to_openssh(LineEnding::LF).unwrap();
         assert!(parse(&pem).is_ok());
         assert!(parse("not a key").is_err());
+    }
+
+    #[test]
+    fn keys_come_out_of_the_keyring_only_when_it_is_open() {
+        use moolux_vault::keyring as ring;
+        let dir = std::env::temp_dir().join(format!("moolux-ring-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let paths = ring::Paths { key: dir.join("key"), store: dir.join("store"), runtime: dir.join("run") };
+        assert!(keyring_keys(&paths).unwrap_err().contains("no keyring"));
+        ring::create(&paths, "login-password", None).unwrap();
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+        ring::set(&paths, "ssh-key:work", &key.to_openssh(LineEnding::LF).unwrap(), None).unwrap();
+        ring::set(&paths, "ssh-key:bad", "not a key", None).unwrap();
+        ring::set(&paths, "wifi:home", "secret", None).unwrap();
+        let (keys, skipped) = keyring_keys(&paths).unwrap();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].0, "ssh-key:work");
+        assert_eq!(keys[0].1.public_key().key_data(), key.public_key().key_data());
+        assert_eq!(skipped, ["ssh-key:bad"]);
+        ring::lock(&paths);
+        assert!(keyring_keys(&paths).unwrap_err().contains("locked"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// An agent on a socket: a key added is listed and signs; removed, it is gone.

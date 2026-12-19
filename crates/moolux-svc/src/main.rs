@@ -28,6 +28,7 @@ fn main() {
         other => other.to_string(),
     };
     let result = match tool.as_str() {
+        "svcd" if args.first().map(String::as_str) == Some("-d") => supervisor::detach(),
         "svcd" => supervisor::run(),
         "ntp" => ntp::command(&args),
         // Check disk space now (svcd also does it every minute).

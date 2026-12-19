@@ -8,3 +8,13 @@ alias ...='cd ../..'
 export PATH=/bin:/data/bin:/data/dev/bin:/usr/bin
 # Tools from `moolux dev` (Claude Code looks for bash).
 test -x /usr/bin/bash && export SHELL=/usr/bin/bash
+
+# Text logins get what the desktop gives a session: one ssh-agent per account (with the keys
+# of the session keyring, when it is open) and the account's own service supervisor.
+if [ -z "$SSH_AUTH_SOCK" ] && [ -x /bin/ssh-agent ]; then
+    eval "$(ssh-agent -R 2>/dev/null)"
+    ssh-add -l >/dev/null 2>&1 || ssh-add -K >/dev/null 2>&1
+fi
+if [ "$(id -u)" != 0 ] && [ -x /bin/svcd ] && [ -n "$(ls "$HOME/.config/services" 2>/dev/null)" ]; then
+    svcd -d
+fi

@@ -359,10 +359,47 @@ fn set_status(name: &str, text: &str) {
     let _ = fs::write(path, text);
 }
 
+/// `svcd -d`: start the account's own supervisor in the background and return (for a login
+/// shell); it does nothing when one is running already, or for root (whose is init's).
+pub fn detach() -> Result<(), String> {
+    if !service::user_mode() {
+        return Ok(());
+    }
+    use std::os::unix::process::CommandExt;
+    let mut c = Command::new("/proc/self/exe");
+    c.arg0("svcd").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    c.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// One supervisor per account: the first to hold this lock runs, the others leave quietly.
+fn lock_one() -> Result<Option<fs::File>, String> {
+    let path = format!("{}/svcd.lock", service::run_dir());
+    let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {}", path, e))?;
+    // SAFETY: flock on a file descriptor we own.
+    let got = unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&file), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    Ok(got.then_some(file))
+}
+
 pub fn run() -> Result<(), String> {
     for dir in [service::run_dir(), service::log_dir()] {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {}", dir, e))?;
     }
+    // Kept for as long as it runs.
+    let _one = if service::user_mode() {
+        match lock_one()? {
+            Some(file) => Some(file),
+            None => return Ok(()),
+        }
+    } else {
+        None
+    };
     for s in [libc::SIGTERM, libc::SIGINT] {
         // SAFETY: the handler only stores to an atomic.
         unsafe { libc::signal(s, quit as extern "C" fn(libc::c_int) as libc::sighandler_t) };
