@@ -235,6 +235,8 @@ enum Act {
     Reload,
     NewTab,
     Reopen,
+    /// Another window of this program that keeps nothing (`--private`).
+    PrivateWindow,
     OpenTab(String),
     Open(String),
     Copy(String),
@@ -842,6 +844,7 @@ impl Browser {
         let items = vec![
             item("New tab", "Ctrl+T", Act::NewTab),
             Some(Item { label: "Reopen closed tab".into(), key: "Ctrl+Shift+T", act: Act::Reopen, enabled: !self.closed_tabs.is_empty() }),
+            item("New private window", "Ctrl+Shift+N", Act::PrivateWindow),
             None,
             item("History", "Ctrl+H", Act::Page("about:history")),
             item("Downloads", "Ctrl+J", Act::Page("about:downloads")),
@@ -1014,6 +1017,13 @@ impl Browser {
                 }
             }
             Act::ReloadTab(i) => self.tabs[i].view.reload(),
+            Act::PrivateWindow => {
+                // The same program again, in the same room (the sandbox it runs in): nothing is
+                // kept by it, and this window is left as it is.
+                if let Err(e) = std::process::Command::new("/proc/self/exe").arg("--private").stdin(std::process::Stdio::null()).spawn() {
+                    eprintln!("moo-browser: cannot open a private window: {}", e);
+                }
+            }
             Act::Qr => {
                 let url = self.seen().url.borrow().clone();
                 self.code = qr::encode(&url);
@@ -1643,6 +1653,7 @@ impl Browser {
         if ctrl && !alt {
             match p.code {
                 20 if shift => self.reopen(),
+                49 if shift => self.act(Act::PrivateWindow),
                 20 => self.new_tab(),
                 17 => self.close(self.active),
                 15 => self.switch(logic::cycle(self.active, self.tabs.len(), shift)),
