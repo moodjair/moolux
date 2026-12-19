@@ -293,6 +293,13 @@ echo "[build] Packing $OUTPUT..."
     fi
     squeeze() { if [ "${INITRAMFS_COMP:-zstd}" = zstd ] && command -v zstd >/dev/null 2>&1; then zstd -T0 -19 -q; else gzip -9 -n; fi; }
     pack() { LC_ALL=C sort -z | cpio --null -o --format=newc -R 0:0 $reproducible 2>/dev/null; }
+    # The base is always packed the same way, with one fixed time (not the build's, not
+    # SOURCE_DATE_EPOCH) and no inode numbers: the same modules and firmware then give the
+    # same bytes in every build, which is what a delta update (make-bundle.sh DELTA=1)
+    # checks the running slot against. Without this every build had another base and the
+    # delta was never taken.
+    BASE_TIME=1767225600 # 2026-01-01 00:00 UTC
+    pack_base() { LC_ALL=C sort -z | cpio --null -o --format=newc -R 0:0 --reproducible 2>/dev/null; }
     rm -f "$OUTPUT.user" "$OUTPUT.layers"
     if [ -d lib/modules ] && [ -n "$(ls lib/modules 2>/dev/null)" ]; then
         # Two layers, one after the other (the kernel unpacks concatenated archives): first the
@@ -300,7 +307,8 @@ echo "[build] Packing $OUTPUT..."
         # An update that leaves the kernel alone can then carry only the first (make-bundle.sh
         # DELTA=1), about a tenth of the size.
         find . \( -path './lib/modules/*' -o -path './lib/firmware/*' \) -prune -o -print0 | pack | squeeze > "$OUTPUT.user"
-        find ./lib/modules ./lib/firmware -mindepth 1 -print0 2>/dev/null | pack | squeeze > "$OUTPUT.base"
+        find ./lib/modules ./lib/firmware -mindepth 1 -exec touch -h -d "@$BASE_TIME" {} + 2>/dev/null
+        find ./lib/modules ./lib/firmware -mindepth 1 -print0 2>/dev/null | pack_base | squeeze > "$OUTPUT.base"
         cat "$OUTPUT.user" "$OUTPUT.base" > "$OUTPUT"
         printf 'base_size=%s\nbase_sha256=%s\n' "$(wc -c < "$OUTPUT.base" | tr -d ' ')" "$(sha256sum "$OUTPUT.base" | cut -d' ' -f1)" > "$OUTPUT.layers"
         rm -f "$OUTPUT.base"

@@ -491,9 +491,24 @@ fn unpack_archive(id: &str, url: &str, sha256: &str) -> Result<(), String> {
     crate::addons::check_sum(&file, sha256)?;
     let _ = fs::remove_dir_all(format!("{}{}", MERGED, folder));
     fs::create_dir_all(format!("{}{}", MERGED, folder)).map_err(|e| format!("{}: {}", folder, e))?;
-    let unpacked = inside(&["/usr/bin/tar", "-xzf", &inner, "-C", &folder, "--strip-components=1", "--no-same-owner"]);
+    // Most archives hold one folder (zed.app/, Obsidian-1.x/), a few the program itself
+    // (Rusty Teams: just `teams`); the folder is dropped only when there is one.
+    let unpacked = inside(&["/usr/bin/tar", "-tzf", &inner]).and_then(|listing| {
+        let strip = format!("--strip-components={}", strip_depth(&listing));
+        inside(&["/usr/bin/tar", "-xzf", &inner, "-C", &folder, &strip, "--no-same-owner"])
+    });
     let _ = fs::remove_file(&file);
     unpacked.map(|_| ())
+}
+
+/// 1 when every entry of a `tar -t` listing is inside one top folder, else 0.
+fn strip_depth(listing: &str) -> u8 {
+    let names: Vec<&str> = listing.lines().map(|l| l.trim_start_matches("./")).filter(|l| !l.is_empty()).collect();
+    let Some(top) = names.first().map(|n| n.split('/').next().unwrap_or(n)) else {
+        return 0;
+    };
+    let one_folder = names.iter().all(|n| n.split('/').next() == Some(top)) && names.iter().any(|n| n.len() > top.len() + 1 && n.starts_with(&format!("{}/", top)));
+    u8::from(one_folder)
 }
 
 /// The installed and the newest version from `apt-cache policy`.
@@ -1068,6 +1083,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_archive_loses_its_top_folder_only_when_it_has_one() {
+        // zed, obsidian, antigravity: one folder around everything.
+        assert_eq!(strip_depth("zed.app/\nzed.app/bin/zed\nzed.app/lib/libx.so\n"), 1);
+        assert_eq!(strip_depth("./Antigravity/\n./Antigravity/antigravity\n"), 1);
+        // Rusty Teams: the program alone at the top.
+        assert_eq!(strip_depth("teams\n"), 0);
+        // Several things at the top, or a single folder that is the only entry.
+        assert_eq!(strip_depth("bin/a\nlib/b\n"), 0);
+        assert_eq!(strip_depth("teams\nREADME\n"), 0);
+        assert_eq!(strip_depth("onlydir/\n"), 0);
+        assert_eq!(strip_depth(""), 0);
+    }
 
     #[test]
     fn only_the_launchers_own_entry_is_left_out_of_the_menu() {

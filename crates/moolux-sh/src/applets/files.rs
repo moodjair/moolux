@@ -585,21 +585,43 @@ fn chmod(args: &[String]) -> Res {
     Ok(rc)
 }
 
+/// `USER[:GROUP]` as chown takes it: names (from passwd/group lines split on ':') or
+/// numbers; `USER:` is the user's own login group, `:GROUP` changes only the group.
+fn owner_spec(spec: &str, users: &[Vec<String>], groups: &[Vec<String>]) -> Result<(Option<u32>, Option<u32>), String> {
+    let id_in = |entries: &[Vec<String>], name: &str| -> Option<u32> {
+        name.parse().ok().or_else(|| entries.iter().find(|f| f.len() > 2 && f[0] == name).and_then(|f| f[2].parse().ok())).or((name == "root").then_some(0))
+    };
+    let (u, g) = match spec.split_once(':') {
+        Some((u, g)) => (u, Some(g)),
+        None => (spec, None),
+    };
+    let uid = match u {
+        "" => None,
+        name => Some(id_in(users, name).ok_or_else(|| format!("invalid user: '{}'", name))?),
+    };
+    let gid = match g {
+        None => None,
+        // `USER:`: the group the account logs in with.
+        Some("") if !u.is_empty() => {
+            let login = users.iter().find(|f| f.len() > 3 && (f[0] == u || f[2] == u)).and_then(|f| f[3].parse().ok());
+            Some(login.or(uid.filter(|&n| n == 0)).ok_or_else(|| format!("invalid user: '{}'", u))?)
+        }
+        Some("") => None,
+        Some(name) => Some(id_in(groups, name).ok_or_else(|| format!("invalid group: '{}'", name))?),
+    };
+    if uid.is_none() && gid.is_none() {
+        return Err(format!("invalid owner: '{}'", spec));
+    }
+    Ok((uid, gid))
+}
+
 fn chown(args: &[String]) -> Res {
     let recursive = args.first().is_some_and(|a| a == "-R");
     let args = &args[recursive as usize..];
     let Some((spec, files)) = args.split_first().filter(|(_, f)| !f.is_empty()) else {
-        return Err("usage: chown [-R] UID[:GID] FILE...".into());
+        return Err("usage: chown [-R] USER[:GROUP] FILE...".into());
     };
-    let id = |s: &str| -> Result<Option<u32>, String> {
-        match s {
-            "" => Ok(None),
-            "root" => Ok(Some(0)),
-            n => n.parse().map(Some).map_err(|_| format!("invalid user: '{}'", n)),
-        }
-    };
-    let (u, g) = spec.split_once(':').unwrap_or((spec, ""));
-    let (uid, gid) = (id(u)?, id(g)?);
+    let (uid, gid) = owner_spec(spec, &super::sysutils::passwd_entries(), &super::sysutils::group_entries())?;
     let mut rc = 0;
     for file in files {
         let res = walk(Path::new(file), recursive, &mut |p, _| {
@@ -939,5 +961,32 @@ mod tests {
         assert_eq!(apply_mode("go-r,u=rwx", 0o644, false).unwrap(), 0o700);
         assert_eq!(apply_mode("a+X", 0o644, false).unwrap(), 0o644);
         assert!(apply_mode("zz", 0, false).is_err());
+    }
+}
+
+#[cfg(test)]
+mod chown_tests {
+    use super::owner_spec;
+
+    fn lines(text: &str) -> Vec<Vec<String>> {
+        text.lines().map(|l| l.split(':').map(String::from).collect()).collect()
+    }
+
+    #[test]
+    fn chown_takes_names_numbers_and_the_login_group() {
+        let users = lines("root:x:0:0::/root:/bin/sh\nmoodjair:x:1000:1000::/data/home/moodjair:/bin/sh\ntester:x:1001:1001::/data/home/tester:/bin/sh");
+        let groups = lines("root:x:0:\nmoodjair:x:1000:\nwheel:x:10:moodjair");
+        let spec = |s: &str| owner_spec(s, &users, &groups);
+        assert_eq!(spec("moodjair"), Ok((Some(1000), None)));
+        assert_eq!(spec("tester:moodjair"), Ok((Some(1001), Some(1000))));
+        assert_eq!(spec("1001:1001"), Ok((Some(1001), Some(1001))));
+        assert_eq!(spec("root:root"), Ok((Some(0), Some(0))));
+        // The login group, even when it has no line in /etc/group (adduser's accounts).
+        assert_eq!(spec("tester:"), Ok((Some(1001), Some(1001))));
+        assert_eq!(spec(":wheel"), Ok((None, Some(10))));
+        assert_eq!(spec("nobody-here"), Err("invalid user: 'nobody-here'".into()));
+        assert_eq!(spec("tester:nogroup"), Err("invalid group: 'nogroup'".into()));
+        assert!(spec(":").is_err());
+        assert!(spec("").is_err());
     }
 }

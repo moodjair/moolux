@@ -10,8 +10,34 @@ pub fn am_root() -> bool {
 }
 
 pub fn me() -> String {
+    // SAFETY: plain getter.
     let uid = unsafe { libc::getuid() };
-    moolux_users::all().into_iter().find(|u| u.uid == uid).map_or_else(|| "root".into(), |u| u.name)
+    name_of(uid, &moolux_users::all())
+}
+
+/// The name for a uid. One without an account line is never taken for root: the guest
+/// has none, and an unknown uid is shown as its number.
+fn name_of(uid: u32, users: &[moolux_users::User]) -> String {
+    match users.iter().find(|u| u.uid == uid) {
+        Some(u) => u.name.clone(),
+        None if uid == 0 => "root".into(),
+        None if uid == crate::session::GUEST_UID => "guest".into(),
+        None => uid.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::name_of;
+
+    #[test]
+    fn a_uid_without_an_account_is_not_called_root() {
+        let users = vec![moolux_users::User { name: "moodjair".into(), uid: 1000, gid: 1000, home: "/data/home/moodjair".into() }];
+        assert_eq!(name_of(1000, &users), "moodjair");
+        assert_eq!(name_of(0, &users), "root");
+        assert_eq!(name_of(crate::session::GUEST_UID, &users), "guest");
+        assert_eq!(name_of(4242, &users), "4242");
+    }
 }
 
 /// Run a command with `input` on its standard input; its last words on success or failure.

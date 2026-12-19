@@ -148,6 +148,14 @@ impl Drop for Console {
 
 fn main() {
     moolux_health::crash::record_panics("desk");
+    // Before any thread: libc's local time (theme and night light schedule, file times)
+    // follows TZ, and the zone is a name in /etc/TZ that libc does not read.
+    if std::env::var_os("TZ").is_none() {
+        if let Some(rule) = panel::zone_rule() {
+            // SAFETY: no other thread exists yet.
+            unsafe { std::env::set_var("TZ", rule) };
+        }
+    }
     if let Err(e) = run() {
         eprintln!("desk: {}", e);
         std::process::exit(1);

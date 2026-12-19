@@ -48,12 +48,63 @@ pub fn next_month(year: i32, month: u32, step: i32) -> (i32, u32) {
 }
 
 /// Today in local time: year, month, day.
+///
+/// From `/bin/date`, as the panel's time is: the zone is a name in /etc/TZ (WIB, ...)
+/// that only the shell's applets turn into a rule, and libc's localtime, which does not
+/// read that file, gave the day in UTC (the day before, from midnight to 07:00 in WIB).
+/// Asked again at most every 30 seconds, since the panel paints it every frame.
 pub fn today() -> (i32, u32, u32) {
-    // SAFETY: time and localtime_r only fill what they are given.
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static KNOWN: Mutex<Option<(Instant, (i32, u32, u32))>> = Mutex::new(None);
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((when, day)) = *known {
+        if when.elapsed() < Duration::from_secs(30) {
+            return day;
+        }
+    }
+    let said = std::process::Command::new("/bin/date").arg("+%Y-%m-%d").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let day = said.as_deref().and_then(parse_day).unwrap_or_else(utc_today);
+    *known = Some((Instant::now(), day));
+    day
+}
+
+/// The POSIX TZ rule for the zone in /etc/TZ: a rule as it is (`WIB-7`), a name through
+/// the shell's own list (`timezone list`: `WIB  WIB-7`). None for UTC or no zone.
+pub fn zone_rule() -> Option<String> {
+    let name = std::fs::read_to_string("/etc/TZ").ok()?;
+    let list = std::process::Command::new("/bin/timezone").arg("list").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    rule_for(&name, &list)
+}
+
+fn rule_for(name: &str, list: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() || name.eq_ignore_ascii_case("UTC") {
+        return None;
+    }
+    if name.chars().any(|c| c.is_ascii_digit()) {
+        return Some(name.to_string());
+    }
+    list.lines().find_map(|l| {
+        let mut words = l.split_whitespace();
+        (words.next()?.eq_ignore_ascii_case(name)).then(|| words.next().map(String::from))?
+    })
+}
+
+/// `2026-12-20` as `date +%Y-%m-%d` prints it.
+fn parse_day(text: &str) -> Option<(i32, u32, u32)> {
+    let mut parts = text.trim().split('-');
+    let (y, m, d) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    (parts.next().is_none() && (1..=12).contains(&m) && (1..=31).contains(&d)).then_some((y, m, d))
+}
+
+/// Without /bin/date (tests on the build machine): the day in UTC.
+fn utc_today() -> (i32, u32, u32) {
+    // SAFETY: time and gmtime_r only fill what they are given.
     unsafe {
         let t = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&t, &mut tm).is_null() {
+        if libc::gmtime_r(&t, &mut tm).is_null() {
             return (1970, 1, 1);
         }
         (tm.tm_year + 1900, tm.tm_mon as u32 + 1, tm.tm_mday as u32)
@@ -481,6 +532,27 @@ pub fn link() -> (Link, Option<i32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_zone_in_etc_tz_becomes_a_rule_for_libc() {
+        let list = "UTC                    UTC0\nAsia/Jakarta           WIB-7\nWIB                    WIB-7\nEurope/Berlin          CET-1CEST,M3.5.0,M10.5.0/3\n";
+        assert_eq!(rule_for("WIB\n", list), Some("WIB-7".into()));
+        assert_eq!(rule_for("asia/jakarta", list), Some("WIB-7".into()));
+        assert_eq!(rule_for("Europe/Berlin", list), Some("CET-1CEST,M3.5.0,M10.5.0/3".into()));
+        assert_eq!(rule_for("WITA-8", list), Some("WITA-8".into()));
+        assert_eq!(rule_for("UTC", list), None);
+        assert_eq!(rule_for("", list), None);
+        assert_eq!(rule_for("Mars/Base", list), None);
+    }
+
+    #[test]
+    fn the_day_is_read_as_date_prints_it() {
+        assert_eq!(parse_day("2026-12-20\n"), Some((2026, 12, 20)));
+        assert_eq!(parse_day("2027-01-01"), Some((2027, 1, 1)));
+        for bad in ["", "20/12/2026", "2026-13-01", "2026-12-00", "2026-12-20-1", "date: bad"] {
+            assert_eq!(parse_day(bad), None, "{}", bad);
+        }
+    }
 
     #[test]
     fn bluetooth_status() {
