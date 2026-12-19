@@ -6,12 +6,23 @@ BUILD_DIR="$ROOT_DIR/build"
 ROOTFS_DIR="$BUILD_DIR/rootfs"
 TARGET="x86_64-unknown-linux-musl"
 BIN_DIR="$ROOT_DIR/target/$TARGET/release"
-# For real hardware: MODULES_DIR=build/lts/modules OUTPUT=build/lts/initramfs.cpio.gz
-OUTPUT="${OUTPUT:-$BUILD_DIR/initramfs.cpio.gz}"
-MODULES_DIR="${MODULES_DIR:-$BUILD_DIR/modules}"
 # EDITION=cli (default) is the text-only system; EDITION=gui adds the desktop.
 EDITION="${EDITION:-cli}"
 case "$EDITION" in cli | gui) ;; *) echo "EDITION must be cli or gui" >&2; exit 1 ;; esac
+# For real hardware: KERNEL_FLAVOR=lts, the same switch make-bundle.sh takes. It picks the
+# lts modules and the image make-bundle.sh packs (build/lts/initramfs[-gui].cpio.gz);
+# before, only MODULES_DIR and OUTPUT did, and a bundle could carry an old image.
+case "${KERNEL_FLAVOR:-virt}" in
+    lts)
+        [ "$EDITION" = gui ] && LTS_IMAGE=initramfs-gui.cpio.gz || LTS_IMAGE=initramfs.cpio.gz
+        OUTPUT="${OUTPUT:-$BUILD_DIR/lts/$LTS_IMAGE}"
+        MODULES_DIR="${MODULES_DIR:-$BUILD_DIR/lts/modules}"
+        ;;
+    virt) ;;
+    *) echo "KERNEL_FLAVOR must be virt or lts" >&2; exit 1 ;;
+esac
+OUTPUT="${OUTPUT:-$BUILD_DIR/initramfs.cpio.gz}"
+MODULES_DIR="${MODULES_DIR:-$BUILD_DIR/modules}"
 
 if ! command -v cargo >/dev/null 2>&1; then
     if [ -f "$HOME/.cargo/env" ]; then

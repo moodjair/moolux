@@ -16,6 +16,11 @@ impl State {
             self.backdrop.draw(c, chosen, self.session.as_ref());
         }
         if self.greeting() {
+            // The picture blurred and darkened under the login card: the wallpaper's own
+            // logo sat right behind the clock and the card and stuck out around them.
+            if cover.is_none() {
+                self.backdrop.glass(c, ui::Rect { x: 0, y: 0, w, h: self.screen.1 }, 0, 0x0b0f0c, 120);
+            }
             // With the on-screen keyboard up, the login screen fits into what is left above it.
             let free = self.osk_free().1;
             self.greeter.draw(&mut Canvas { px: &mut c.px[..(w * free) as usize], w, h: free }, &self.clock, self.locked & 2 != 0);
@@ -134,7 +139,7 @@ impl State {
                     c.round(x, bar + 4, task - 6, PANEL_H - 8, 4, 0x3a3a3a);
                 }
                 if task >= 60 {
-                    ui::icon(c, shell::window_icon(&win.title), x + 6, bar + (PANEL_H - 22) / 2, 22);
+                    ui::icon(c, self.icon_of(i), x + 6, bar + (PANEL_H - 22) / 2, 22);
                 }
                 let left = if task >= 60 { 32 } else { 8 };
                 let title = ui::clip(&win.title, ((task - left - 12) / glyph_w()).max(0) as usize);

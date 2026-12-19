@@ -40,13 +40,18 @@ fn dress(home: &str, dark: bool) -> std::io::Result<()> {
     fs::write(format!("{}/gtk.css", gtk), "dialog button.suggested-action, dialog button:default { background-image: none; background-color: #3b7d4f; color: #ffffff; }\n")?;
     fs::create_dir_all("/profile/glib-2.0/settings")?;
     let keep = "/profile/glib-2.0/settings/keyfile";
-    let text = fs::read_to_string(keep).unwrap_or_else(|_| "[org/gtk/settings/file-chooser]\nwindow-size=(720, 480)\n".into());
+    let text = fs::read_to_string(keep).unwrap_or_else(|_| FIRST_CHOOSER.into());
     fs::write(keep, with_theme(&text, theme))?;
     match std::os::unix::fs::symlink("/profile/glib-2.0", format!("{}/.config/glib-2.0", home)) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e),
         _ => Ok(()),
     }
 }
+
+/// The Open and Save dialogs' first size. GTK 3 takes the kept size only together with a
+/// kept place (`window-position` not negative), so both are given; without the place the
+/// dialog opened at its own large size and kept that.
+const FIRST_CHOOSER: &str = "[org/gtk/settings/file-chooser]\nwindow-size=(720, 480)\nwindow-position=(0, 0)\n";
 
 /// The kept settings with the theme of the interface set to `theme`.
 fn with_theme(keyfile: &str, theme: &str) -> String {
@@ -500,7 +505,7 @@ mod downloads_tests {
 
 #[cfg(test)]
 mod home_tests {
-    use super::{inside_home, with_theme};
+    use super::{inside_home, with_theme, FIRST_CHOOSER};
 
     #[test]
     fn a_user_sees_their_own_home_and_the_dialogs_keep_their_size() {
@@ -510,6 +515,7 @@ mod home_tests {
         for odd in ["/root", "/home/", "/home/a/b", "/home/..", "/data/home/", "/data/home/a/b", "/data/home/..", ""] {
             assert_eq!(inside_home(1000, odd), "/home/user", "{}", odd);
         }
+        assert!(FIRST_CHOOSER.contains("window-size=(720, 480)") && FIRST_CHOOSER.contains("window-position=(0, 0)"));
         let new = with_theme("[org/gtk/settings/file-chooser]\nwindow-size=(720, 480)\n", "Adwaita");
         assert_eq!(new, "[org/gtk/settings/file-chooser]\nwindow-size=(720, 480)\n[org/gnome/desktop/interface]\ngtk-theme='Adwaita'\n");
         // A second start changes the theme only.

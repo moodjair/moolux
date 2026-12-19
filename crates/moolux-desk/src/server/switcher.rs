@@ -6,7 +6,7 @@
 use wayland_server::protocol::wl_surface;
 use wayland_server::Resource;
 
-use super::{shell, State, MIN_H};
+use super::{State, MIN_H};
 use crate::canvas::{glyph_w, Canvas};
 use crate::ui;
 
@@ -135,14 +135,15 @@ impl State {
         c.round(x - 1, y - 1, w + 2, h + 2, 11, ui::BORDER);
         c.round(x, y, w, h, 10, 0x2f2f2f);
         for (k, surface) in s.windows.iter().enumerate() {
-            let Some(window) = self.windows.iter().find(|w| &w.surface == surface).filter(|w| w.surface.is_alive()) else { continue };
+            let Some(at) = self.windows.iter().position(|w| &w.surface == surface).filter(|&i| self.windows[i].surface.is_alive()) else { continue };
+            let window = &self.windows[at];
             let left = x + 8 + k as i32 * cell;
             if k == s.chosen {
                 c.round(left, y + 8, cell, CELL_H, 8, ui::ACCENT);
                 c.round(left + 2, y + 10, cell - 4, CELL_H - 4, 7, 0x3d4a35);
             }
             let size = 44.min(cell - 6);
-            ui::icon(c, shell::window_icon(&window.title), left + (cell - size) / 2, y + 22, size);
+            ui::icon(c, self.icon_of(at), left + (cell - size) / 2, y + 22, size);
             let room = ((cell - 10) / glyph_w()).max(0) as usize;
             let title = ui::clip(&window.title, room);
             let tx = left + (cell - crate::canvas::text_width(&title)) / 2;

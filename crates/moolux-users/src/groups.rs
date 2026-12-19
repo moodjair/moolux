@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::{lookup, read_or_empty, replace, valid_name, Files, User};
 
-const GROUP: &str = "/etc/group";
+pub(crate) const GROUP: &str = "/etc/group";
 /// Groups of the system itself: not made, not removed here.
 const PROTECTED: [u32; 3] = [0, 29, 65534];
 
@@ -70,6 +70,43 @@ fn next_gid(groups: &[Group], taken: &[u32]) -> Result<u32, String> {
         gid if gid < 65000 => Ok(gid),
         _ => Err("no group ids left".into()),
     }
+}
+
+/// `text` with an account's own group (named as the account, gid = its gid), unless a
+/// group of that name or number is there already.
+pub fn with_own(text: &str, name: &str, gid: u32) -> String {
+    let mut groups = parse(text);
+    if PROTECTED.contains(&gid) || groups.iter().any(|g| g.name == name || g.gid == gid) {
+        return text.to_string();
+    }
+    groups.push(Group { name: name.into(), gid, members: Vec::new() });
+    render(&groups)
+}
+
+/// `text` without a removed account's own group (only that name with that number).
+pub fn without_own(text: &str, name: &str, gid: u32) -> String {
+    let mut groups = parse(text);
+    let before = groups.len();
+    groups.retain(|g| !(g.name == name && g.gid == gid && !PROTECTED.contains(&gid)));
+    if groups.len() == before {
+        return text.to_string();
+    }
+    render(&groups)
+}
+
+/// Accounts made before their own group was written get it now (done by `desk --boot`, as root).
+pub fn complete() -> Result<(), String> {
+    let files = Files::system();
+    let _lock = files.lock()?;
+    let text = read_or_empty(group_path())?;
+    let mut out = text.clone();
+    for u in super::all().iter().filter(|u| u.uid >= 1000) {
+        out = with_own(&out, &u.name, u.gid);
+    }
+    if out != text {
+        save(&out)?;
+    }
+    Ok(())
 }
 
 /// `text` with a new group; `taken` are the group numbers the accounts use already.
@@ -176,6 +213,20 @@ mod tests {
     use super::*;
 
     const BASE: &str = "root:x:0:\naudio:x:29:\nnobody:x:65534:\n";
+
+    #[test]
+    fn an_accounts_own_group_is_added_once_and_removed_by_name_and_number() {
+        let text = with_own(BASE, "budi", 1001);
+        assert_eq!(text, format!("{}budi:x:1001:\n", BASE));
+        assert_eq!(with_own(&text, "budi", 1001), text);
+        // A name or a number in use is left alone; so are the system's numbers.
+        assert_eq!(with_own(&text, "other", 1001), text);
+        assert_eq!(with_own(&text, "budi", 1002), text);
+        assert_eq!(with_own(BASE, "x", 29), BASE);
+        assert_eq!(without_own(&text, "budi", 1001), BASE);
+        assert_eq!(without_own(&text, "budi", 1005), text);
+        assert_eq!(without_own(BASE, "audio", 29), BASE);
+    }
 
     #[test]
     fn groups_are_read_and_written_back() {

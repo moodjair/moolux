@@ -161,6 +161,10 @@ struct Window {
     fixed: bool,
     /// The workspace it is on.
     desk: usize,
+    /// The window it belongs to (a dialog's main window), and the program's own name for
+    /// itself: both tell the taskbar its icon when the title does not.
+    parent: Option<xdg_toplevel::XdgToplevel>,
+    app_id: String,
 }
 
 /// A window being resized: by which edges, from where the pointer started, the window's
@@ -906,6 +910,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
     let _ = std::fs::write("/run/desk/modes", output.sizes().join("\n"));
     let mut media_looked = Instant::now();
     let mut asked = Instant::now();
+    let mut zone_seen = None;
     let mut scanned = Instant::now();
     let mut warnings = crate::warnings::Warnings::default();
     state.clock = clock();
@@ -1060,6 +1065,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         }
         if asked.elapsed().as_secs() >= 5 {
             asked = Instant::now();
+            panel::follow_zone(&mut zone_seen);
             let now = clock();
             // Also picks up a new background.
             state.dirty = true;

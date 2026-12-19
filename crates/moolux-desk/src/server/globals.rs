@@ -240,7 +240,7 @@ impl Dispatch<xdg_surface::XdgSurface, wl_surface::WlSurface> for State {
                 // Size 0x0: the client chooses its own.
                 toplevel.configure(0, 0, Vec::new());
                 xdg.configure(state.serial());
-                state.windows.push(Window { toplevel, xdg: xdg.clone(), surface: surface.clone(), title: "Window".into(), x: 60 + step * 32, y: 60 + step * 28, minimized: false, restore: None, full: None, fixed: false, desk: state.ext.desks.current });
+                state.windows.push(Window { toplevel, xdg: xdg.clone(), surface: surface.clone(), title: "Window".into(), x: 60 + step * 32, y: 60 + step * 28, minimized: false, restore: None, full: None, fixed: false, desk: state.ext.desks.current, parent: None, app_id: String::new() });
             }
             xdg_surface::Request::GetPopup { id, parent, positioner } => {
                 state.get_popup(xdg, surface, id, parent, &positioner, init);
@@ -260,6 +260,18 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
                 if let Some(w) = state.windows.iter_mut().find(|w| &w.toplevel == toplevel) {
                     let environ = client.get_credentials(dh).ok().and_then(|c| std::fs::read(format!("/proc/{}/environ", c.pid)).ok()).unwrap_or_default();
                     w.title = x11_title(title, &environ);
+                    state.dirty = true;
+                }
+            }
+            xdg_toplevel::Request::SetParent { parent } => {
+                if let Some(w) = state.windows.iter_mut().find(|w| &w.toplevel == toplevel) {
+                    w.parent = parent.filter(|p| p != toplevel);
+                    state.dirty = true;
+                }
+            }
+            xdg_toplevel::Request::SetAppId { app_id } => {
+                if let Some(w) = state.windows.iter_mut().find(|w| &w.toplevel == toplevel) {
+                    w.app_id = app_id.chars().take(100).collect();
                     state.dirty = true;
                 }
             }

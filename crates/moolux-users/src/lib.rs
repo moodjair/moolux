@@ -29,6 +29,8 @@ struct Files {
     homes: PathBuf,
     last_uid: PathBuf,
     lock: PathBuf,
+    /// `/etc/group`: each account's own group (gid = uid) is written there too.
+    group: PathBuf,
     password: Box<dyn Fn(&str) -> PathBuf>,
     /// Where the homes will be once this system runs, when that differs from `homes`
     /// (an account made for a system that is not running, such as a fresh install).
@@ -37,7 +39,7 @@ struct Files {
 
 impl Files {
     fn system() -> Files {
-        Files { passwd: PASSWD.into(), admins: ADMINS.into(), homes: HOMES.into(), last_uid: LAST_UID.into(), lock: LOCK.into(), password: Box::new(|n| password_path(n).into()), shown: None }
+        Files { passwd: PASSWD.into(), admins: ADMINS.into(), homes: HOMES.into(), last_uid: LAST_UID.into(), lock: LOCK.into(), group: groups::GROUP.into(), password: Box::new(|n| password_path(n).into()), shown: None }
     }
 
     /// Released when the returned file is dropped.
@@ -266,6 +268,12 @@ fn add_in(files: &Files, name: &str, own: impl Fn(&Path, u32) -> io::Result<()>)
     fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).map_err(fail)?;
     users.push(user.clone());
     write_public(&files.passwd, &passwd_text(&users))?;
+    // Its own group, so that `id`, `ls -l` and `chown NAME:NAME` know the name.
+    // Only into a file that is there: a new one would lack root's and the system's groups.
+    if files.group.is_file() {
+        let group = read_or_empty(&files.group)?;
+        write_public(&files.group, &groups::with_own(&group, &user.name, user.gid))?;
+    }
     Ok(user)
 }
 
@@ -284,6 +292,7 @@ fn provision_files(etc: &Path, data: &Path) -> Files {
         homes: data.join("home"),
         last_uid: etc.join("uid.last"),
         lock: etc.join(".accounts.lock"),
+        group: etc.join("group"),
         password: Box::new(move |n| ssh.join(format!("password.{}", n))),
         shown: Some(PathBuf::from(HOMES)),
     }
@@ -328,6 +337,10 @@ fn remove_in(files: &Files, name: &str, purge: bool) -> Result<(), String> {
         _ => {}
     }
     write_public(&files.passwd, &passwd_text(&users))?;
+    if files.group.is_file() {
+        let group = read_or_empty(&files.group)?;
+        write_public(&files.group, &groups::without_own(&group, &gone.name, gone.gid))?;
+    }
     // Only a directory directly inside the home directory is ever deleted.
     let home = Path::new(&gone.home);
     if purge && home.parent() == Some(&files.homes) && home.file_name().is_some() {
@@ -512,6 +525,7 @@ mod tests {
             homes: dir.join("home"),
             last_uid: dir.join("uid.last"),
             lock: dir.join("lock"),
+            group: dir.join("group"),
             password: Box::new(move |n| base.join(format!("password.{}", n))),
             shown: None,
         };
@@ -551,6 +565,30 @@ mod tests {
         remove_in(&files, "ana", true).unwrap();
         assert!(!Path::new(&again.home).exists());
         assert!(add_in(&files, "ana", own).unwrap().uid > again.uid);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_account_gets_its_own_group_line_and_loses_it_when_removed() {
+        let (dir, files) = scratch("owngroup");
+        let own = |_: &Path, _| Ok(());
+        // No group file: none is made (it would lack the system's groups).
+        let ana = add_in(&files, "ana", own).unwrap();
+        assert!(!files.group.exists());
+        remove_in(&files, "ana", false).unwrap();
+
+        fs::write(&files.group, "root:x:0:
+audio:x:29:ana
+nobody:x:65534:
+").unwrap();
+        let budi = add_in(&files, "budi", own).unwrap();
+        let text = fs::read_to_string(&files.group).unwrap();
+        assert!(text.contains(&format!("budi:x:{}:\n", budi.gid)), "{}", text);
+        assert!(text.starts_with("root:x:0:\naudio:x:29:ana\n"));
+        assert_eq!(mode(&files.group), 0o644);
+        remove_in(&files, "budi", false).unwrap();
+        assert_eq!(fs::read_to_string(&files.group).unwrap(), "root:x:0:\naudio:x:29:ana\nnobody:x:65534:\n");
+        assert!(ana.uid < budi.uid);
         fs::remove_dir_all(&dir).unwrap();
     }
 

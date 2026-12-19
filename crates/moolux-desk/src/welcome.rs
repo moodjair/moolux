@@ -123,14 +123,17 @@ impl Welcome {
             }
             _ => {
                 text(&mut out, 16, &self.t("start.ask"), ui::TEXT);
-                choice(&mut out, 0, 16, 52, 280, self.t("start.try"), Do::Try, true);
-                text(&mut out, 84, &self.t("start.try.hint"), ui::DIM);
+                // An installed system has nothing to try or install: it is simply begun.
+                let (first, hint) = if self.live { ("start.try", "start.try.hint") } else { ("start.done", "start.done.hint") };
+                choice(&mut out, 0, 16, 52, 280, self.t(first), Do::Try, true);
+                text(&mut out, 84, &self.t(hint), ui::DIM);
                 if self.live {
                     choice(&mut out, 1, 16, 124, 280, self.t("start.install"), Do::Install, false);
                     text(&mut out, 156, &self.t("start.install.hint"), ui::DIM);
                 }
-                choice(&mut out, 2, 16, 196, 280, self.t("start.browser"), Do::Browser, false);
-                text(&mut out, 228, &self.t("start.browser.hint"), ui::DIM);
+                let y = if self.live { 196 } else { 124 };
+                choice(&mut out, 2, 16, y, 280, self.t("start.browser"), Do::Browser, false);
+                text(&mut out, y + 32, &self.t("start.browser.hint"), ui::DIM);
             }
         }
         if self.page > 0 {
@@ -279,7 +282,13 @@ mod tests {
         // Only a live system offers to install.
         w.page = 4;
         assert!(w.widgets().iter().any(|(_, x)| matches!(x, Widget::Button(_, Do::Install, _))));
+        assert!(w.widgets().iter().any(|(_, x)| matches!(x, Widget::Button(t, Do::Try, _) if t == "Try MooLux")));
         w.live = false;
-        assert!(!w.widgets().iter().any(|(_, x)| matches!(x, Widget::Button(_, Do::Install, _))));
+        let shown = w.widgets();
+        assert!(!shown.iter().any(|(_, x)| matches!(x, Widget::Button(_, Do::Install, _))));
+        // Installed: no "Try" and no gap where Install was.
+        assert!(shown.iter().any(|(_, x)| matches!(x, Widget::Button(t, Do::Try, _) if t == "Start using MooLux")));
+        assert!(!shown.iter().any(|(_, x)| matches!(x, Widget::Text(t, _) if t.contains("disks"))));
+        assert!(shown.iter().any(|(r, x)| matches!(x, Widget::Button(_, Do::Browser, _)) && r.y < 160 + 52));
     }
 }

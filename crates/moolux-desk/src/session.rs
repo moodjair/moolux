@@ -376,7 +376,12 @@ impl Greeter {
         let (cx, cy) = (b.x + b.w / 2, b.y + 46);
         c.circle(cx, cy, 30, 0x6f8a5a);
         c.circle(cx, cy, 28, ui::ACCENT);
-        c.glyph(cx - glyph_w() / 2, cy - 8, name.chars().next().unwrap_or('?').to_ascii_uppercase(), 0xffffff, true);
+        // At twice the text's size (a 16 px letter was lost in the 60 px disc).
+        let letter = name.chars().next().unwrap_or('?').to_ascii_uppercase();
+        let (lw, lh) = crate::canvas::cell_size(200);
+        if !c.glyph_zoom(cx - lw / 2, cy - lh / 2, letter, 0xffffff, true, 200) {
+            c.glyph(cx - glyph_w() / 2, cy - 8, letter, 0xffffff, true);
+        }
         let heading = if self.lock { format!("{} (locked)", name) } else { "Welcome to MooLux".to_string() };
         c.text(b.x + (b.w - crate::canvas::text_width(&heading)) / 2, b.y + 86, &heading, ui::TEXT);
         let first = self.chosen.saturating_sub(5);

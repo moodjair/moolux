@@ -118,6 +118,12 @@ fn run() -> Result<(), String> {
             let _ = std::fs::write("/proc/self/oom_score_adj", "-800");
             // `--boot` is how init starts the desktop: with the login screen.
             let boot = args.first().is_some_and(|a| a == "--boot");
+            if boot && admin::am_root() {
+                // Accounts made before adduser wrote their own group get it (Q-95).
+                if let Err(e) = moolux_users::groups::complete() {
+                    eprintln!("desk: groups: {}", e);
+                }
+            }
             let console = Console::graphics();
             let result = server::run(if boot { &args[1..] } else { &args }, boot);
             drop(console);

@@ -981,6 +981,9 @@ mod tests {
 
     #[test]
     fn the_oom_score_is_reset_before_the_user_switch() {
+        // Whether 0 may be written here at all: a test run started with a raised score
+        // that was set with privileges (its floor) cannot go below it without root.
+        let floor_allows_zero = fs::write("/proc/self/oom_score_adj", "0").is_ok();
         // Raise our own score, as the harmless stand-in for sshd's protected one.
         fs::write("/proc/self/oom_score_adj", "300").unwrap();
         let mut cmd = Command::new("/bin/sh");
@@ -989,7 +992,13 @@ mod tests {
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
         unsafe { run_as(&mut cmd, uid, gid, "/") }.unwrap();
         let out = cmd.output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("0\n{}\n/\n", uid));
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        if floor_allows_zero {
+            assert_eq!(said, format!("0\n{}\n/\n", uid));
+        } else {
+            eprintln!("oom_score_adj floor above 0 for this run: the reset itself is not checked");
+            assert!(said.ends_with(&format!("\n{}\n/\n", uid)), "{}", said);
+        }
         // An ordinary user cannot become another: the command must not run at all.
         if uid != 0 {
             let mut cmd = Command::new("/bin/true");

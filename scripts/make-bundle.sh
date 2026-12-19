@@ -34,6 +34,18 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 # Written by build-initramfs.sh next to the initramfs: the build the image says it is.
 [ -f "$INITRD.release" ] || { echo "[bundle] $INITRD.release is missing: build the image again" >&2; exit 1; }
+# An image from before the last change is not bundled by mistake: its version must be
+# this one, and no program may be newer than it (STALE_OK=1 to bundle it all the same).
+BUILT="$(sed -n 's/^version=//p' "$INITRD.release")"
+if [ "$BUILT" != "$(cat "$ROOT_DIR/VERSION")" ] && [ "${STALE_OK:-}" != 1 ]; then
+    echo "[bundle] $INITRD is version $BUILT, VERSION says $(cat "$ROOT_DIR/VERSION"): build it again (KERNEL_FLAVOR=$FLAVOR EDITION=$EDITION ./scripts/build-initramfs.sh)" >&2
+    exit 1
+fi
+NEWER="$(find "$ROOT_DIR/target/x86_64-unknown-linux-musl/release" -maxdepth 1 -type f -perm -u+x -newer "$INITRD" 2>/dev/null | head -1)"
+if [ -n "$NEWER" ] && [ "${STALE_OK:-}" != 1 ]; then
+    echo "[bundle] $NEWER is newer than $INITRD: build the image again (KERNEL_FLAVOR=$FLAVOR EDITION=$EDITION ./scripts/build-initramfs.sh)" >&2
+    exit 1
+fi
 if [ "${DELTA:-}" = 1 ]; then
     cp "$INITRD.user" "$STAGE/userspace"
     {

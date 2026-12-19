@@ -53,11 +53,16 @@ pub fn next_month(year: i32, month: u32, step: i32) -> (i32, u32) {
 /// that only the shell's applets turn into a rule, and libc's localtime, which does not
 /// read that file, gave the day in UTC (the day before, from midnight to 07:00 in WIB).
 /// Asked again at most every 30 seconds, since the panel paints it every frame.
+static TODAY: std::sync::Mutex<Option<(std::time::Instant, (i32, u32, u32))>> = std::sync::Mutex::new(None);
+
+/// The zone changed: the day is asked again.
+fn forget_today() {
+    *TODAY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 pub fn today() -> (i32, u32, u32) {
-    use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    static KNOWN: Mutex<Option<(Instant, (i32, u32, u32))>> = Mutex::new(None);
-    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut known = TODAY.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((when, day)) = *known {
         if when.elapsed() < Duration::from_secs(30) {
             return day;
@@ -67,6 +72,37 @@ pub fn today() -> (i32, u32, u32) {
     let day = said.as_deref().and_then(parse_day).unwrap_or_else(utc_today);
     *known = Some((Instant::now(), day));
     day
+}
+
+/// What `follow_zone` does when /etc/TZ changes: the new TZ value, or none for no change.
+/// `seen` is the file as last read (None before the first look, which only remembers it).
+fn zone_change(seen: &mut Option<String>, now: String, rule: impl FnOnce() -> Option<String>) -> Option<String> {
+    match seen {
+        Some(old) if *old != now => {
+            *old = now;
+            // UTC is said outright: without TZ libc would look for /etc/localtime.
+            Some(rule().unwrap_or_else(|| "UTC0".into()))
+        }
+        Some(_) => None,
+        None => {
+            *seen = Some(now);
+            None
+        }
+    }
+}
+
+/// A zone chosen in Settings → Time while the desktop runs: TZ is set again, so that the
+/// theme and night light schedule and every program started from now on follow it at once
+/// (before, only after the desktop was started again). Called on the main loop's thread,
+/// every few seconds.
+pub fn follow_zone(seen: &mut Option<String>) {
+    let now = std::fs::read_to_string("/etc/TZ").unwrap_or_default();
+    if let Some(value) = zone_change(seen, now, zone_rule) {
+        // SAFETY: on the main thread; desk's other threads (picture and sound helpers) do not
+        // read the environment through libc, and Rust's own readers take std's lock.
+        unsafe { std::env::set_var("TZ", value) };
+        forget_today();
+    }
 }
 
 /// The POSIX TZ rule for the zone in /etc/TZ: a rule as it is (`WIB-7`), a name through
@@ -532,6 +568,16 @@ pub fn link() -> (Link, Option<i32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_zone_is_followed_and_the_first_look_changes_nothing() {
+        let mut seen = None;
+        assert_eq!(zone_change(&mut seen, "WIB\n".into(), || panic!("not asked")), None);
+        assert_eq!(zone_change(&mut seen, "WIB\n".into(), || panic!("not asked")), None);
+        assert_eq!(zone_change(&mut seen, "WITA\n".into(), || Some("WITA-8".into())), Some("WITA-8".into()));
+        assert_eq!(zone_change(&mut seen, "UTC\n".into(), || None), Some("UTC0".into()));
+        assert_eq!(seen.as_deref(), Some("UTC\n"));
+    }
 
     #[test]
     fn the_zone_in_etc_tz_becomes_a_rule_for_libc() {

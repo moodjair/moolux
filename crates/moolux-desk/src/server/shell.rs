@@ -60,6 +60,21 @@ pub(super) fn window_icon(title: &str) -> &'static str {
         })
 }
 
+/// The icon for a window given as (title, program name) of it and then of the windows it
+/// belongs to: the first that says more than the plain folder. A "Save File" dialog of
+/// Chrome is Chrome's, not Files'.
+pub(super) fn pick_icon<'a>(chain: impl IntoIterator<Item = (&'a str, &'a str)>) -> &'static str {
+    for (title, app_id) in chain {
+        for said in [title, app_id] {
+            let icon = window_icon(said);
+            if icon != "folder" {
+                return icon;
+            }
+        }
+    }
+    "folder"
+}
+
 /// Where the dock and its items are, for `pinned` programs and `windows` open ones.
 pub(super) fn dock_layout(screen: (i32, i32), windows: usize) -> (Rect, Vec<Rect>) {
     let pinned = PINNED.len();
@@ -73,6 +88,19 @@ pub(super) fn dock_layout(screen: (i32, i32), windows: usize) -> (Rect, Vec<Rect
 }
 
 impl State {
+    /// The icon of window `i` (see `pick_icon`), following at most four parents.
+    pub(super) fn icon_of(&self, i: usize) -> &'static str {
+        let mut chain = vec![i];
+        while chain.len() < 5 {
+            let last = &self.windows[chain[chain.len() - 1]];
+            match last.parent.as_ref().and_then(|p| self.windows.iter().position(|w| &w.toplevel == p)) {
+                Some(p) if !chain.contains(&p) => chain.push(p),
+                _ => break,
+            }
+        }
+        pick_icon(chain.iter().map(|&k| (self.windows[k].title.as_str(), self.windows[k].app_id.as_str())))
+    }
+
     /// The modern layout, in use: the login screen has no bar in either.
     pub(super) fn is_modern(&self) -> bool {
         self.modern && !self.greeting()
@@ -189,7 +217,7 @@ impl State {
             let size = 40.min(r.w - 8).max(8);
             let kind = match item {
                 Item::Pinned(k) => PINNED[k].1,
-                Item::Window(i) => window_icon(&self.windows[i].title),
+                Item::Window(i) => self.icon_of(i),
             };
             ui::icon(c, kind, r.x + (r.w - size) / 2, r.y + (r.h - size) / 2 - 2, size);
             // A dot under each open window, a wider one in the accent colour for the active.
@@ -232,6 +260,16 @@ mod tests {
         }
         // Two lines of text stay inside the panel.
         assert!(2 * crate::canvas::GLYPH_H + 6 <= super::super::PANEL_H);
+    }
+
+    #[test]
+    fn a_dialog_takes_the_icon_of_its_program_or_its_main_window() {
+        // Chrome's Save dialog: titled "Save File", main window "... - Google Chrome".
+        assert_eq!(pick_icon([("Save File", ""), ("drop test - Google Chrome", "google-chrome")]), "chrome");
+        assert_eq!(pick_icon([("Save File", "chromium-browser")]), "chromium");
+        assert_eq!(pick_icon([("Home - Files", "")]), "folder");
+        assert_eq!(pick_icon([("Terminal", "google-chrome")]), "term");
+        assert_eq!(pick_icon(std::iter::empty()), "folder");
     }
 
     #[test]
