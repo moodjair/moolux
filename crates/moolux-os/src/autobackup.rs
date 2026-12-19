@@ -87,8 +87,9 @@ impl Config {
         let value = value.trim();
         match key.trim() {
             "target" => {
-                if value != "usb" && !value.starts_with('/') && Sftp::parse(value).is_none() {
-                    return Err("target is 'usb', the full path of a folder, or sftp://user@host/directory".into());
+                let chunks = value.strip_prefix("chunks:").is_some_and(|p| p.starts_with('/') || p.starts_with("http://") || p.starts_with("https://"));
+                if value != "usb" && !value.starts_with('/') && Sftp::parse(value).is_none() && !chunks {
+                    return Err("target is 'usb', the full path of a folder, sftp://user@host/directory, or chunks:/folder or chunks:https://server/folder/ (a deduplicating store)".into());
                 }
                 if value.contains('\n') {
                     return Err("bad target".into());
@@ -453,6 +454,9 @@ impl Target for SftpTarget {
 
 /// The chosen target, and whether it is on the same disk as what it protects.
 pub fn open_target(ctx: &Ctx, config: &Config) -> Result<(Box<dyn Target>, bool), String> {
+    if chunk_place(config).is_some() {
+        return Err("the target is a chunk store: use `moolux autobackup list|verify|restore` or `moolux backup --list PLACE`".into());
+    }
     if let Some(server) = Sftp::parse(&config.target) {
         // Another machine: never "the same disk".
         return Ok((Box::new(SftpTarget { server, home: ctx.home.clone(), stage: ctx.stage.clone() }), false));
@@ -559,7 +563,32 @@ fn rotate(target: &dyn Target, host: &str, keep: usize) -> usize {
 
 /// Make one backup now: encrypted as it is written, read back and checked, and only then
 /// sent away and the oldest removed.
+/// The chunk store a `chunks:PLACE` target names.
+fn chunk_place(config: &Config) -> Option<&str> {
+    config.target.strip_prefix("chunks:")
+}
+
+/// A backup into a chunk store: only what the store lacks is sent, and what is checked is
+/// the new snapshot read back whole; `keep` snapshots stay.
+fn make_chunks(ctx: &Ctx, config: &Config, place: &str) -> Result<Made, String> {
+    let pass = passphrase(ctx)?;
+    // Whether a folder store shares the disk with the data (a server never does).
+    let same_disk = !place.starts_with("http") && Path::new(place).is_dir() && on_same_disk(Path::new(place), &ctx.sources());
+    if same_disk && !config.same_disk {
+        return Err(format!("{} is on the same disk as the data it protects. Choose another disk or a server, or accept this in Settings > Backup", place));
+    }
+    let store = crate::chunkstore::open(place);
+    let name = format!("{}{}-{}", PREFIX, stamp(now()), hostname());
+    let made = crate::chunkstore::backup_to(&ctx.root, &*store, &pass, &name).map_err(|e| format!("{}: {}", place, e))?;
+    crate::chunkstore::verify_snapshot(&*store, &pass, Some(&name)).map_err(|e| format!("the snapshot written to {} did not read back correctly: {}", place, e))?;
+    let removed = crate::chunkstore::prune(&*store, &pass, config.keep.max(1)).map(|p| p.snapshots).unwrap_or(0);
+    Ok(Made { name: made.name, where_to: place.into(), files: made.chunks as u64, bytes: made.sent_bytes, same_disk, removed })
+}
+
 pub fn make(ctx: &Ctx, config: &Config) -> Result<Made, String> {
+    if let Some(place) = chunk_place(config) {
+        return make_chunks(ctx, config, place);
+    }
     let pass = passphrase(ctx)?;
     let (target, same_disk) = open_target(ctx, config)?;
     if same_disk && !config.same_disk {
@@ -783,6 +812,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("status") | None => status(&ctx),
         Some("run") => run_now(&ctx, &config).map(drop),
+        Some("list") if chunk_place(&config).is_some() => crate::chunkstore::command_list(chunk_place(&config).unwrap_or("")),
+        Some("verify") if chunk_place(&config).is_some() => {
+            let pass = opening_key(&ctx, rest)?;
+            let (name, size) = crate::chunkstore::verify_snapshot(&*crate::chunkstore::open(chunk_place(&config).unwrap_or("")), &pass, rest.first().map(String::as_str).filter(|a| !a.starts_with("--"))).map_err(|e| e.to_string())?;
+            println!("moolux: snapshot {} ({} bytes) is complete and readable with this key", name, size);
+            Ok(())
+        }
+        Some("restore") if chunk_place(&config).is_some() => {
+            let pass = opening_key(&ctx, rest)?;
+            let name = rest.first().map(String::as_str).filter(|a| !a.starts_with("--"));
+            let n = crate::chunkstore::restore_from(&ctx.root, &*crate::chunkstore::open(chunk_place(&config).unwrap_or("")), &pass, name).map_err(|e| e.to_string())?;
+            log(&ctx, &format!("restored {} files from the chunk store", n));
+            println!("moolux: {} files restored; restart to apply the settings", n);
+            Ok(())
+        }
         Some("list") => {
             let (target, _) = open_target(&ctx, &config)?;
             for n in backup_names(target.list()?) {
@@ -884,6 +928,33 @@ mod tests {
         for bad in ["target=relative", "target=sftp://nohost", "target=sftp://u@h/../x", "target=sftp://u@h:x/d", "schedule=hourly", "time=25:00", "keep=0", "same-disk=maybe", "nothing=1", "noequals"] {
             assert!(c.set(bad).is_err(), "{}", bad);
         }
+    }
+
+    #[test]
+    fn a_chunk_store_target_backs_up_prunes_and_restores() {
+        let base = scratch("chunks");
+        let ctx = ctx(&base);
+        let store = base.join("store");
+        let mut config = Config { same_disk: true, keep: 2, ..Config::default() };
+        config.set(&format!("target=chunks:{}", store.display())).unwrap();
+        assert!(config.set("target=chunks:relative").is_err());
+        let first = make(&ctx, &config).unwrap();
+        assert!(first.name.starts_with(PREFIX) && first.files > 0);
+        // Names carry the second: wait one so three backups are three snapshots.
+        for _ in 0..2 {
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            make(&ctx, &config).unwrap();
+        }
+        let names = crate::chunkstore::names(&*crate::chunkstore::open(store.to_str().unwrap())).unwrap();
+        assert_eq!(names.len(), 2, "keep=2: {:?}", names);
+        assert!(open_target(&ctx, &config).is_err());
+        // Back to the first state of a file after it was changed.
+        fs::write(ctx.root.join("data/home/budi/a.txt"), "diubah").unwrap();
+        let (name, _) = crate::chunkstore::verify_snapshot(&*crate::chunkstore::open(store.to_str().unwrap()), "kunci-uji-12345", None).unwrap();
+        assert_eq!(name, names[1]);
+        crate::chunkstore::restore_from(&ctx.root, &*crate::chunkstore::open(store.to_str().unwrap()), "kunci-uji-12345", None).unwrap();
+        assert_eq!(fs::read_to_string(ctx.root.join("data/home/budi/a.txt")).unwrap(), "isi");
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

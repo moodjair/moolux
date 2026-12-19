@@ -37,6 +37,9 @@ pub trait Backend {
     fn get(&self, name: &str) -> io::Result<Option<Vec<u8>>>;
     fn put(&self, name: &str, data: &[u8]) -> io::Result<()>;
     fn has(&self, name: &str) -> io::Result<bool>;
+    /// The names (below `dir/`, without it) that are in a folder of the store.
+    fn list(&self, dir: &str) -> io::Result<Vec<String>>;
+    fn delete(&self, name: &str) -> io::Result<()>;
 }
 
 /// A folder: on a disk, a USB stick or a mounted share.
@@ -67,6 +70,21 @@ impl Backend for Folder {
 
     fn has(&self, name: &str) -> io::Result<bool> {
         Ok(self.0.join(name).is_file())
+    }
+
+    fn list(&self, dir: &str) -> io::Result<Vec<String>> {
+        match fs::read_dir(self.0.join(dir)) {
+            Ok(d) => Ok(d.filter_map(|e| e.ok()).filter(|e| e.path().is_file()).filter_map(|e| e.file_name().into_string().ok()).collect()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn delete(&self, name: &str) -> io::Result<()> {
+        match fs::remove_file(self.0.join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -118,6 +136,51 @@ impl Backend for WebDav {
     fn has(&self, name: &str) -> io::Result<bool> {
         Ok((200..300).contains(&self.call("HEAD", &self.url(name), Vec::new())?.status))
     }
+
+    fn list(&self, dir: &str) -> io::Result<Vec<String>> {
+        let mut o = moolux_fetch::Options::default();
+        o.method = "PROPFIND".into();
+        o.headers.push(("Depth".into(), "1".into()));
+        o.headers.push(("Content-Type".into(), "application/xml".into()));
+        o.body = b"<?xml version=\"1.0\"?><propfind xmlns=\"DAV:\"><prop/></propfind>".to_vec();
+        if let Some(a) = &self.auth {
+            o.headers.push(("Authorization".into(), a.clone()));
+        }
+        let r = moolux_fetch::request(&self.url(dir), &o).map_err(io::Error::other)?;
+        match r.status {
+            404 => return Ok(Vec::new()),
+            200..=299 => {}
+            s => return Err(io::Error::other(format!("{}: HTTP {}", dir, s))),
+        }
+        let mut body = String::new();
+        r.take(16 << 20).read_to_string(&mut body)?;
+        Ok(hrefs(&body))
+    }
+
+    fn delete(&self, name: &str) -> io::Result<()> {
+        let r = self.call("DELETE", &self.url(name), Vec::new())?;
+        if (200..300).contains(&r.status) || r.status == 404 { Ok(()) } else { Err(io::Error::other(format!("{}: HTTP {}", name, r.status))) }
+    }
+}
+
+/// The last part of each `<href>` of a PROPFIND answer that is not a folder (its name ends in /).
+fn hrefs(xml: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(i) = rest.find("href>") {
+        let after = &rest[i + 5..];
+        let Some(j) = after.find("</") else { break };
+        let value = after[..j].trim();
+        if !value.ends_with('/') && !value.is_empty() {
+            let name = value.rsplit('/').next().unwrap_or("");
+            // Only the plain names a store makes (hex, letters, - _ .).
+            if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {
+                out.push(name.to_string());
+            }
+        }
+        rest = &after[j..];
+    }
+    out
 }
 
 /// The store at `place`: an `http(s)://` address is WebDAV (`MOOLUX_BACKUP_AUTH` is its
@@ -377,15 +440,26 @@ fn snapshot(store: &dyn Backend, keys: &Keys, name: &str) -> io::Result<(Vec<[u8
 /// before every chunk of it has been read and checked.
 pub fn restore_from(root: &Path, store: &dyn Backend, passphrase: &str, name: Option<&str>) -> io::Result<u64> {
     let keys = Keys::of(store, passphrase, false)?;
-    let name = match name {
-        Some(n) => n.to_string(),
-        None => names(store)?.pop().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the store has no snapshots"))?,
-    };
-    let (ids, size) = snapshot(store, &keys, &name)?;
+    let name = newest_or(store, name)?;
+    let (ids, size) = checked(store, &keys, &name)?;
     let open = || -> io::Result<Box<dyn Read + '_>> { Ok(Box::new(Stream { store, keys: &keys, ids: ids.clone(), next: 0, plain: Vec::new(), at: 0 })) };
+    let _ = size;
+    backup::read_with(root, &open, false)
+}
+
+fn newest_or(store: &dyn Backend, name: Option<&str>) -> io::Result<String> {
+    match name {
+        Some(n) => Ok(n.to_string()),
+        None => names(store)?.pop().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the store has no snapshots")),
+    }
+}
+
+/// Read every chunk of a snapshot and check the total against what the snapshot says.
+fn checked(store: &dyn Backend, keys: &Keys, name: &str) -> io::Result<(Vec<[u8; 32]>, u64)> {
+    let (ids, size) = snapshot(store, keys, name)?;
     // The stream must be as long as the snapshot says: nothing cut off its end.
     let mut total = 0u64;
-    let mut probe = open()?;
+    let mut probe = Stream { store, keys, ids: ids.clone(), next: 0, plain: Vec::new(), at: 0 };
     let mut block = vec![0u8; 1 << 16];
     loop {
         match probe.read(&mut block)? {
@@ -396,7 +470,62 @@ pub fn restore_from(root: &Path, store: &dyn Backend, passphrase: &str, name: Op
     if total != size {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "the snapshot's chunks do not add up to its size"));
     }
-    backup::read_with(root, &open, false)
+    Ok((ids, size))
+}
+
+/// Read a snapshot completely (every chunk opened and the size checked) without restoring it.
+pub fn verify_snapshot(store: &dyn Backend, passphrase: &str, name: Option<&str>) -> io::Result<(String, u64)> {
+    let keys = Keys::of(store, passphrase, false)?;
+    let name = newest_or(store, name)?;
+    let (_, size) = checked(store, &keys, &name)?;
+    Ok((name, size))
+}
+
+/// What `prune` did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Pruned {
+    pub snapshots: usize,
+    pub chunks: usize,
+}
+
+/// Keep the newest `keep` snapshots and delete the others, then every chunk that none of the
+/// kept ones uses. Needs the passphrase (the snapshot lists are sealed). Order: the index
+/// first (a dropped snapshot is gone for readers), then the snapshots, then the chunks; a
+/// run that stops half way leaves only unused chunks behind, which the next run removes.
+/// Do not run it while a backup into the same store is running.
+pub fn prune(store: &dyn Backend, passphrase: &str, keep: usize) -> io::Result<Pruned> {
+    if keep == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "keep at least one snapshot"));
+    }
+    let keys = Keys::of(store, passphrase, false)?;
+    let all = names(store)?;
+    let cut = all.len().saturating_sub(keep);
+    let (dropped, kept) = all.split_at(cut);
+    // Every kept snapshot must open before anything is deleted (a wrong passphrase stops here).
+    let mut used = std::collections::HashSet::new();
+    for n in kept {
+        used.extend(snapshot(store, &keys, n)?.0.into_iter().map(|id| hex(&id)));
+    }
+    store.put("index", kept.join("\n").as_bytes())?;
+    for n in dropped {
+        store.delete(&format!("snapshots/{}", n))?;
+    }
+    let mut chunks = 0;
+    for c in store.list("chunks")? {
+        if !used.contains(&c) {
+            store.delete(&format!("chunks/{}", c))?;
+            chunks += 1;
+        }
+    }
+    Ok(Pruned { snapshots: dropped.len(), chunks })
+}
+
+/// `moolux backup --prune PLACE --keep N`
+pub fn command_prune(place: &str, keep: usize) -> Result<(), String> {
+    let pass = std::fs::read_to_string("/etc/backup.key").ok().map(|t| t.trim().to_string()).filter(|t| t.chars().count() >= 8).ok_or("there is no backup key yet: moolux autobackup key generate")?;
+    let p = prune(&*open(place), &pass, keep).map_err(|e| format!("{}: {}", place, e))?;
+    println!("moolux: {} old snapshot(s) and {} unused chunk(s) removed from {}", p.snapshots, p.chunks, place);
+    Ok(())
 }
 
 /// `moolux backup --store PLACE [--name NAME]`
@@ -509,6 +638,129 @@ mod tests {
         assert_eq!(fs::read_to_string(new.join("data/home/budi/note")).unwrap(), "second, a little longer");
         assert_eq!(fs::read(new.join("data/home/budi/big")).unwrap(), noise(2 << 20, 3));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn pruning_keeps_the_newest_and_frees_what_only_the_old_ones_used() {
+        let base = scratch("prune");
+        let root = tree(&base, "first");
+        let store = Folder(base.join("store"));
+        backup_to(&root, &store, "a long passphrase", "one").unwrap();
+        // A different big file: the chunks of the first are used by "one" alone.
+        fs::write(root.join("data/home/budi/big"), noise(2 << 20, 99)).unwrap();
+        backup_to(&root, &store, "a long passphrase", "two").unwrap();
+        fs::write(root.join("data/home/budi/note"), "third").unwrap();
+        backup_to(&root, &store, "a long passphrase", "three").unwrap();
+        let before = store.list("chunks").unwrap().len();
+        assert!(prune(&store, "wrong passphrase", 1).is_err());
+        assert_eq!(names(&store).unwrap().len(), 3, "a wrong passphrase deletes nothing");
+        assert!(prune(&store, "a long passphrase", 0).is_err());
+        let done = prune(&store, "a long passphrase", 2).unwrap();
+        assert_eq!(done.snapshots, 1);
+        assert!(done.chunks >= 8 && store.list("chunks").unwrap().len() == before - done.chunks);
+        assert_eq!(names(&store).unwrap(), ["two", "three"]);
+        assert_eq!(store.list("snapshots").unwrap().len(), 2);
+        // What is kept still comes back whole; a second prune has nothing to do.
+        let out = base.join("out");
+        restore_from(&out, &store, "a long passphrase", Some("two")).unwrap();
+        assert_eq!(fs::read(out.join("data/home/budi/big")).unwrap(), noise(2 << 20, 99));
+        assert_eq!(prune(&store, "a long passphrase", 2).unwrap(), Pruned::default());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A WebDAV server of a folder, on a thread: PUT, GET, HEAD, MKCOL, DELETE and PROPFIND.
+    fn serve_dav(root: PathBuf) -> String {
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let root = root.clone();
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut out = stream;
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let mut parts = line.split_whitespace();
+                        let (method, path) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("/").trim_start_matches('/').to_string());
+                        let mut len = 0usize;
+                        loop {
+                            let mut h = String::new();
+                            reader.read_line(&mut h).unwrap();
+                            if h.trim().is_empty() {
+                                break;
+                            }
+                            if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                                len = v.trim().parse().unwrap();
+                            }
+                        }
+                        let mut body = vec![0u8; len];
+                        reader.read_exact(&mut body).unwrap();
+                        let file = root.join(&path);
+                        let (status, answer): (u16, Vec<u8>) = match method.as_str() {
+                            "PUT" => {
+                                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                                fs::write(&file, &body).unwrap();
+                                (201, Vec::new())
+                            }
+                            "MKCOL" => if file.exists() { (405, Vec::new()) } else { fs::create_dir_all(&file).unwrap(); (201, Vec::new()) },
+                            "GET" | "HEAD" => match fs::read(&file) {
+                                Ok(d) => (200, if method == "GET" { d } else { Vec::new() }),
+                                Err(_) => (404, Vec::new()),
+                            },
+                            "DELETE" => if fs::remove_file(&file).is_ok() { (204, Vec::new()) } else { (404, Vec::new()) },
+                            "PROPFIND" => match fs::read_dir(&file) {
+                                Ok(d) => {
+                                    let mut xml = format!("<d:multistatus><d:response><d:href>/{}/</d:href></d:response>", path.trim_end_matches('/'));
+                                    for e in d.flatten() {
+                                        xml += &format!("<d:response><d:href>/{}/{}</d:href></d:response>", path.trim_end_matches('/'), e.file_name().to_string_lossy());
+                                    }
+                                    (207, (xml + "</d:multistatus>").into_bytes())
+                                }
+                                Err(_) => (404, Vec::new()),
+                            },
+                            _ => (501, Vec::new()),
+                        };
+                        let head = format!("HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n", status, if method == "HEAD" { 0 } else { answer.len() });
+                        if out.write_all(head.as_bytes()).and_then(|()| out.write_all(&answer)).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        format!("http://127.0.0.1:{}/store/", port)
+    }
+
+    #[test]
+    fn a_webdav_server_is_a_store_too() {
+        let base = scratch("dav");
+        let root = tree(&base, "first");
+        let place = serve_dav(base.join("served"));
+        let store = open(&place);
+        backup_to(&root, &*store, "a long passphrase", "one").unwrap();
+        fs::write(root.join("data/home/budi/big"), noise(2 << 20, 5)).unwrap();
+        backup_to(&root, &*store, "a long passphrase", "two").unwrap();
+        assert_eq!(names(&*store).unwrap(), ["one", "two"]);
+        let out = base.join("out");
+        restore_from(&out, &*store, "a long passphrase", Some("two")).unwrap();
+        assert_eq!(fs::read(out.join("data/home/budi/big")).unwrap(), noise(2 << 20, 5));
+        let done = prune(&*store, "a long passphrase", 1).unwrap();
+        assert_eq!(done.snapshots, 1);
+        assert!(done.chunks > 0);
+        assert_eq!(names(&*store).unwrap(), ["two"]);
+        assert_eq!(fs::read_dir(base.join("served/store/chunks")).unwrap().count(), store.list("chunks").unwrap().len());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_propfind_answer_gives_the_names_and_skips_folders() {
+        let xml = "<d:multistatus><d:response><d:href>/s/chunks/</d:href></d:response><d:response><d:href>/s/chunks/ab12</d:href></d:response><D:response><D:href>/s/chunks/cd%20</D:href></D:response><d:response><d:href> /s/chunks/ef-9.x </d:href></d:response></d:multistatus>";
+        assert_eq!(hrefs(xml), ["ab12", "ef-9.x"]);
     }
 
     #[test]

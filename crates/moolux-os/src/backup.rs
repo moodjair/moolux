@@ -236,6 +236,10 @@ fn machine_key() -> Option<String> {
 
 pub fn backup(args: &[String]) -> Result<(), String> {
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str);
+    if let Some(place) = flag("--prune") {
+        let keep = flag("--keep").and_then(|k| k.parse().ok()).ok_or("usage: moolux backup --prune PLACE --keep N (the newest N snapshots stay)")?;
+        return crate::chunkstore::command_prune(place, keep);
+    }
     if let Some(place) = flag("--list") {
         return crate::chunkstore::command_list(place);
     }

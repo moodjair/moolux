@@ -87,7 +87,7 @@ pub fn startup_toggled(value: &str, name: &str) -> String {
     list.join(",")
 }
 
-const PAGES: [&str; 19] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Print & Scan", "Update", "Backup", "Power", "Battery", "Remote", "Web", "Touchpad", "Startup", "Shortcuts", "Web Apps"];
+const PAGES: [&str; 20] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Print & Scan", "Update", "Backup", "Power", "Battery", "Remote", "Web", "Touchpad", "Startup", "Shortcuts", "Web Apps", "App Access"];
 /// For everybody; each user's own choice is in `~/.desk.conf`.
 pub const CONFIG: &str = "/etc/desk.conf";
 pub const BACKGROUNDS: [(&str, u32); 5] = [("Mint", 0x1f2b24), ("Blue", 0x1d2b3a), ("Purple", 0x2c2140), ("Grey", 0x2a2a2a), ("Red", 0x3a1d22)];
@@ -173,6 +173,7 @@ enum Do {
     Dhcp,
     /// Add a ready-made web app, or take it away when it is there.
     WebPreset(usize),
+    AppPerm(&'static str, crate::appperms::Perm),
     AddWebApp,
     DropWebApp(String),
     /// Whether the screen recording also records the microphone.
@@ -394,6 +395,8 @@ pub struct Settings {
     shortcuts: Vec<crate::shortcuts::Shortcut>,
     /// The web apps: name and address.
     webapps: Vec<(String, String)>,
+    /// The programs of the catalog that are installed, with what each may use.
+    app_perms: Vec<(&'static str, &'static str, crate::appperms::Permissions)>,
     new_admin: bool,
     /// A dangerous button pressed once.
     armed: Option<String>,
@@ -456,7 +459,7 @@ fn progress_lines(line: &str) -> Vec<String> {
 }
 
 fn side(i: usize) -> Rect {
-    Rect { x: 8, y: 6 + i as i32 * 25, w: SIDE - 16, h: 22 }
+    Rect { x: 8, y: 4 + i as i32 * 23, w: SIDE - 16, h: 21 }
 }
 
 fn output(program: &str, args: &[&str]) -> String {
@@ -493,6 +496,12 @@ impl Settings {
         let mut s = Settings::default();
         s.show(PAGES.iter().position(|&p| Some(p) == page).unwrap_or(0));
         s
+    }
+
+    /// The installed programs of the catalog and their permissions.
+    fn load_app_perms(&mut self) {
+        let home = std::env::var("HOME").unwrap_or_default();
+        self.app_perms = crate::apps::APPS.iter().filter(|a| crate::addons::version(a.id).is_some()).map(|a| (a.id, a.name, crate::appperms::load(&home, a.id))).collect();
     }
 
     fn show(&mut self, page: usize) {
@@ -588,6 +597,10 @@ impl Settings {
                 self.webapps = crate::webapps::load(&std::env::var("HOME").unwrap_or_default());
                 Vec::new()
             }
+            "App Access" => {
+                self.load_app_perms();
+                Vec::new()
+            }
             "Shortcuts" => {
                 self.shortcuts = crate::shortcuts::parse(&read_setting("shortcuts").unwrap_or_default());
                 Vec::new()
@@ -671,6 +684,20 @@ impl Settings {
                 field(&mut out, 214, "Name", WA_NAME, false);
                 field(&mut out, 244, "Address (https://...)", WA_URL, false);
                 button(&mut out, LEFT + 156, 278, 180, "Add web app", Do::AddWebApp, ui::ACCENT);
+            }
+            "App Access" => {
+                text(&mut out, 12, "What each installed program may use (it applies when it starts)".into());
+                if self.app_perms.is_empty() {
+                    text(&mut out, 44, "No program from the Software list is installed.".into());
+                }
+                for (i, (id, name, p)) in self.app_perms.iter().take(8).enumerate() {
+                    let y = 40 + i as i32 * 48;
+                    text(&mut out, y, (*name).to_string());
+                    for (k, perm) in crate::appperms::ALL.into_iter().enumerate() {
+                        let on = p.get(perm);
+                        button(&mut out, LEFT + k as i32 * 126, y + 18, 120, &format!("{} {}", if on { "[x]" } else { "[ ]" }, perm.name()), Do::AppPerm(id, perm), if on { ui::ACCENT } else { ui::BUTTON });
+                    }
+                }
             }
             "Shortcuts" => {
                 text(&mut out, 12, "Your own shortcuts (a program such as files, or a command)".into());
@@ -1691,6 +1718,12 @@ impl Settings {
             Do::RecordAudio => {
                 let now = if read_setting("record-audio").as_deref() == Some("on") { "off" } else { "on" };
                 self.message = save_setting("record-audio", now).map_or_else(|e| e, |()| format!("screen recording with microphone: {}", now));
+            }
+            Do::AppPerm(id, perm) => {
+                let home = std::env::var("HOME").unwrap_or_default();
+                let now = crate::appperms::load(&home, id).get(perm);
+                self.message = crate::appperms::set(&home, id, perm, !now).map_or_else(|e| e, |()| format!("{}: {} {}", id, perm.name(), if now { "off" } else { "on" }));
+                self.load_app_perms();
             }
             Do::WebPreset(i) => {
                 let home = std::env::var("HOME").unwrap_or_default();
