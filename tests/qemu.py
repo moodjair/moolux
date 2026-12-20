@@ -1457,6 +1457,38 @@ def sound():
     check('the rest of the file came out of the speakers', 0.5 < rest < 5.5, 'seconds: %.2f' % rest)
 
 
+def mixer():
+    """Programs that play together are all heard: the mixer daemon takes both, lists both,
+    and they are done in the time of one (two files one after the other would take twice
+    as long), and the card is let go once nothing plays."""
+    data = struct.pack('<%dh' % (6 * 48000 * 2), *([6000 if (i // 48) % 2 else -6000 for i in range(6 * 48000) for _ in (0, 1)]))
+    long = (b'RIFF' + struct.pack('<I', 36 + len(data)) + b'WAVEfmt ' +
+            struct.pack('<IHHIIHH', 16, 1, 2, 48000, 192000, 4, 16) +
+            b'data' + struct.pack('<I', len(data)) + data)
+    initrd = initrd_with(WORK, {'/root/long.wav': long})
+    vm = VM(initrd=initrd, extra=['-audiodev', 'wav,id=a0,path=%s/mixer.wav,out.frequency=48000' % WORK,
+                                  '-device', 'virtio-sound-pci,audiodev=a0'])
+    try:
+        if not check('boots', vm.wait_boot(), vm.log):
+            return
+        # The mixer starts by itself once there is a sound card.
+        vm.run('modprobe virtio_snd; sleep 5', 60)
+        out = vm.run('ls -l /run/soundd.sock; ps', 30)
+        check('the mixer daemon runs and listens', 'soundd.sock' in out and 'sound daemon' in out, out)
+        out = vm.run('sound play /root/long.wav & sleep 0.5; sound play /root/long.wav & sleep 2; sound streams; wait; echo end', 90)
+        listed = re.findall(r'^\d+ 100% sound$', out, re.M)
+        check('two programs playing at once are both listed', len(listed) == 2, out)
+        out = vm.run('S=$(date +%s); sound play /root/long.wav & sound play /root/long.wav & wait; E=$(date +%s); echo took=$((E-S))', 90)
+        took = re.search(r'took=(\d+)', out)
+        # One after the other it would be 12 seconds or more.
+        check('and they take the time of one', took and int(took.group(1)) <= 9, out)
+        out = vm.run('sleep 3; sound streams; echo n=$(sound streams | wc -l)', 30)
+        check('nothing is left when they are done', 'n=0' in out, out)
+        vm.poweroff()
+    finally:
+        vm.kill()
+
+
 def microphone():
     """Recording from the stand-in headset of `bt audio-test` (its microphone hears 1 kHz)
     switches it to the voice link, which then also carries what is played."""
@@ -1811,7 +1843,7 @@ def drivers():
         vm.kill()
 
 
-GROUPS = {'frugal': frugal, 'seed': seed, 'drivers': drivers, 'sound': sound, 'microphone': microphone, 'datadisk': datadisk, 'eject': usb_eject, 'wifi': wireless, 'usb': usb, 'firewall': firewall, 'install': install, 'box': box, 'server': server, 'basic': basic, 'storage': storage, 'router': router, 'iso': iso}
+GROUPS = {'frugal': frugal, 'seed': seed, 'drivers': drivers, 'sound': sound, 'mixer': mixer, 'microphone': microphone, 'datadisk': datadisk, 'eject': usb_eject, 'wifi': wireless, 'usb': usb, 'firewall': firewall, 'install': install, 'box': box, 'server': server, 'basic': basic, 'storage': storage, 'router': router, 'iso': iso}
 
 if __name__ == '__main__':
     try:

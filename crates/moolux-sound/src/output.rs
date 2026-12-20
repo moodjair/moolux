@@ -6,6 +6,7 @@ use std::os::unix::net::UnixStream;
 
 use crate::alsa::Pcm;
 use crate::bluetooth;
+use crate::mixer;
 
 /// Frames written to the card between two looks for earbuds (half a second).
 const LOOK_EVERY: usize = 24000;
@@ -15,6 +16,8 @@ enum Way {
     None,
     Card(Pcm),
     Bluetooth(UnixStream),
+    /// The mixer daemon, which plays it with what others play.
+    Mixer(UnixStream),
 }
 
 pub struct Output {
@@ -22,10 +25,18 @@ pub struct Output {
     since_look: usize,
     /// The card has no volume control: the samples are scaled here.
     soft: bool,
+    /// Not by way of the mixer daemon: it is the daemon's own output, or the daemon failed us.
+    direct: bool,
 }
 
-/// The earbuds if they are there, else the card, ready to take samples.
-fn open_way() -> Result<Way, String> {
+/// The mixer daemon if it runs, else the earbuds if they are there, else the card, ready
+/// to take samples.
+fn open_way(direct: bool) -> Result<Way, String> {
+    if !direct {
+        if let Some(s) = mixer::open(crate::daemon::SOCKET) {
+            return Ok(Way::Mixer(s));
+        }
+    }
     if bluetooth::routed() {
         if let Some(s) = bluetooth::open(bluetooth::SOCKET) {
             return Ok(Way::Bluetooth(s));
@@ -37,12 +48,17 @@ fn open_way() -> Result<Way, String> {
 impl Output {
     /// 48 kHz, 16 bit, stereo.
     pub fn open() -> Result<Output, String> {
-        Ok(Output { way: open_way()?, since_look: 0, soft: crate::soft_volume() })
+        Ok(Output { way: open_way(false)?, since_look: 0, soft: crate::soft_volume(), direct: false })
+    }
+
+    /// The same, but on the card or the earbuds themselves (what the mixer daemon uses).
+    pub fn open_direct() -> Result<Output, String> {
+        Ok(Output { way: open_way(true)?, since_look: 0, soft: crate::soft_volume(), direct: true })
     }
 
     fn begin(&mut self) -> io::Result<()> {
         if let Way::None = self.way {
-            self.way = open_way().map_err(io::Error::other)?;
+            self.way = open_way(self.direct).map_err(io::Error::other)?;
         }
         match &self.way {
             Way::Card(p) => p.start(),
@@ -72,6 +88,15 @@ impl Output {
         }
         match &mut self.way {
             Way::Card(p) => p.write(&crate::loudness(samples, self.soft)),
+            Way::Mixer(s) => {
+                if mixer::write(s, samples).is_ok() {
+                    return Ok(());
+                }
+                // The daemon is gone or stuck: play by ourselves from here on.
+                (self.way, self.direct) = (Way::None, true);
+                self.begin()?;
+                self.write(samples)
+            }
             Way::Bluetooth(s) => {
                 if bluetooth::write(s, samples).is_ok() {
                     return Ok(());
@@ -106,6 +131,7 @@ impl Output {
                 let _ = p.drain();
             }
             Way::Bluetooth(s) => bluetooth::drain(s),
+            Way::Mixer(s) => mixer::drain(s),
             Way::None => {}
         }
     }

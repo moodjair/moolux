@@ -440,6 +440,7 @@ fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
     let mut wireless: Option<Child> = None;
     let mut bluetooth: Option<Child> = None;
     let mut mdns: Option<Child> = None;
+    let mut sound: Option<Child> = None;
     let mut sshd: Option<Child> = (!rescue).then(|| spawn_service("/bin/sshd")).flatten();
     numlock_on();
     let mut shell: Option<Child> = spawn_console_shell();
@@ -479,6 +480,9 @@ fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
         if mdns.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
             mdns = None;
         }
+        if sound.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
+            sound = None;
+        }
 
         reap_zombies();
         bootlog.tick();
@@ -500,6 +504,14 @@ fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
             }
             if services.is_none() {
                 services = spawn_service("/bin/svcd");
+            }
+            // The sound mixer: with it, programs that play together are all heard (it lets go
+            // of the card when nothing plays). Only where there is a sound card to share.
+            if sound.is_none() && fs::metadata("/bin/sound").is_ok() && fs::metadata("/dev/snd").is_ok() {
+                sound = quiet(oom_score(&mut command("/bin/sound"), OOM_HELPER).arg("daemon").env("PATH", "/bin"), "soundd")
+                    .spawn()
+                    .map_err(|e| eprintln!("[init] failed to start the sound mixer: {}", e))
+                    .ok();
             }
             if mdns.is_none() && fs::metadata("/bin/netctl").is_ok() {
                 mdns = quiet(oom_score(&mut command("/bin/netctl"), OOM_HELPER).arg("mdns").env("PATH", "/bin"), "mdns")

@@ -11,7 +11,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::os::fd::AsRawFd;
+use std::time::{Duration, Instant};
 
 use crate::bluetooth;
 use crate::output::Output;
@@ -22,6 +23,34 @@ pub const SOCKET: &str = "/run/soundd.sock";
 
 /// Samples per 10 ms stereo mix frame (480 frames * 2 channels).
 pub const FRAME_SAMPLES: usize = (RATE as usize / 100) * 2;
+
+/// A stream that has this much waiting (a fifth of a second) is not read from until it has
+/// less: a program that writes a whole file at once is heard to the end, and pause and
+/// stop are not far behind what is heard.
+const HIGH_WATER: usize = RATE as usize / 5 * 2;
+/// With nothing to play for this long, the card is let go, so that a browser or another
+/// program can have it.
+const IDLE_RELEASE: Duration = Duration::from_millis(1500);
+/// The longest wait for a stream's last samples to be played after its program has gone.
+const FINISH_WITHIN: Duration = Duration::from_secs(15);
+
+/// One line in the kernel's log (`dmesg`), where there is nobody to read the daemon's own output.
+fn kernel_log(text: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open("/dev/kmsg") {
+        let _ = f.write_all(format!("<6>{}\n", text).as_bytes());
+    }
+}
+
+/// Whole stereo frames out of what has arrived so far: the bytes that do not make one are
+/// kept for the next call, so that a read that ends in the middle of a sample does not
+/// swap the channels from there on.
+pub fn frames(pending: &mut Vec<u8>, arrived: &[u8]) -> Vec<i16> {
+    pending.extend_from_slice(arrived);
+    let whole = pending.len() / 4 * 4;
+    let samples = pending[..whole].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+    pending.drain(..whole);
+    samples
+}
 
 /// Metadata for an active playback stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +139,16 @@ impl MixerState {
             }
             entry.queue.extend(samples.iter().copied());
         }
+    }
+
+    /// Whether any stream has samples waiting.
+    pub fn waiting(&self) -> bool {
+        self.streams.values().any(|s| !s.queue.is_empty())
+    }
+
+    /// How many samples a stream has waiting.
+    pub fn queued(&self, id: u64) -> usize {
+        self.streams.get(&id).map_or(0, |s| s.queue.len())
     }
 
     /// Pop up to `out.len()` mixed samples using per-stream quadratic volume scaling and
@@ -252,23 +291,37 @@ fn handle_client(stream: UnixStream, state: Arc<Mutex<MixerState>>) {
     }
 
     if let Some(name) = cmd.strip_prefix("play ") {
+        if crate::devices().is_empty() && !bluetooth::routed() {
+            let _ = writeln!(writer, "err no sound device");
+            return;
+        }
         let id = state.lock().unwrap().register(name);
         let _ = writeln!(writer, "ok {}", id);
         let mut raw = [0u8; FRAME_SAMPLES * 2];
-        let mut samples = Vec::with_capacity(FRAME_SAMPLES);
+        let mut pending = Vec::new();
         while let Ok(n) = reader.read(&mut raw) {
             if n == 0 {
                 break;
             }
-            let aligned = n - (n % 2);
-            if aligned == 0 {
-                continue;
+            let samples = frames(&mut pending, &raw[..n]);
+            if !samples.is_empty() {
+                state.lock().unwrap().push_samples(id, &samples);
             }
-            samples.clear();
-            for chunk in raw[..aligned].chunks_exact(2) {
-                samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+            // Not reading on while a fifth of a second is waiting makes the program wait too.
+            while state.lock().unwrap().queued(id) > HIGH_WATER {
+                thread::sleep(Duration::from_millis(5));
             }
-            state.lock().unwrap().push_samples(id, &samples);
+        }
+        // The program has closed. If it only shut its writing end (it is waiting to hear the
+        // end), what is queued is played out; if it is gone (stop, seek, killed), a byte
+        // sent to it fails and what is queued is dropped.
+        // SAFETY: a one byte send on a valid descriptor, without a signal for a closed peer.
+        let alive = unsafe { libc::send(writer.as_raw_fd(), b"p".as_ptr().cast(), 1, libc::MSG_NOSIGNAL) } == 1;
+        if alive {
+            let until = Instant::now() + FINISH_WITHIN;
+            while state.lock().unwrap().queued(id) > 0 && Instant::now() < until {
+                thread::sleep(Duration::from_millis(5));
+            }
         }
         state.lock().unwrap().unregister(id);
         return;
@@ -284,25 +337,61 @@ pub fn run(socket: &str) -> Result<(), String> {
         let _ = std::fs::remove_file(path);
     }
     let listener = UnixListener::bind(path).map_err(|e| format!("{}: {}", socket, e))?;
+    // The ones who may use the sound card may play here too (the group `audio`, 29).
+    if let Ok(c) = std::ffi::CString::new(socket) {
+        // SAFETY: chown and chmod on a path we have just made.
+        unsafe {
+            libc::chown(c.as_ptr(), 0, 29);
+            libc::chmod(c.as_ptr(), 0o660);
+        }
+    }
     let state = Arc::new(Mutex::new(MixerState::new()));
 
     let mix_state = Arc::clone(&state);
     thread::spawn(move || {
         let mut out: Option<Output> = None;
         let mut buf = vec![0i16; FRAME_SAMPLES];
+        let mut quiet_since = Instant::now();
+        let mut complained = String::new();
         loop {
-            let active = mix_state.lock().unwrap().pop_mixed(&mut buf);
-            if active {
+            if mix_state.lock().unwrap().waiting() {
+                quiet_since = Instant::now();
                 if out.is_none() {
-                    out = Output::open().ok();
-                }
-                if let Some(device) = out.as_mut() {
-                    if device.write(&buf).is_err() {
-                        out = None;
+                    // The card has to be started before it takes samples.
+                    match Output::open_direct().and_then(|mut o| o.start().map(|()| o).map_err(|e| e.to_string())) {
+                        Ok(o) => out = Some(o),
+                        Err(e) => {
+                            // Nowhere to play: what is queued stays (the programs wait, and
+                            // go their own way after a while), and the reason is said once.
+                            if complained != e {
+                                complained = e.clone();
+                                kernel_log(&format!("soundd: cannot play: {}", e));
+                            }
+                            thread::sleep(Duration::from_millis(250));
+                            continue;
+                        }
                     }
                 }
-                buf.fill(0);
+                if mix_state.lock().unwrap().pop_mixed(&mut buf) {
+                    if let Some(device) = out.as_mut() {
+                        if let Err(e) = device.write(&buf) {
+                            if complained != e.to_string() {
+                                complained = e.to_string();
+                                kernel_log(&format!("soundd: write failed: {}", e));
+                            }
+                            out = None;
+                            thread::sleep(Duration::from_millis(100));
+                        }
+                    }
+                    buf.fill(0);
+                }
             } else {
+                if out.is_some() && quiet_since.elapsed() >= IDLE_RELEASE {
+                    // Heard to the end, then let go.
+                    if let Some(device) = out.take() {
+                        device.drain();
+                    }
+                }
                 thread::sleep(Duration::from_millis(10));
             }
         }
@@ -323,6 +412,46 @@ pub fn run(socket: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_read_that_ends_inside_a_frame_keeps_the_channels_apart() {
+        let mut pending = Vec::new();
+        // Left 1, right 2, then left 3 cut in the middle of its two bytes.
+        let first = frames(&mut pending, &[1, 0, 2, 0, 3]);
+        assert_eq!(first, vec![1, 2]);
+        assert_eq!(pending, vec![3]);
+        let second = frames(&mut pending, &[0, 4, 0]);
+        assert_eq!(second, vec![3, 4]);
+        assert!(pending.is_empty());
+        // Less than a frame: nothing yet.
+        assert!(frames(&mut pending, &[9, 0]).is_empty());
+    }
+
+    #[test]
+    fn a_stream_tells_how_much_waits() {
+        let mut mixer = MixerState::new();
+        let id = mixer.register("player");
+        assert_eq!(mixer.queued(id), 0);
+        mixer.push_samples(id, &[1; 100]);
+        assert_eq!(mixer.queued(id), 100);
+        let mut out = vec![0i16; 60];
+        assert!(mixer.pop_mixed(&mut out));
+        assert_eq!(mixer.queued(id), 40);
+        assert_eq!(mixer.queued(id + 9), 0);
+    }
+
+    #[test]
+    fn two_streams_are_heard_together_each_at_its_own_volume() {
+        let mut mixer = MixerState::new();
+        let (a, b) = (mixer.register("a"), mixer.register("b"));
+        mixer.push_samples(a, &[1000; 4]);
+        mixer.push_samples(b, &[2000; 4]);
+        mixer.set_volume(b, Some(50), None).unwrap();
+        let mut out = vec![0i16; 4];
+        assert!(mixer.pop_mixed(&mut out));
+        // a at full, b at half volume squared (a quarter): 1000 + 500.
+        assert_eq!(out, vec![1500; 4]);
+    }
+
     use super::*;
 
     #[test]

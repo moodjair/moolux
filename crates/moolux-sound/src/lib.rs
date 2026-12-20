@@ -7,6 +7,7 @@ pub mod bluetooth;
 pub mod choice;
 pub mod daemon;
 mod input;
+mod mixer;
 mod output;
 pub mod wav;
 
@@ -211,6 +212,13 @@ fn card() -> Result<Pcm, String> {
 /// Play interleaved stereo samples to the end, on the earbuds when they are there, else
 /// on the first device that takes them.
 pub fn play(samples: &[i16]) -> Result<(), String> {
+    // With the mixer daemon running, this is heard together with what else plays.
+    if let Some(mut s) = mixer::open(daemon::SOCKET) {
+        if samples.chunks(2048).try_for_each(|c| mixer::write(&mut s, c)).is_ok() {
+            mixer::drain(s);
+            return Ok(());
+        }
+    }
     if bluetooth::routed() {
         // Moves to the speakers by itself if the earbuds go away.
         let mut out = Output::open()?;
