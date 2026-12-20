@@ -249,6 +249,8 @@ impl Helper {
                 Ok(_) => self.job("Check for updates", "/bin/desk", &["addon", "check"]),
                 Err(_) => self.job("Check for updates", "/bin/moolux", &["pkg", "check"]),
             },
+            // Checks the signed list first, then upgrades every program that has a newer version.
+            Action::AddonUpgrade => self.job("Upgrade all programs", "/bin/moolux", &["pkg", "update"]),
             Action::AddonInstall { id } => {
                 self.known_addon(id)?;
                 if id == "chromium" {
@@ -846,6 +848,9 @@ mod tests {
         assert!(ask(&h, "root", "job", &["1"]).unwrap().starts_with("done"));
         assert!(ask(&h, "root", "job", &["99"]).is_err());
         assert_eq!(ask(&h, "root", "addon-check", &[]).unwrap(), "2");
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(ask(&h, "root", "addon-upgrade", &[]).unwrap(), "3");
+        assert!(Action::parse("addon-upgrade", &["x"]).is_err(), "it takes no argument");
     }
 
     #[test]

@@ -413,6 +413,7 @@ impl Front {
         }
         body.push_str("</table></div>");
         body.push_str(&form("/software/check", &a.csrf, false, "<button class=\"plain\">Check for updates</button>"));
+        body.push_str(&form("/software/upgrade", &a.csrf, true, "<button>Upgrade all programs</button>"));
         self.render(a, "Software", "software", body)
     }
 
@@ -502,10 +503,11 @@ impl Front {
                 let r = self.try_action(Action::parse(Action::ServiceCtl { verb, name: String::new() }.name(), &[field(f, "name")]), a, ip);
                 back(self, "/services", r, "done")
             }
-            "/software/install" | "/software/remove" | "/software/check" => {
+            "/software/install" | "/software/remove" | "/software/check" | "/software/upgrade" => {
                 let parsed = match path {
                     "/software/install" => Action::parse("addon-install", &[field(f, "id")]),
                     "/software/remove" => Action::parse("addon-remove", &[field(f, "id"), &confirm]),
+                    "/software/upgrade" => Ok(Action::AddonUpgrade),
                     _ => Ok(Action::AddonCheck),
                 };
                 match self.try_action(parsed, a, ip) {
@@ -681,7 +683,7 @@ mod tests {
     fn posts_without_a_session_or_token_are_refused() {
         let (f, fake) = front();
         let mut anon = Client { front: &f, cookie: None };
-        for path in ["/power/reboot", "/power/shutdown", "/network/forget", "/network/add", "/services/ctl", "/software/install", "/software/remove", "/software/check", "/logout"] {
+        for path in ["/power/reboot", "/power/shutdown", "/network/forget", "/network/add", "/services/ctl", "/software/install", "/software/remove", "/software/check", "/software/upgrade", "/logout"] {
             let (s, _, _) = anon.send("POST", path, "confirm=kata-sandi-1&id=vlc&name=web&verb=stop&ssid=x&password=y", "");
             assert_eq!(s, 403, "{}", path);
         }

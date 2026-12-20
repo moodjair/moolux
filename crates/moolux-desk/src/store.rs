@@ -139,11 +139,21 @@ fn shown(packages: &[Package], filter: usize, search: &str) -> Vec<usize> {
 }
 
 fn check_button() -> Rect {
-    Rect { x: W - 192, y: H - 67, w: 176, h: 26 }
+    Rect { x: W - 166, y: H - 67, w: 150, h: 26 }
+}
+
+/// Beside "Check for updates": updates everything that has a newer version.
+fn upgrade_button() -> Rect {
+    Rect { x: check_button().x - 146, w: 140, ..check_button() }
+}
+
+/// The places in the list of what is installed and has a newer version.
+fn behind(packages: &[Package]) -> Vec<usize> {
+    (0..packages.len()).filter(|&i| packages[i].have == "old").collect()
 }
 
 fn field() -> Rect {
-    Rect { x: 160, y: H - 66, w: 250, h: 24 }
+    Rect { x: 160, y: H - 66, w: 180, h: 24 }
 }
 
 impl Store {
@@ -218,6 +228,18 @@ impl Store {
         self.asked = None;
         let name = p.name.clone();
         self.enqueue(QueuedJob { key, name: name.clone(), action, args });
+    }
+
+    /// One click: every installed program and add-on that has a newer version is queued.
+    fn upgrade_all(&mut self) {
+        let rows = behind(&self.packages);
+        if rows.is_empty() {
+            self.message = "everything is up to date (use Check for updates to ask again)".into();
+            return;
+        }
+        for i in rows {
+            self.change(i, false);
+        }
     }
 
     fn check(&mut self) {
@@ -362,6 +384,10 @@ impl App for Store {
             let room = ((f.w - 12) / glyph_w()).max(1) as usize;
             self.input.draw(c, (f.x + 6, f.y + 4), room, &self.password, true, !self.searching);
         }
+        let old = behind(&self.packages).len();
+        if old > 0 {
+            ui::button(c, upgrade_button(), &format!("Upgrade all ({})", old), ui::ACCENT);
+        }
         ui::button(c, check_button(), if self.is_busy("__check__") { "Checking..." } else { "Check for updates" }, ui::BUTTON);
         c.text(16, H - 28, &ui::clip(&self.message, ((W - 24) / glyph_w()) as usize), ui::NOTE);
     }
@@ -405,6 +431,8 @@ impl App for Store {
         let at = |row: usize| list.get(self.top + row).copied();
         if check_button().has(x, y) {
             self.check();
+        } else if upgrade_button().has(x, y) && !behind(&self.packages).is_empty() {
+            self.upgrade_all();
         } else if let Some(i) = (0..SHOWN).find(|&r| button(r).has(x, y)).and_then(at) {
             self.change(i, false);
         } else if let Some(i) = (0..SHOWN).find(|&r| renew(r).has(x, y)).and_then(at) {
@@ -488,6 +516,16 @@ mod tests {
         assert_eq!((shown(&all, 1, ""), shown(&all, 2, ""), shown(&all, 3, "")), (vec![2], vec![0, 1], vec![0]));
         assert_eq!(shown(&all, 0, "vid PLAY"), [2]);
         assert!(shown(&all, 2, "vlc").is_empty());
+    }
+
+    #[test]
+    fn what_is_behind_is_found_and_its_button_does_not_cover_another() {
+        let all = parse("H\nrg 1.0 yes search text\nfd 2.2 old find files\nbat 1.0 old cat\njq 1.8 cat json\n");
+        assert_eq!(behind(&all), [1, 2]);
+        let (a, b) = (upgrade_button(), check_button());
+        assert!(a.x + a.w <= b.x && a.y == b.y, "the two buttons sit side by side");
+        // And neither overlaps the password field on the left.
+        assert!(field().x + field().w <= a.x);
     }
 
     #[test]
