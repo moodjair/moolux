@@ -54,7 +54,7 @@
   - 2026-12-18 (Claude): done: `scripts/make-iso.sh` with `SOURCE_DATE_EPOCH` (staged files touched, fixed volume date and FAT serial through small `xorriso`/`mformat` wrappers); `.github/workflows/release.yml` puts `sbom.cdx.json` (CycloneDX, 408 components) in `dist/` before `SHA256SUMS` is made and signed; `scripts/check-kernel.sh` + a `kernel` job in `audit.yml` (weekly) go red when Alpine has a newer `linux-lts` than `kernel.lock` (run now: up to date, 7.3.9-r0). **Blocked, hence `[~]`:** two ISO builds still differ in 3 bytes (measured). `grub-mkrescue` writes the clock into `.disk/TIME.uuid` and into the name the embedded EFI GRUB searches for, so the only fix is to freeze the clock: `make-iso.sh` uses `faketime` when it is installed (package `faketime`; not installed on this server, so that branch is untested). Renaming the file after the fact would break EFI boot, so it is not done. To finish: install `faketime`, build twice, compare `sha256sum`.
 ### Prioritas 2 — Kualitas Harian, Keamanan Protokol & UX Desktop (`[Q-77]`–`[Q-82]`)
 
-- [x] **[Q-77] WPA3 SAE H2E (`moolux-wifi`) & Harness Coverage Fuzzing (`fuzz/`)** *(dari `[REC-09]`, `[R-10]`)*
+- [~] **[Q-77] WPA3 SAE H2E (`moolux-wifi`) & Harness Coverage Fuzzing (`fuzz/`)** *(dari `[REC-09]`, `[R-10]`)*
   - Tambahkan dukungan **WPA3 SAE Hash-to-Element (H2E)** di `crates/moolux-wifi/src/sae.rs` untuk kompatibilitas router Wi-Fi 6E/7 modern.
   - Siapkan target harness `cargo-fuzz` + korpus awal untuk parser protokol (`l2cap`, `att`, `avdtp`, `eap`, `sae`, `rfb`, `ipp`, `sftp`, shell) melengkapi tes deterministik `crates/mangle.rs`.
   - *Verify:* `cargo test -p moolux-wifi --target x86_64-unknown-linux-musl` dan compile check target `fuzz/`.
@@ -270,6 +270,23 @@
 - [x] **[Q-108] Lengkapi Cakupan Fuzzing Harness & Korpus Regresi (`fuzz/`, `crates/`)** *(dari `P0.4`)*
   - Tutup parser protokol yang belum ter-cover penuh (`l2cap`, `att`, `eap`, `sae`, `tar`/`zip`, shell parser) dengan target `cargo-fuzz` / tes deterministik dan simpan korpus regresi dari setiap crash yang ditemukan.
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-109] Sisa Fuzz Targets (`l2cap`, `att`, `eap`, `rfb`, `shell`) & Vektor 802.11 SAE H2E (`fuzz/`, `moolux-wifi`)** *(lanjutan `[Q-77]`)*
+  - Pisahkan helper parser ringan bila perlu agar `fuzz/fuzz_targets/` juga mencakup `l2cap`, `att`, `eap`, `rfb`, dan `shell` (beserta korpus awal & replay di `fast.yml`).
+  - Tambahkan uji vektor/kasus batas SAE H2E dan verifikasi kompilasi target `fuzz/`.
+  - *Verify:* `cargo test -p moolux-wifi --target x86_64-unknown-linux-musl` dan `cargo check --manifest-path fuzz/Cargo.toml --target x86_64-unknown-linux-gnu --bins`.
+
+- [ ] **[Q-110] Tutup Sisa Item `[~]` pada Batch `[Q-76]`–`[Q-90]` yang Bisa Diselesaikan di Repo (`moolux-os`, `moolux-desk`, `moolux-sh`)**
+  - Selesaikan bagian non-hardware yang masih terbuka: `[Q-76]` (cek reproducible ISO via `faketime`/dokumentasi), `[Q-78]` (keputusan & hook kredensial per-user vs sistem), `[Q-83]` (deduplikasi chunk / restore Web UI), `[Q-84]` (migrasi runtime Debian & toggle izin per-app), `[Q-87]` (sinkronisasi aset wallpaper/logo 7.0 & proporsi Nemo yang belum masuk), `[Q-90]` (browse isi arsip & `x-scheme-handler/*`).
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-111] Tutup Sisa Item `[~]` pada Batch `[Q-103]`–`[Q-106]` & Screenshot Clipboard (`moolux-sound`, `moolux-desk`, `moolux-os`)**
+  - Lengkapi screenshot ke Wayland clipboard (`[Q-105]`), cek *build* & *test* artefak repo/store (`[Q-106]`), serta rapikan dokumentasi/fallback audio & screen-sharing (`[Q-103]`, `[Q-104]`).
+  - *Verify:* `cargo test -p moolux-desk -p moolux-os --target x86_64-unknown-linux-musl`.
+
+- [ ] **[Q-112] Kesiapan Rilis Publik & Hardware Non-NUC (`docs/hardware.md`, `docs/secure-boot.md`, `.github/workflows/release.yml`)** *(dari `[R-02]`, `[R-03]`, `[R-04]`, `[R-09]`, `[R-10]`)*
+  - Rapikan matriks kompatibilitas hardware/VM/Ventoy (`docs/hardware.md`), alur *one-click* browser add-on di wizard OOBE, serta *dry-run* validasi workflow rilis `v0.9.0-beta.0` (tandai `[~]` bila ada langkah yang wajib menunggu mesin fisik tambahan).
+  - *Verify:* `./scripts/size-budget.sh` dan validasi skrip/workflow rilis.
   - *(2026-12-20: `fuzz/` goes from 4 to 9 targets: new `att`, `sdp`, `eir`, `dhcp`, `dhcp6`, each with a seed corpus; `cargo run --manifest-path fuzz/Cargo.toml --bin replay` (CI) now also runs damaged copies of every corpus file from `crates/mangle.rs` (~46 000 inputs, 1.2 s, no panic found). Already covered by the crates' own `mangle` tests and left as they were: `eap`, `sae`, the shell parser (it needs the whole `shell` module, so no standalone target), `wpa`, `ie`, `nl80211`, `mgmt`, `uhid`, `mdns`, `rfb`. `l2cap` holds no parser (a wrapper of the kernel's sockets); `tar` and `zip` are read by the `tar` and `zip` crates, not by our code. `dhcp::parse_reply`, `dhcp6::parse` and their result types became `pub` for this. Still not run: the real `cargo +nightly fuzz` (no nightly here); no crash found, so no new regression file beyond the seeds.)*
 
 ### Menunggu Verifikasi Langsung di NUC (`[~]` — Kode Sudah Ada, Jangan Dikerjakan Ulang Sebelum Tes NUC)
