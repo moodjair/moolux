@@ -87,6 +87,15 @@ and the desktop, so the machine stays reachable over SSH.
 
 Webcam USB (UVC) didukung driver `uvcvideo`. Chromium, Google Chrome dan program di Software mendapat akses ke `/dev/video*` saat dijalankan.
 
+### Video calls, sound and sharing (Chromium and Google Chrome)
+
+What was checked on the Intel NUC with Chromium (2026-12-20; the NUC has no webcam):
+
+- **Sound.** A page's sound goes through the loopback card to our mixer (`sound daemon`) and shows there as the stream "Browser" (`sound streams`), so it mixes with everything else and follows the chosen output, Bluetooth earbuds included. The microphone is listed too (`audioinput`). If a call is silent: `sound streams` (is "Browser" there and not muted?), `sound output` (the right device?), `bt status` for earbuds. If `/run/bluetooth.bridge` is missing, the browser falls back to the card you chose, directly (ALSA `dmix`): that works, but the browser and our own sound then compete for the card instead of being mixed.
+- **Delay.** A call adds about 0.5 to 0.8 s of sound delay at the moment (browser buffer, bridge and mixer queue). That is fine for listening and for meetings where people take turns; it is noticeable in a conversation that overlaps. It is a known limit, not a fault of your machine.
+- **Camera.** A USB webcam (`uvcvideo`) is given to the browser's own account when it starts, and the panel shows when the camera or the microphone is in use. Without a camera the page sees no `videoinput` and asks fail with `NotFoundError`. Not yet tried with a real camera.
+- **Sharing.** Sharing **a browser tab** works (Chromium's own picker lists the open tabs and a "Sharing this tab" bar shows). Sharing **the whole screen or another window does not exist yet**: the picker lists tabs only, because that needs a screen-capture portal and a PipeWire server that MooLux does not have. Meanwhile: put what you want to show in a browser tab (a document, a page, a web app), or use `desk remote` (a VNC view of the screen, off by default, over `ssh -L`) when somebody should see the desktop itself.
+
 ## WiFi
 
 Run `wifi` for a full-screen list of networks: choose one, type the password, done. The

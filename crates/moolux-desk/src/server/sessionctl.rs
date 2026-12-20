@@ -80,10 +80,7 @@ impl State {
         if !self.greeting() {
             let (pixels, inbox) = (data.clone(), self.ext.image_inbox.clone());
             std::thread::spawn(move || {
-                // Stored as blue, green, red, unused.
-                let rgb: Vec<u8> = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
-                let mut png = Vec::new();
-                if moolux_picture::encode_png(&mut png, w as u32, h as u32, &rgb).is_ok() {
+                if let Some(png) = shot_png(&pixels, w as u32, h as u32) {
                     if let Ok(mut inbox) = inbox.lock() {
                         *inbox = Some(png);
                     }
@@ -161,5 +158,36 @@ impl State {
             Choice::ShutDown => self.leave(leave::Leave::ShutDown),
             Choice::Console => self.quit = true,
         }
+    }
+}
+
+/// The PNG of a screenshot for the clipboard, from the canvas pixels (stored as blue, green,
+/// red, unused).
+fn shot_png(pixels: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
+    if pixels.len() != w as usize * h as usize * 4 {
+        return None;
+    }
+    let rgb: Vec<u8> = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+    let mut png = Vec::new();
+    moolux_picture::encode_png(&mut png, w, h, &rgb).ok().map(|_| png)
+}
+
+#[cfg(test)]
+mod shot_tests {
+    use super::*;
+
+    #[test]
+    fn a_screenshot_reaches_the_clipboard_as_a_png_with_the_right_colors() {
+        // Two pixels, the canvas way (B, G, R, unused): pure red, then pure blue.
+        let png = shot_png(&[0, 0, 255, 0, 255, 0, 0, 0], 2, 1).unwrap();
+        assert_eq!(&png[..4], &[0x89, b'P', b'N', b'G'], "what a client asking for image/png gets");
+        let picture = moolux_picture::decode_bytes(&png).unwrap();
+        assert_eq!((picture.width, picture.height), (2, 1));
+        assert_eq!(picture.rgb, [255, 0, 0, 0, 0, 255], "red stays red, blue stays blue");
+    }
+
+    #[test]
+    fn a_picture_whose_size_does_not_match_its_pixels_is_not_made() {
+        assert!(shot_png(&[0; 7], 2, 1).is_none());
     }
 }
