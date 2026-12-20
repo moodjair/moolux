@@ -251,10 +251,11 @@
 - [ ] **[Q-104] Video Call & Wayland Screen Sharing Readiness (`moolux-desk`)** *(dari `P2.3`)*
   - Rapikan izin `/dev/video*` webcam di dalam sandbox, routing mikrofon (termasuk Bluetooth HFP), serta tambahkan bridge `wlr-screencopy` / minimal `xdg-desktop-portal` agar Google Meet, Zoom, dan Discord dapat melakukan video call & screen sharing di Chromium/Chrome.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
-- [ ] **[Q-105] Utilitas Desktop Harian & Laptop Essentials (`moolux-desk`, `moolux-os`)** *(dari `P2.3`, `[R-10]`)*
+- [~] **[Q-105] Utilitas Desktop Harian & Laptop Essentials (`moolux-desk`, `moolux-os`)** *(dari `P2.3`, `[R-10]`)*
   - Tambahkan interactive region screenshot tool (`PrintScreen` / `Super+Shift+S` → simpan/salin ke clipboard), Lock screen dengan jam + status baterai/media, dan aplikasi GUI System Monitor (grafik CPU/RAM/disk/network + kill process).
   - Perkuat dasar laptop: pelaporan multi-battery (`BAT*`), stabilitas suspend/resume, brightness, dan HiDPI.
   - *Verify:* `cargo test -p moolux-desk -p moolux-os --target x86_64-unknown-linux-musl`.
+  - *(2026-12-20, `[~]`: most of it was already there: Shift+PrintScreen saves a dragged area, PrintScreen the screen (`save_shot`); the task manager (`tasks.rs`) has CPU/RAM/disk/network graphs and ends processes; the panel, which stays on the lock screen, shows clock, date and battery. New: `Super+Shift+S` does what Shift+PrintScreen does; `panel::battery()` now reads every `BAT*` as one (`combine`: weighted by `energy_*`/`charge_*`, charging only if none is discharging; two unit tests). Not done: a screenshot to the clipboard (needs image data in the Wayland clipboard), media status on the lock screen, and suspend/resume, brightness and HiDPI checks, which need a laptop; the NUC has no battery, so the multi-battery change is covered by unit tests only. Not built into an image yet.)*
 - [ ] **[Q-106] Official Signed Package Repository (`moolux pkg` v2) & Integrasi Store (`scripts/make-pkg-repo.sh`, `moolux-os`, `moolux-desk/src/store.rs`, `moolux-web`)** *(dari `P4.1`)*
   - Rancang format repositori paket statis (CDN / GitHub Releases) bertanda tangan Ed25519, perluas CLI `moolux pkg`, dan buat `scripts/make-pkg-repo.sh` + pipeline CI untuk paket pure-Rust kurasi (`ripgrep`, `fd`, `bat`, `fzf`, `jq`, `gitoxide`, `bottom`, `helix`, `zellij`, `miniserve`).
   - Sambungkan `store.rs` dan `moolux-web` langsung ke indeks repo remote (kategori, pencarian, badge update, one-click upgrade all).

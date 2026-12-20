@@ -566,7 +566,8 @@ impl State {
                 self.mods = 0;
                 return;
             }
-            if code == 99 {
+            // Super+Shift+S is the other way to Shift+PrintScreen.
+            if code == 99 || (code == 31 && self.mods & 64 != 0 && self.mods & 1 != 0) {
                 if self.mods & 1 != 0 {
                     self.selecting = Some(None);
                     self.notify("Drag over the part to save (Esc cancels)".into());

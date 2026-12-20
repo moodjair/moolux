@@ -218,12 +218,50 @@ pub fn find_entries(labels: &[&str], query: &str) -> Vec<usize> {
     found
 }
 
-/// The first battery: its charge in percent and whether it is charging.
+/// One battery as the kernel reports it.
+#[derive(Debug, PartialEq)]
+pub struct Cell {
+    /// Percent, as `capacity` says.
+    pub level: u32,
+    /// What it holds now and holds when full (`energy_*` or `charge_*`, same unit for both).
+    pub amount: Option<(u64, u64)>,
+    pub status: String,
+}
+
+/// All batteries as one: the charge of the whole (what they hold over what they could hold,
+/// or the mean of the percentages when a battery does not tell), and whether it is charging.
+/// A laptop with two batteries often empties them one after the other, so one that is
+/// discharging means the whole is not charging, whatever the other does.
+pub fn combine(cells: &[Cell]) -> Option<(u32, bool)> {
+    if cells.is_empty() {
+        return None;
+    }
+    let level = if cells.iter().all(|c| c.amount.is_some_and(|(_, full)| full > 0)) {
+        let (now, full) = cells.iter().filter_map(|c| c.amount).fold((0u64, 0u64), |(n, f), (a, b)| (n + a, f + b));
+        (now * 100 / full) as u32
+    } else {
+        cells.iter().map(|c| c.level).sum::<u32>() / cells.len() as u32
+    };
+    let status = |c: &Cell| c.status.trim().to_string();
+    let charging = !cells.iter().any(|c| status(c) == "Discharging") && cells.iter().any(|c| matches!(status(c).as_str(), "Charging" | "Full"));
+    Some((level.min(100), charging))
+}
+
+/// Every battery (`BAT0`, `BAT1`...) as one: its charge in percent and whether it is charging.
 pub fn battery() -> Option<(u32, bool)> {
-    let dir = std::fs::read_dir("/sys/class/power_supply").ok()?.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("BAT")))?;
-    let level = std::fs::read_to_string(dir.join("capacity")).ok()?.trim().parse::<u32>().ok()?;
-    let status = std::fs::read_to_string(dir.join("status")).unwrap_or_default();
-    Some((level.min(100), matches!(status.trim(), "Charging" | "Full")))
+    let read = |dir: &std::path::Path, name: &str| std::fs::read_to_string(dir.join(name)).ok().map(|t| t.trim().to_string());
+    let number = |dir: &std::path::Path, name: &str| read(dir, name).and_then(|t| t.parse::<u64>().ok());
+    let mut dirs: Vec<_> = std::fs::read_dir("/sys/class/power_supply").ok()?.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("BAT"))).collect();
+    dirs.sort();
+    let cells: Vec<Cell> = dirs
+        .iter()
+        .filter_map(|dir| {
+            let level = read(dir, "capacity")?.parse::<u32>().ok()?;
+            let amount = [("energy_now", "energy_full"), ("charge_now", "charge_full")].iter().find_map(|(now, full)| Some((number(dir, now)?, number(dir, full)?)));
+            Some(Cell { level: level.min(100), amount, status: read(dir, "status").unwrap_or_default() })
+        })
+        .collect();
+    combine(&cells)
 }
 
 /// The volume as `sound volume` tells it: percent and muted.
@@ -567,6 +605,32 @@ pub fn link() -> (Link, Option<i32>) {
 
 #[cfg(test)]
 mod tests {
+    fn cell(level: u32, amount: Option<(u64, u64)>, status: &str) -> Cell {
+        Cell { level, amount, status: status.into() }
+    }
+
+    #[test]
+    fn two_batteries_are_one_weighted_by_their_size() {
+        // 90% of a small one and 10% of one three times as big: 45 of 400 units is 28%, not 50%.
+        let both = [cell(90, Some((90, 100)), "Discharging"), cell(10, Some((30, 300)), "Discharging")];
+        assert_eq!(combine(&both), Some((30, false)));
+        // One that does not tell its size: the plain mean.
+        let mean = [cell(80, None, "Discharging"), cell(40, Some((4, 10)), "Discharging")];
+        assert_eq!(combine(&mean), Some((60, false)));
+        assert_eq!(combine(&[]), None);
+        assert_eq!(combine(&[cell(100, Some((5, 0)), "Full")]), Some((100, true)));
+    }
+
+    #[test]
+    fn a_battery_in_use_means_not_charging() {
+        let one_empties = [cell(50, Some((50, 100)), "Discharging"), cell(100, Some((100, 100)), "Full")];
+        assert_eq!(combine(&one_empties).map(|b| b.1), Some(false));
+        let one_fills = [cell(50, Some((50, 100)), "Charging"), cell(100, Some((100, 100)), "Full")];
+        assert_eq!(combine(&one_fills).map(|b| b.1), Some(true));
+        // "Not charging" (a charge limit) is not charging.
+        assert_eq!(combine(&[cell(80, None, "Not charging")]).map(|b| b.1), Some(false));
+    }
+
     use super::*;
 
     #[test]
