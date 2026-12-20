@@ -9,6 +9,44 @@ pub struct HostConfig {
     pub user: Option<String>,
     pub port: Option<u16>,
     pub identities: Vec<String>,
+    pub proxy_command: Option<String>,
+    pub strict_host_key_checking: Option<String>,
+    pub user_known_hosts_file: Option<String>,
+    pub server_alive_interval: Option<u64>,
+    pub server_alive_count_max: Option<usize>,
+    pub exit_on_forward_failure: Option<bool>,
+}
+
+/// Expand OpenSSH tokens (`%h`, `%p`, `%r`, `%%`) in a ProxyCommand string.
+pub fn expand_tokens(cmd: &str, host: &str, port: u16, user: &str) -> String {
+    let mut out = String::with_capacity(cmd.len());
+    let mut chars = cmd.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            match chars.next() {
+                Some('h') => out.push_str(host),
+                Some('p') => out.push_str(&port.to_string()),
+                Some('r') => out.push_str(user),
+                Some('%') => out.push('%'),
+                Some(other) => {
+                    out.push('%');
+                    out.push(other);
+                }
+                None => out.push('%'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub fn parse_bool(val: &str) -> Option<bool> {
+    match val.to_ascii_lowercase().as_str() {
+        "yes" | "true" | "1" => Some(true),
+        "no" | "false" | "0" => Some(false),
+        _ => None,
+    }
 }
 
 fn glob(pattern: &[u8], text: &[u8]) -> bool {
@@ -63,6 +101,26 @@ pub fn parse(text: &str, host: &str, home: &str, conf: &mut HostConfig) {
             "user" if conf.user.is_none() => conf.user = Some(value.to_string()),
             "port" if conf.port.is_none() => conf.port = value.parse().ok(),
             "identityfile" => conf.identities.push(expand(value, home)),
+            "proxycommand" if conf.proxy_command.is_none() => {
+                if !value.eq_ignore_ascii_case("none") {
+                    conf.proxy_command = Some(value.to_string());
+                }
+            }
+            "stricthostkeychecking" if conf.strict_host_key_checking.is_none() => {
+                conf.strict_host_key_checking = Some(value.to_ascii_lowercase());
+            }
+            "userknownhostsfile" if conf.user_known_hosts_file.is_none() => {
+                conf.user_known_hosts_file = Some(expand(value, home));
+            }
+            "serveraliveinterval" if conf.server_alive_interval.is_none() => {
+                conf.server_alive_interval = value.parse().ok();
+            }
+            "serveralivecountmax" if conf.server_alive_count_max.is_none() => {
+                conf.server_alive_count_max = value.parse().ok();
+            }
+            "exitonforwardfailure" if conf.exit_on_forward_failure.is_none() => {
+                conf.exit_on_forward_failure = parse_bool(value);
+            }
             _ => {}
         }
     }
@@ -85,12 +143,18 @@ mod tests {
 
     #[test]
     fn nicknames() {
-        let text = "Host web *.lab\n  HostName 10.0.0.5\n  User deploy\n  Port 2222\n  IdentityFile ~/.ssh/web\nHost *\n  User fallback\n  Port 22\nHost other\n  HostName elsewhere\n";
+        let text = "Host web *.lab\n  HostName 10.0.0.5\n  User deploy\n  Port 2222\n  IdentityFile ~/.ssh/web\n  ProxyCommand cloudflared access ssh --hostname %h\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  ServerAliveInterval 15\n  ServerAliveCountMax 3\n  ExitOnForwardFailure yes\nHost *\n  User fallback\n  Port 22\nHost other\n  HostName elsewhere\n";
         let mut c = HostConfig::default();
         parse(text, "web", "/root", &mut c);
         assert_eq!(c.hostname.as_deref(), Some("10.0.0.5"));
         assert_eq!((c.user.as_deref(), c.port), (Some("deploy"), Some(2222)));
         assert_eq!(c.identities, vec!["/root/.ssh/web".to_string()]);
+        assert_eq!(c.proxy_command.as_deref(), Some("cloudflared access ssh --hostname %h"));
+        assert_eq!(c.strict_host_key_checking.as_deref(), Some("no"));
+        assert_eq!(c.user_known_hosts_file.as_deref(), Some("/dev/null"));
+        assert_eq!(c.server_alive_interval, Some(15));
+        assert_eq!(c.server_alive_count_max, Some(3));
+        assert_eq!(c.exit_on_forward_failure, Some(true));
         let mut c = HostConfig::default();
         parse(text, "x.lab", "/root", &mut c);
         assert_eq!(c.hostname.as_deref(), Some("10.0.0.5"));
@@ -98,5 +162,13 @@ mod tests {
         parse(text, "unknown", "/root", &mut c);
         assert_eq!((c.hostname, c.user.as_deref()), (None, Some("fallback")));
         assert!(!matches(&["*", "!bad"], "bad"));
+    }
+
+    #[test]
+    fn proxy_tokens() {
+        assert_eq!(
+            expand_tokens("nc %h %p %% %r", "example.com", 2222, "root"),
+            "nc example.com 2222 % root"
+        );
     }
 }
