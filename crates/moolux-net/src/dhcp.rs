@@ -24,7 +24,7 @@ pub struct DhcpLease {
     pub t2: Option<u32>,
 }
 
-struct ParsedPacket {
+pub struct ParsedPacket {
     msg_type: u8,
     yiaddr: Ipv4Addr,
     server_id: Option<Ipv4Addr>,
@@ -101,7 +101,7 @@ fn build_packet(
     pkt
 }
 
-fn parse_reply(buf: &[u8], expected_xid: u32, mac: [u8; 6]) -> Option<ParsedPacket> {
+pub fn parse_reply(buf: &[u8], expected_xid: u32, mac: [u8; 6]) -> Option<ParsedPacket> {
     if buf.len() < 240 || buf[0] != 2 {
         return None;
     }

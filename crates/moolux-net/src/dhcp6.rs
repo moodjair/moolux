@@ -36,7 +36,7 @@ pub struct Lease6 {
 }
 
 #[derive(Debug, Default, PartialEq)]
-struct Reply {
+pub struct Reply {
     kind: u8,
     xid: [u8; 3],
     server_id: Vec<u8>,
@@ -152,7 +152,7 @@ fn domains(body: &[u8]) -> Vec<String> {
     out
 }
 
-fn parse(buf: &[u8]) -> Option<Reply> {
+pub fn parse(buf: &[u8]) -> Option<Reply> {
     if buf.len() < 4 {
         return None;
     }

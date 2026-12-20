@@ -15,6 +15,23 @@ pub mod sbc;
 pub mod avdtp;
 #[path = "../../crates/moolux-wifi/src/sae.rs"]
 pub mod sae;
+// ATT and SDP reach the kernel's Bluetooth sockets through these.
+#[path = "../../crates/moolux-bt/src/mgmt.rs"]
+pub mod mgmt;
+#[path = "../../crates/moolux-bt/src/store.rs"]
+pub mod store;
+#[path = "../../crates/moolux-bt/src/l2cap.rs"]
+pub mod l2cap;
+#[path = "../../crates/moolux-bt/src/att.rs"]
+pub mod att;
+#[path = "../../crates/moolux-bt/src/sdp.rs"]
+pub mod sdp;
+#[path = "../../crates/moolux-bt/src/eir.rs"]
+pub mod eir;
+#[path = "../../crates/moolux-net/src/dhcp.rs"]
+pub mod dhcp;
+#[path = "../../crates/moolux-net/src/dhcp6.rs"]
+pub mod dhcp6;
 
 /// SFTP packets from a client.
 pub fn sftp(data: &[u8]) {
@@ -59,4 +76,41 @@ pub fn sae(data: &[u8]) {
         let _ = s.process_commit(data);
         let _ = s.check_confirm(data);
     }
+}
+
+/// What a Bluetooth LE device sends over ATT: answers to our requests, and requests of its own.
+pub fn att(data: &[u8]) {
+    let _ = att::entries(data);
+    let _ = att::services(data);
+    let _ = att::characteristics(data);
+    let _ = att::descriptors(data);
+    let _ = att::uuid16(data);
+    let _ = att::answer_request(data);
+}
+
+/// SDP data elements and answers from a Bluetooth device, and requests it makes of us.
+pub fn sdp(data: &[u8]) {
+    if let Some((element, rest)) = sdp::element(data) {
+        let _ = sdp::attribute(&element, 4);
+        let _ = element.uint();
+        let _ = element.seq();
+        let _ = rest.len();
+    }
+    let _ = sdp::response(data);
+    let _ = sdp::answer(data, 3, 672);
+}
+
+/// Advertising data (extended inquiry response) of any device in range.
+pub fn eir(data: &[u8]) {
+    let _ = eir::parse(data);
+}
+
+/// A DHCP offer or ack from whoever answers on the network, for the transaction we started.
+pub fn dhcp(data: &[u8]) {
+    let _ = dhcp::parse_reply(data, 7, [2, 0, 0, 0, 0, 1]);
+}
+
+/// A DHCPv6 reply.
+pub fn dhcp6(data: &[u8]) {
+    let _ = dhcp6::parse(data);
 }

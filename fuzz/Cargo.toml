@@ -19,6 +19,8 @@ libfuzzer-sys = "0.4"
 hmac = "0.12"
 p256 = { version = "0.13", default-features = false, features = ["arithmetic", "hash2curve"] }
 sha2 = "0.10"
+libc = "0.2"
+socket2 = { version = "0.6", features = ["all"] }
 
 [[bin]]
 name = "replay"
@@ -48,6 +50,41 @@ bench = false
 [[bin]]
 name = "sae"
 path = "fuzz_targets/sae.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "att"
+path = "fuzz_targets/att.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sdp"
+path = "fuzz_targets/sdp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "eir"
+path = "fuzz_targets/eir.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dhcp"
+path = "fuzz_targets/dhcp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dhcp6"
+path = "fuzz_targets/dhcp6.rs"
 test = false
 doc = false
 bench = false

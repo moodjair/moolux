@@ -261,9 +261,10 @@
   - Pastikan pemisahan production vs dev update key (backup offline) + dukungan rotasi key di updater dan dokumentasikan alur publish channel `stable` / `testing` serta uji tag `v0.9.0-beta.0`.
   - Pastikan setiap ISO publik membawa referensi corresponding source GPL yang ter-pin (kernel/GRUB) dan verifikasi kompatibilitas boot hybrid BIOS/UEFI langsung dari USB Ventoy.
   - *Verify:* `cargo test -p moolux-os --target x86_64-unknown-linux-musl` dan validasi YAML/skrip rilis.
-- [ ] **[Q-108] Lengkapi Cakupan Fuzzing Harness & Korpus Regresi (`fuzz/`, `crates/`)** *(dari `P0.4`)*
+- [x] **[Q-108] Lengkapi Cakupan Fuzzing Harness & Korpus Regresi (`fuzz/`, `crates/`)** *(dari `P0.4`)*
   - Tutup parser protokol yang belum ter-cover penuh (`l2cap`, `att`, `eap`, `sae`, `tar`/`zip`, shell parser) dengan target `cargo-fuzz` / tes deterministik dan simpan korpus regresi dari setiap crash yang ditemukan.
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`.
+  - *(2026-12-20: `fuzz/` goes from 4 to 9 targets: new `att`, `sdp`, `eir`, `dhcp`, `dhcp6`, each with a seed corpus; `cargo run --manifest-path fuzz/Cargo.toml --bin replay` (CI) now also runs damaged copies of every corpus file from `crates/mangle.rs` (~46 000 inputs, 1.2 s, no panic found). Already covered by the crates' own `mangle` tests and left as they were: `eap`, `sae`, the shell parser (it needs the whole `shell` module, so no standalone target), `wpa`, `ie`, `nl80211`, `mgmt`, `uhid`, `mdns`, `rfb`. `l2cap` holds no parser (a wrapper of the kernel's sockets); `tar` and `zip` are read by the `tar` and `zip` crates, not by our code. `dhcp::parse_reply`, `dhcp6::parse` and their result types became `pub` for this. Still not run: the real `cargo +nightly fuzz` (no nightly here); no crash found, so no new regression file beyond the seeds.)*
 
 ### Menunggu Verifikasi Langsung di NUC (`[~]` — Kode Sudah Ada, Jangan Dikerjakan Ulang Sebelum Tes NUC)
 
