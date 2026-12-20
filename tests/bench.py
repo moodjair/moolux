@@ -10,6 +10,7 @@ regressions that way).
 SHOT=FILE.png keeps the desktop screenshot (needs Pillow). RUNS=N takes the median of N boots.
 """
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -27,6 +28,16 @@ def used_mib(vm):
     text = vm.run("grep -E '^(MemTotal|MemAvailable):' /proc/meminfo")
     kib = {line.split(':')[0]: int(line.split()[1]) for line in text.splitlines() if ':' in line}
     return (kib['MemTotal'] - kib['MemAvailable']) // 1024
+
+
+def stage_marks(vm):
+    """Seconds since the kernel started, for each `moolux: ...` line init and desk write to dmesg."""
+    marks = {}
+    for line in vm.run("dmesg | grep 'moolux: '").splitlines():
+        m = re.match(r'\[\s*([0-9.]+)\] moolux: (.+)', line.strip())
+        if m:
+            marks[m.group(2).strip()] = float(m.group(1))
+    return marks
 
 
 def measure(kernel, initrd, memory, desktop, shot=None):
@@ -50,13 +61,14 @@ def measure(kernel, initrd, memory, desktop, shot=None):
         time.sleep(SETTLE)
         vm.send('\r')
         used = used_mib(vm)
+        marks = stage_marks(vm)
         if shot:
             ppm = sock + '.ppm'
             monitor(sock, 'screendump ' + ppm)
             time.sleep(2)
             from PIL import Image
             Image.open(ppm).save(shot)
-        return booted, used
+        return booted, used, marks
     finally:
         vm.kill()
 
@@ -75,6 +87,10 @@ def main():
     booted, used = statistics.median(r[0] for r in runs), statistics.median(r[1] for r in runs)
     print('boot to shell    %.1f s (median of %d, QEMU/KVM, %s RAM)' % (booted, len(runs), memory))
     print('memory in use    %d MiB (%d s after boot)' % (used, SETTLE))
+    for stage in ('init started', 'drivers settled', 'persistent storage mounted', 'login screen drawn'):
+        seen = [r[2][stage] for r in runs if stage in r[2]]
+        if seen:
+            print('  %-28s %.1f s after the kernel started (median of %d)' % (stage, statistics.median(seen), len(seen)))
     over = [what for what, value, limit in (('boot time', booted, 'MAX_BOOT_S'), ('memory in use', used, 'MAX_USED_MIB'))
             if limit in os.environ and value > float(os.environ[limit])]
     if over:
