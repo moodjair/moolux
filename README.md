@@ -47,6 +47,8 @@ With a data disk (an installed system), drivers and firmware are used from the d
 3. Run it: `qemu-system-x86_64 -enable-kvm -m 2G -cdrom moolux-X.Y.Z.iso`, or write it to a USB stick (below).
    Without installing anything: `qemu-system-x86_64 -enable-kvm -m 1G -drive file=moolux-cli-X.Y.Z.qcow2,if=virtio` (`.vmdk` for VirtualBox and VMware).
 
+What has been tried on which hardware, and how to add yours: [docs/hardware.md](docs/hardware.md).
+
 Turn Secure Boot off in the firmware settings first ([how, and what to save before](docs/secure-boot.md)): the images are not signed for it.
 This is early software and has been tried on little hardware; keep a backup before installing.
 

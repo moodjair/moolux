@@ -86,7 +86,7 @@ fn run() -> Result<(), String> {
         Some("save-accent") => settings::save_setting("accent", args.get(1).map_or("", String::as_str)),
         Some("add-shortcut") => server::add_shortcut(&args[1..]),
         Some("network") => app::run(&mut network::Network::new()),
-        Some("store") => app::run(&mut store::Store::new()),
+        Some("store") => app::run(&mut store::Store::new().searching_for(args.get(1).map(String::as_str))),
         Some("play") => app::run(&mut play::Player::new(args.get(1).map(String::as_str))),
         Some("pdf") => app::run(&mut pdf::PdfViewer::new(args.get(1).map(String::as_str))),
         Some("view") => app::run(&mut viewer::Viewer::new(args.get(1).map(String::as_str))),

@@ -192,7 +192,7 @@ impl Welcome {
             Do::Try => self.finish(),
             Do::Browser => {
                 self.finish();
-                if let Err(e) = ipc::open(&["store"]) {
+                if let Err(e) = ipc::open(&["store", "chromium"]) {
                     self.message = e;
                 }
             }

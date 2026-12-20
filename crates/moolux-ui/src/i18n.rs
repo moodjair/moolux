@@ -55,7 +55,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("start.done", "Start using MooLux", "Mulai memakai MooLux"),
     ("start.done.hint", "Every choice here can be changed later in Settings.", "Semua pilihan di sini bisa diubah nanti di Pengaturan."),
     ("start.browser", "Get a full web browser", "Pasang peramban lengkap"),
-    ("start.browser.hint", "Opens Software: Chromium and other add-ons.", "Membuka Software: Chromium dan tambahan lain."),
+    ("start.browser.hint", "Opens Software at Chromium; one more click installs it.", "Membuka Software di Chromium; satu klik lagi untuk memasangnya."),
     ("nav.next", "Next", "Lanjut"),
     ("nav.back", "Back", "Kembali"),
 ];

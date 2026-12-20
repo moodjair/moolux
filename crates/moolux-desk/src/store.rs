@@ -163,6 +163,15 @@ impl Store {
         s
     }
 
+    /// Open with a word already in the search box (`desk store chromium`: the welcome wizard's
+    /// "Get a full web browser" lands on the browser, one click from its Install button).
+    pub fn searching_for(mut self, word: Option<&str>) -> Store {
+        if let Some(word) = word.map(str::trim).filter(|w| !w.is_empty()) {
+            self.search = word.chars().take(64).collect();
+        }
+        self
+    }
+
     fn reload(&mut self) {
         let table = std::process::Command::new("/bin/moolux").args(["pkg", "list"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
         self.packages = offers().chain(parse(&table.unwrap_or_default())).collect();
@@ -526,6 +535,20 @@ mod tests {
         assert!(a.x + a.w <= b.x && a.y == b.y, "the two buttons sit side by side");
         // And neither overlaps the password field on the left.
         assert!(field().x + field().w <= a.x);
+    }
+
+    #[test]
+    fn it_can_open_with_a_word_already_searched_for() {
+        let mut s = Store::default();
+        s.packages = vec![
+            Package { name: "Chromium".into(), version: String::new(), have: String::new(), about: "web browser".into(), addon: Some("chromium") },
+            Package { name: "VLC".into(), version: String::new(), have: String::new(), about: "plays videos".into(), addon: Some("vlc") },
+        ];
+        let s = s.searching_for(Some("  chromium "));
+        assert_eq!(s.search, "chromium");
+        assert_eq!(s.shown(), [0], "only the browser is listed");
+        assert_eq!(Store::default().searching_for(None).search, "");
+        assert_eq!(Store::default().searching_for(Some("   ")).search, "");
     }
 
     #[test]
