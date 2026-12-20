@@ -317,6 +317,7 @@ impl Sae {
 mod tests {
     use super::*;
 
+    const PINNED_ELEMENT: &str = "afc5cba1ee9182dc050b60b6e9f2757a84487311eb7475fd38662150f528cf87add0de574a2c7b1ae3ebaf2daef2704216f3b2312b6d01a26a8e8e5d886264a2";
     const STA: [u8; 6] = [2, 0, 0, 0, 0, 1];
     const AP: [u8; 6] = [2, 0, 0, 0, 1, 0];
 
@@ -361,6 +362,103 @@ mod tests {
         assert!(h2e.commit(&[1, 2, 3]).ends_with(&[255, 4, 93, 1, 2, 3]));
         assert!(token_in(&[19, 0, 255, 9, 93, 1], true).is_empty());
         assert_eq!(token_in(&[19, 0, 1, 2], false), [1, 2]);
+    }
+
+    fn h2e(password: &str, ssid: &str, own: [u8; 6], peer: [u8; 6]) -> Sae {
+        Sae::hash_to_element(password, ssid, own, peer, [7; 32], [9; 32]).unwrap()
+    }
+
+    /// The access point's side: another random number, or its commit would look like ours reflected.
+    fn h2e_ap(password: &str, ssid: &str) -> Sae {
+        Sae::hash_to_element(password, ssid, AP, STA, [3; 32], [5; 32]).unwrap()
+    }
+
+    #[test]
+    fn the_h2e_element_does_not_depend_on_who_asks() {
+        // Both sides must reach the same element: the order of the two addresses cannot matter.
+        assert_eq!(h2e("correct horse", "Rumah", STA, AP).pwe, h2e("correct horse", "Rumah", AP, STA).pwe);
+    }
+
+    #[test]
+    fn the_h2e_element_follows_password_ssid_and_nothing_else() {
+        let base = h2e("correct horse", "Rumah", STA, AP).pwe;
+        assert_ne!(base, h2e("correct horsf", "Rumah", STA, AP).pwe, "password");
+        assert_ne!(base, h2e("correct horse", "rumah", STA, AP).pwe, "SSID, case included");
+        assert_ne!(base, h2e("correct horse", "Rumah ", STA, AP).pwe, "SSID, a trailing space");
+        // The seed (the password and the name) is the same, but the element is scaled by the two addresses.
+        assert_ne!(base, h2e("correct horse", "Rumah", STA, [2, 0, 0, 0, 9, 9]).pwe, "another access point, another element");
+        // The ends of what a Wi-Fi password and name may be: a 63 byte password, a 32 byte name, an empty-ish one.
+        let long = "p".repeat(63);
+        assert!(Sae::hash_to_element(&long, &"s".repeat(32), STA, AP, [7; 32], [9; 32]).is_ok());
+        assert!(Sae::hash_to_element("12345678", "a", STA, AP, [7; 32], [9; 32]).is_ok());
+        assert!(Sae::hash_to_element("pässwörd-π", "Café", STA, AP, [7; 32], [9; 32]).is_ok(), "non-ASCII bytes");
+    }
+
+    /// Not an IEEE vector (this code has not been checked against 802.11-2020 annex J.10): the
+    /// element this code gives today for a fixed input, so that a change in the mapping, the
+    /// seeds or the encoding cannot go unnoticed. Both sides agree with each other above.
+    #[test]
+    fn the_h2e_element_is_pinned_for_a_fixed_input() {
+        let pwe = h2e("mekmitasdigoat", "TestNetwork", [0x4d, 0x3f, 0x2f, 0xff, 0xe3, 0x87], [0xa6, 0x7c, 0x4d, 0x5a, 0x9e, 0x11]).pwe;
+        let bytes = coordinates(&pwe.to_affine());
+        let hex: String = bytes.iter().map(|b| format!("{:02x}", b)).collect();
+        assert_eq!(hex, PINNED_ELEMENT);
+    }
+
+    #[test]
+    fn h2e_commits_with_edge_values_are_refused() {
+        let ap = h2e_ap("x", "n");
+        let mut sta = h2e("x", "n", STA, AP);
+        let good = ap.commit(&[]);
+        let with = |f: &dyn Fn(&mut Vec<u8>)| {
+            let mut c = good.clone();
+            f(&mut c);
+            c
+        };
+        // The scalar: zero, one, the group order, and above it.
+        let order = [
+            0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
+        ];
+        for (name, scalar) in [("zero", [0u8; 32]), ("the order", order), ("all ones", [0xff; 32])] {
+            assert!(sta.process_commit(&with(&|c| c[2..34].copy_from_slice(&scalar))).is_err(), "scalar {}", name);
+        }
+        // The element: all zeros (the point at infinity has no encoding here), x or y out of the field.
+        assert!(sta.process_commit(&with(&|c| c[34..98].fill(0))).is_err(), "zero element");
+        assert!(sta.process_commit(&with(&|c| c[34..98].fill(0xff))).is_err(), "element outside the field");
+        // A different group, and a message cut at every length.
+        assert!(sta.process_commit(&with(&|c| c[..2].copy_from_slice(&20u16.to_le_bytes()))).is_err(), "group 20");
+        for n in 0..98 {
+            assert!(sta.process_commit(&good[..n]).is_err(), "cut at {}", n);
+        }
+        // Neither of these changed our state: the good one still works.
+        sta.process_commit(&good).unwrap();
+    }
+
+    #[test]
+    fn a_token_after_the_element_does_not_break_the_commit() {
+        let ap = h2e_ap("x", "n");
+        let mut sta = h2e("x", "n", STA, AP);
+        // The access point may answer a commit that carries a token; trailing elements are ignored.
+        let c = ap.commit(&[9; 20]);
+        assert!(c.len() > 98);
+        sta.process_commit(&c).unwrap();
+    }
+
+    #[test]
+    fn token_edges() {
+        let sta = h2e("x", "n", STA, AP);
+        // 254 bytes is the longest token that fits an element (length byte 255); 255 is left out.
+        assert!(sta.commit(&[1; 254]).ends_with(&[1; 254]));
+        assert_eq!(sta.commit(&[1; 255]).len(), sta.commit(&[]).len(), "a token that cannot fit is not sent");
+        let mut body = vec![19, 0, 255, 255, 93];
+        body.extend([7; 254]);
+        assert_eq!(token_in(&body, true).len(), 254);
+        // Short, empty and wrong bodies give no token and never panic.
+        for b in [&[][..], &[19], &[19, 0], &[19, 0, 255], &[19, 0, 255, 1], &[19, 0, 255, 1, 93], &[19, 0, 255, 0, 93], &[19, 0, 254, 2, 93, 1], &[19, 0, 255, 2, 92, 1]] {
+            assert!(token_in(b, true).is_empty(), "{:?}", b);
+        }
+        assert_eq!(token_in(&[19, 0, 255, 1, 93], true), &[][..] as &[u8]);
+        assert!(token_in(&[], false).is_empty());
     }
 
     #[test]

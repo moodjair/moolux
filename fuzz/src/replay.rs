@@ -11,7 +11,7 @@ mod mangle;
 
 fn main() {
     let root = std::env::args().nth(1).unwrap_or_else(|| format!("{}/corpus", env!("CARGO_MANIFEST_DIR")));
-    let targets: [(&str, fn(&[u8])); 9] = [
+    let targets: [(&str, fn(&[u8])); 11] = [
         ("sftp", moolux_fuzz::sftp),
         ("ipp", moolux_fuzz::ipp),
         ("avdtp", moolux_fuzz::avdtp),
@@ -21,6 +21,8 @@ fn main() {
         ("eir", moolux_fuzz::eir),
         ("dhcp", moolux_fuzz::dhcp),
         ("dhcp6", moolux_fuzz::dhcp6),
+        ("rfb", moolux_fuzz::rfb),
+        ("eap", moolux_fuzz::eap),
     ];
     let mut total = 0;
     for (name, run) in targets {

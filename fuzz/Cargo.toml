@@ -21,10 +21,35 @@ p256 = { version = "0.13", default-features = false, features = ["arithmetic", "
 sha2 = "0.10"
 libc = "0.2"
 socket2 = { version = "0.6", features = ["all"] }
+# eap.rs and rfb.rs
+des = "0.8"
+md4 = "0.10"
+sha1 = "0.10"
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+moolux-fetch = { path = "../crates/moolux-fetch" }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+rustls-rustcrypto = "0.0.2-alpha"
+webpki = { package = "rustls-webpki", version = "0.103" }
+webpki-roots = "0.26"
 
 [[bin]]
 name = "replay"
 path = "src/replay.rs"
+
+[[bin]]
+name = "rfb"
+path = "fuzz_targets/rfb.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "eap"
+path = "fuzz_targets/eap.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "sftp"
