@@ -238,10 +238,11 @@
   - Lengkapi angka benchmark boot-to-desktop dan idle RAM di NUC dengan desktop aktif (plus perbandingan dengan Alpine / Puppy / Ubuntu) serta jaga tetap dalam batas `scripts/size-budget.sh`.
   - Refresh screenshot `docs/img/` setelah polish `Q-93`/`Q-96`, buat boot GIF singkat, dan rapikan README sebagai landing page (pitch, screenshot, download → verify → run).
   - *Verify:* `python3 tests/bench.py`, `./scripts/size-budget.sh`, dan cek visual aset di `docs/img/`.
-- [ ] **[Q-102] Sistem Ikon Khusus Semua Add-on Software (`crates/moolux-desk/src/server/menu.rs`, `crates/moolux-ui/src/ui.rs`)** *(dari `P2.3`)*
+- [x] **[Q-102] Sistem Ikon Khusus Semua Add-on Software (`crates/moolux-desk/src/server/menu.rs`, `crates/moolux-ui/src/ui.rs`)** *(dari `P2.3`)*
   - Buat ikon vektor/pixel khusus yang mudah dikenali untuk seluruh add-on Software (`vscode`, `onlyoffice`, `artcraft`, `antigravity`, `chrome`, `chromium`, `firefox`, `vlc`, `remmina`, `tn5250j`, `rusty-teams`) agar tidak lagi fallback ke ikon `"edit"`.
   - Pastikan tampilan tajam di ukuran 20px (Start Menu), 32–40px (panel/dock/desktop), dan 64px (App Grid).
   - *Verify:* `cargo test -p moolux-desk -p moolux-ui --target x86_64-unknown-linux-musl`.
+  - *(2026-12-20: already in the code, found when starting: `ui.rs` draws `vscode`, `onlyoffice`, `artcraft`, `antigravity`, `chrome`, `chromium`, `firefox`, `vlc`, `remmina`, `tn5250j`, `rustyteams` (and `obsidian`, `zed`), and `server::menu::tests::every_add_on_has_an_icon_of_its_own` checks that every `apps::APPS` entry and chrome/chromium differ from each other and from `edit`/`logout`/`browser`/`term`/`play`/`network` at 20, 32, 40 and 64 px; it passes. Icons are drawn at 4x and averaged, so edges are smooth at every size. Not looked at on a screen this round.)*
 - [ ] **[Q-103] Software Audio Mixing & Seamless Output Routing (`moolux-sound`, `moolux-desk`)** *(dari `P2.3`)*
   - Bangun/lengkapi software audio mixer pure-Rust agar beberapa aplikasi + browser (Chromium, Chrome, Firefox) dapat memutar suara bersamaan ke speaker lokal (HDA) tanpa terkunci ALSA eksklusif (memperluas bridge `snd-aloop` atau daemon mixer).
   - Dukung kontrol volume per-aplikasi serta perpindahan output mulus antara Speakers / HDMI / USB DAC / Bluetooth A2DP + HFP mic.
