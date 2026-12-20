@@ -10,6 +10,13 @@ MooLux pairs a mainline Alpine LTS/Virt Linux kernel (`bzImage`) with a single s
 
 ---
 
+**Why MooLux**
+
+- **Small:** the whole desktop system is 136 MiB, the server edition 11 MiB; the login screen of a laptop-class machine is drawn about 9 s after power on.
+- **One language, one kind of file:** every program of the system is a static Rust binary; there is no C userspace to patch, and no shell scripts running as root.
+- **Updates that cannot strand you:** signed bundles, two boot slots, a trial boot, and an automatic rollback.
+- **Private by default:** no default password, key-only SSH, nothing listens beyond loopback until you ask.
+
 ![MooLux Desktop](docs/img/desktop.png)
 
 | Login | Menu | Files |
