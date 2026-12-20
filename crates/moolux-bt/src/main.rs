@@ -290,7 +290,9 @@ fn audio_test(file: &str, seconds: u64, after: u64) -> Result<(), String> {
     let mut record = fs::File::create(file).map_err(|e| format!("{}: {}", file, e))?;
     let hub = hub::Hub::new(100, Some(moolux_sound::bluetooth::ROUTE));
     hub.listen(moolux_sound::bluetooth::SOCKET)?;
-    if let Err(e) = bridge::start() {
+    // A standing `bt bridge` (started by init) serves them already; then it stays as it is.
+    let served = bridge::start();
+    if let Err(e) = &served {
         println!("bt: browsers are not served: {}", e);
     }
     let (signalling, their_signalling) = a2dp::socket_pair()?;
@@ -339,7 +341,9 @@ fn audio_test(file: &str, seconds: u64, after: u64) -> Result<(), String> {
     // The earbuds are gone; what browsers play comes out of the speakers from here on.
     std::thread::sleep(Duration::from_secs(after));
     let _ = fs::remove_file(moolux_sound::bluetooth::SOCKET);
-    let _ = fs::remove_file(bridge::READY);
+    if served.is_ok() {
+        let _ = fs::remove_file(bridge::READY);
+    }
     result.map_err(|e| e.to_string())
 }
 
@@ -628,6 +632,23 @@ fn main() {
             }
             None => Err(USAGE.into()),
         },
+        // Browser sound through the loopback card, to the mixer (started by init, with or
+        // without Bluetooth). Without the loopback driver it waits a while and ends, and init
+        // tries again later.
+        Some("bridge") => {
+            // SAFETY: ignoring a signal.
+            unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+            match bridge::start() {
+                Ok(()) => loop {
+                    std::thread::sleep(Duration::from_secs(3600));
+                },
+                Err(e) => {
+                    log(&format!("sound for browsers: {}", e));
+                    std::thread::sleep(Duration::from_secs(300));
+                    Ok(())
+                }
+            }
+        }
         Some("daemon") => {
             DAEMON.store(true, Ordering::Relaxed);
             // Programs come and go on our sockets: a closed one is an error, not our end.

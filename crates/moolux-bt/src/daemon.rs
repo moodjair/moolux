@@ -994,7 +994,6 @@ fn on_event(m: &mut Mgmt, state: &State, index: u16, event: Event) {
 
 pub fn run() -> Result<(), String> {
     log("bluetooth daemon starting");
-    let _ = fs::remove_file(bridge::READY);
     // uhid has no device node until loaded; hidp would load on demand, but say it now.
     let _ = Command::new("/bin/modprobe").args(["-q", "uhid", "hidp"]).status();
     let state: State = Arc::default();

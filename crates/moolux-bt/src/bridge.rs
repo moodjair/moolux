@@ -1,7 +1,9 @@
-//! The browser's way to the earbuds. Browsers only know ALSA, so while a headset is paired
-//! `desk` points theirs at the kernel's loopback card (snd-aloop) and we carry what comes
-//! out of it on to where `moolux-sound` programs go: the earbuds while they are connected,
-//! else the sound card.
+//! The browser's way to the mixer. Browsers only know ALSA, so `desk` points theirs at the
+//! kernel's loopback card (snd-aloop) and we carry what comes out of it on to where
+//! `moolux-sound` programs go: the mixer daemon, which plays it with everything else on the
+//! earbuds while they are connected, else the sound card. `bt bridge` (started by init on a
+//! machine with a desktop and a sound card) serves it all the time, with or without a
+//! headset.
 //!
 //! What is played into device 0 of the loopback is captured from device 1. We hold our end
 //! open all along, which fixes the format the browser's end must use (48 kHz, 16 bit,
@@ -174,11 +176,14 @@ fn capture(card: u32, to: Pcm) {
 
 /// Set the loopback up and serve it until we end. Returns once it is ready.
 pub fn start() -> Result<(), String> {
-    let _ = fs::remove_file(READY);
     let card = card().ok_or("no loopback sound card (snd-aloop)")?;
     let open = |e: io::Error| format!("loopback: {}", e);
+    // If another of us serves it already, these fail and what it wrote stays as it is.
     let from = Pcm::capture(&format!("/dev/snd/pcmC{}D1c", card), 2).map_err(open)?;
     let to = Pcm::open(&format!("/dev/snd/pcmC{}D1p", card)).map_err(open)?;
+    // The mixer lists what comes through here as one program.
+    std::env::set_var("MOOLUX_SOUND_NAME", "Browser");
+    let _ = fs::remove_file(READY);
     thread::spawn(move || playback(card, from));
     thread::spawn(move || capture(card, to));
     fs::write(READY, format!("{}\n", card)).map_err(|e| format!("{}: {}", READY, e))?;

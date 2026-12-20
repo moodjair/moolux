@@ -15,6 +15,9 @@ const BUFFERED: libc::c_int = 8192;
 
 /// The name the daemon lists the stream under: the program's own.
 fn app_name() -> String {
+    if let Some(name) = std::env::var_os("MOOLUX_SOUND_NAME").map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.trim().is_empty()) {
+        return name.chars().filter(|c| !c.is_control()).take(40).collect();
+    }
     let arg0 = std::env::args_os().next().unwrap_or_default();
     let name = std::path::Path::new(&arg0).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();

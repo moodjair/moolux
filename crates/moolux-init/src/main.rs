@@ -441,6 +441,7 @@ fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
     let mut bluetooth: Option<Child> = None;
     let mut mdns: Option<Child> = None;
     let mut sound: Option<Child> = None;
+    let mut browser_sound: Option<Child> = None;
     let mut sshd: Option<Child> = (!rescue).then(|| spawn_service("/bin/sshd")).flatten();
     numlock_on();
     let mut shell: Option<Child> = spawn_console_shell();
@@ -483,6 +484,9 @@ fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
         if sound.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
             sound = None;
         }
+        if browser_sound.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
+            browser_sound = None;
+        }
 
         reap_zombies();
         bootlog.tick();
@@ -504,6 +508,13 @@ fn supervise_forever(mut bootlog: bootlog::BootLog) -> ! {
             }
             if services.is_none() {
                 services = spawn_service("/bin/svcd");
+            }
+            // What a browser plays goes through the loopback card to the sound mixer, so that
+            // it is heard together with everything else and the card is not fought over. Only
+            // where there is a desktop and a card; it waits a while and ends where the loopback
+            // driver is missing (the browser then plays on the card itself, as before).
+            if browser_sound.is_none() && fs::metadata("/bin/bt").is_ok() && fs::metadata("/bin/desk").is_ok() && fs::metadata("/dev/snd").is_ok() {
+                browser_sound = quiet(oom_score(&mut command("/bin/bt"), OOM_HELPER).arg("bridge").env("PATH", "/bin"), "bridge").spawn().ok();
             }
             // The sound mixer: with it, programs that play together are all heard (it lets go
             // of the card when nothing plays). Only where there is a sound card to share.
