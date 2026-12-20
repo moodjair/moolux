@@ -87,9 +87,9 @@ impl Config {
         let value = value.trim();
         match key.trim() {
             "target" => {
-                let chunks = value.strip_prefix("chunks:").is_some_and(|p| p.starts_with('/') || p.starts_with("http://") || p.starts_with("https://"));
+                let chunks = value.strip_prefix("chunks:").is_some_and(|p| p.starts_with('/') || p.starts_with("http://") || p.starts_with("https://") || p.starts_with("s3://"));
                 if value != "usb" && !value.starts_with('/') && Sftp::parse(value).is_none() && !chunks {
-                    return Err("target is 'usb', the full path of a folder, sftp://user@host/directory, or chunks:/folder or chunks:https://server/folder/ (a deduplicating store)".into());
+                    return Err("target is 'usb', the full path of a folder, sftp://user@host/directory, or chunks:/folder, chunks:https://server/folder/ (WebDAV) or chunks:s3://bucket/folder (a deduplicating store)".into());
                 }
                 if value.contains('\n') {
                     return Err("bad target".into());
@@ -938,6 +938,9 @@ mod tests {
         let mut config = Config { same_disk: true, keep: 2, ..Config::default() };
         config.set(&format!("target=chunks:{}", store.display())).unwrap();
         assert!(config.set("target=chunks:relative").is_err());
+        config.set("target=chunks:s3://bucket/laptop").unwrap();
+        assert!(config.set("target=chunks:s3:/bucket").is_err());
+        config.set(&format!("target=chunks:{}", store.display())).unwrap();
         let first = make(&ctx, &config).unwrap();
         assert!(first.name.starts_with(PREFIX) && first.files > 0);
         // Names carry the second: wait one so three backups are three snapshots.

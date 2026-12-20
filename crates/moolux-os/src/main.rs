@@ -5,6 +5,7 @@ mod apk;
 mod autobackup;
 mod backup;
 mod chunkstore;
+mod s3;
 mod bench;
 mod dev;
 mod diag;

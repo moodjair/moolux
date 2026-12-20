@@ -183,10 +183,13 @@ fn hrefs(xml: &str) -> Vec<String> {
     out
 }
 
-/// The store at `place`: an `http(s)://` address is WebDAV (`MOOLUX_BACKUP_AUTH` is its
-/// Authorization header), anything else a folder.
+/// The store at `place`: `s3://BUCKET/FOLDER` is an S3-compatible bucket (see `s3.rs` for the
+/// settings), an `http(s)://` address is WebDAV (`MOOLUX_BACKUP_AUTH` is its Authorization
+/// header), anything else a folder.
 pub fn open(place: &str) -> Box<dyn Backend> {
-    if place.starts_with("http://") || place.starts_with("https://") {
+    if place.starts_with("s3://") {
+        Box::new(crate::s3::S3::open(place))
+    } else if place.starts_with("http://") || place.starts_with("https://") {
         Box::new(WebDav { base: place.into(), auth: std::env::var("MOOLUX_BACKUP_AUTH").ok() })
     } else {
         Box::new(Folder(place.into()))

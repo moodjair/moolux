@@ -73,3 +73,20 @@ The ISOs are hybrid BIOS/UEFI. To check one on a real stick (needs the stick and
 done by CI): copy the ISO to a Ventoy drive, boot it in BIOS mode and in UEFI mode (Secure Boot
 off, see [secure-boot.md](secure-boot.md)), and in both pick "Boot in normal mode". Record the
 result per machine in `docs/hardware.md`.
+
+## Is the ISO the same every time?
+
+`make-iso.sh` sets the dates it controls from `SOURCE_DATE_EPOCH` (files, volume date, the FAT
+serial). `grub-mkrescue` still writes the clock into `.disk/TIME.uuid` and into the name the EFI
+image looks for, so the script runs it under `faketime` when that is installed (`apt install
+faketime`). To check, on a machine that has it:
+
+```sh
+export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+KERNEL_FLAVOR=lts EDITION=gui ./scripts/make-iso.sh && sha256sum build/moolux-*.iso > /tmp/one
+KERNEL_FLAVOR=lts EDITION=gui ./scripts/make-iso.sh && sha256sum build/moolux-*.iso | diff - /tmp/one && echo identical
+```
+
+Without `faketime` two builds differ in 3 bytes (measured on 2026-12-18); the initramfs and the
+bundle are identical either way. The branch with `faketime` has not been run: no machine used so far
+had it.
