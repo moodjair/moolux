@@ -1,5 +1,6 @@
 //! The small part of the kernel's ALSA interface that is needed, with no C library.
 
+use std::cell::Cell;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -174,15 +175,48 @@ struct SwParams {
 }
 
 pub const RATE: u32 = 48000;
-/// Frames in a period, and periods in the buffer: about a third of a second in all, so
-/// that a busy machine does not make the sound crackle.
-const PERIOD: u32 = 2048;
-const PERIODS: u32 = 8;
+
+/// How much a device holds: frames in a period, and periods in the buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Size {
+    pub period: u32,
+    pub periods: u32,
+}
+
+impl Size {
+    /// Frames in the whole buffer.
+    pub const fn frames(self) -> u32 {
+        self.period * self.periods
+    }
+
+    /// The buffer's length in milliseconds.
+    pub const fn millis(self) -> u32 {
+        self.frames() * 1000 / RATE
+    }
+}
+
+/// From short to safe: the mixer daemon starts with the first, which a call needs, and
+/// moves on when the card runs empty on a busy machine. The last, a third of a second, is
+/// what everything used before.
+pub const STEPS: [Size; 3] = [Size { period: 512, periods: 4 }, Size { period: 1024, periods: 4 }, Size { period: 2048, periods: 8 }];
+/// What a program playing by itself gets: room for a busy machine, latency does not matter.
+pub const SAFE: Size = STEPS[2];
+/// The loopback card between the browser and `bt bridge`. The kernel makes both ends of a
+/// cable use the same sizes, so `desk` gives the browser's end what the bridge opened.
+pub const LOOPBACK: Size = Size { period: 512, periods: 4 };
+/// A microphone: read in short pieces, with room for a reader that is late.
+pub const RECORD: Size = Size { period: 512, periods: 16 };
 
 /// A device set to 48 kHz, 16 bit: for playing, always stereo.
-pub struct Pcm(File);
+pub struct Pcm {
+    file: File,
+    /// What the device took; `None` when it kept its own sizes.
+    size: Option<Size>,
+    /// How often it ran empty while playing.
+    underruns: Cell<u32>,
+}
 
-fn parameters(file: &File, channels: u32, periods: Option<u32>) -> io::Result<()> {
+fn parameters(file: &File, channels: u32, size: Option<Size>) -> io::Result<()> {
     // SAFETY: plain numbers.
     let mut p: HwParams = unsafe { std::mem::zeroed() };
     p.masks = [[u32::MAX; 8]; 8];
@@ -198,53 +232,94 @@ fn parameters(file: &File, channels: u32, periods: Option<u32>) -> io::Result<()
     let mut exact = |which: usize, value: u32| p.intervals[which] = Interval { min: value, max: value, flags: 4 };
     exact(2, channels);
     exact(3, RATE);
-    if let Some(count) = periods {
-        exact(5, PERIOD);
-        exact(7, count);
+    if let Some(size) = size {
+        exact(5, size.period);
+        exact(7, size.periods);
     }
     ioctl(file, ioc(READ_WRITE, b'A', 0x11, size_of::<HwParams>()), &mut p)?;
     Ok(())
 }
 
+/// The sizes to try, the one asked for first, then the larger steps; last of all the
+/// device's own (`None`).
+fn tries(wanted: Size) -> Vec<Option<Size>> {
+    let mut all = vec![Some(wanted)];
+    all.extend(STEPS.iter().filter(|s| s.frames() > wanted.frames()).map(|&s| Some(s)));
+    all.push(None);
+    all
+}
+
+/// Set the first size of `tries` that the device takes.
+fn choose(file: &File, channels: u32, wanted: Size) -> io::Result<Option<Size>> {
+    let mut last = None;
+    for size in tries(wanted) {
+        match parameters(file, channels, size) {
+            Ok(()) => return Ok(size),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| io::Error::other("no sizes")))
+}
+
 /// Do not start playing until two periods are there (or `drain` asks for what there is):
 /// started at the first write, the card runs empty before the second one comes.
-fn wait_to_start(file: &File) {
+fn wait_to_start(file: &File, size: Size) {
     // SAFETY: plain numbers.
     let mut s: SwParams = unsafe { std::mem::zeroed() };
-    let (period, buffer) = (PERIOD as u64, (PERIOD * PERIODS) as u64);
+    let (period, buffer) = (size.period as u64, size.frames() as u64);
     (s.period_step, s.avail_min, s.start_threshold, s.stop_threshold) = (1, period, period * 2, buffer);
     let _ = ioctl(file, ioc(READ_WRITE, b'A', 0x13, size_of::<SwParams>()), &mut s);
 }
 
 impl Pcm {
+    /// A playback device with room for a busy machine ([`SAFE`]).
     pub fn open(path: &str) -> io::Result<Pcm> {
-        let file = OpenOptions::new().write(true).open(path)?;
-        match parameters(&file, 2, Some(PERIODS)) {
-            Ok(()) => wait_to_start(&file),
-            // A card with other sizes keeps its own.
-            Err(_) => parameters(&file, 2, None)?,
-        }
-        Ok(Pcm(file))
+        Pcm::open_sized(path, SAFE)
     }
 
-    /// A capture device with so many channels, with room for a late reader.
+    /// A playback device holding `wanted`, or the next larger size it takes.
+    pub fn open_sized(path: &str, wanted: Size) -> io::Result<Pcm> {
+        let file = OpenOptions::new().write(true).open(path)?;
+        let size = choose(&file, 2, wanted)?;
+        if let Some(size) = size {
+            wait_to_start(&file, size);
+        }
+        Ok(Pcm { file, size, underruns: Cell::new(0) })
+    }
+
+    /// A capture device with so many channels, read in short pieces ([`RECORD`]).
     pub fn capture(path: &str, channels: u32) -> io::Result<Pcm> {
+        Pcm::capture_sized(path, channels, RECORD)
+    }
+
+    /// A capture device holding `wanted`, or the next larger size it takes.
+    pub fn capture_sized(path: &str, channels: u32, wanted: Size) -> io::Result<Pcm> {
         // Not waiting for a device that is in use.
         let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
         // SAFETY: fcntl on a valid descriptor; from now on reads wait for samples.
         unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, libc::fcntl(file.as_raw_fd(), libc::F_GETFL) & !libc::O_NONBLOCK) };
-        parameters(&file, channels, Some(PERIODS)).or_else(|_| parameters(&file, channels, None))?;
-        let pcm = Pcm(file);
+        let size = choose(&file, channels, wanted)?;
+        let pcm = Pcm { file, size, underruns: Cell::new(0) };
         // Without this the first read fails ("File descriptor in bad state").
         pcm.start()?;
         Ok(pcm)
+    }
+
+    /// The sizes the device took; `None` when it kept its own.
+    pub fn size(&self) -> Option<Size> {
+        self.size
+    }
+
+    /// How often the device has run empty while we wrote to it.
+    pub fn underruns(&self) -> u32 {
+        self.underruns.get()
     }
 
     /// Read interleaved frames of `channels` samples, waiting for them; the number of
     /// frames. Samples that were not fetched in time are lost, not an error.
     pub fn read(&self, samples: &mut [i16], channels: usize) -> io::Result<usize> {
         let mut t = Transfer { result: 0, buffer: samples.as_mut_ptr(), frames: (samples.len() / channels) as u64 };
-        match ioctl(&self.0, ioc(2, b'A', 0x51, size_of::<Transfer>()), &mut t) {
+        match ioctl(&self.file, ioc(2, b'A', 0x51, size_of::<Transfer>()), &mut t) {
             Ok(()) => Ok(t.result.max(0) as usize),
             Err(e) if matches!(e.raw_os_error(), Some(libc::EPIPE | libc::EBADFD)) => self.start().map(|()| 0),
             Err(e) => Err(e),
@@ -253,7 +328,7 @@ impl Pcm {
 
     fn command(&self, number: u8) -> io::Result<()> {
         // SAFETY: a request without argument.
-        if unsafe { libc::ioctl(self.0.as_raw_fd(), ioc(0, b'A', number, 0) as _) } < 0 {
+        if unsafe { libc::ioctl(self.file.as_raw_fd(), ioc(0, b'A', number, 0) as _) } < 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(())
@@ -269,10 +344,13 @@ impl Pcm {
         let mut done = 0;
         while done < samples.len() {
             let mut t = Transfer { result: 0, buffer: samples[done..].as_ptr(), frames: ((samples.len() - done) / 2) as u64 };
-            match ioctl(&self.0, ioc(1, b'A', 0x50, size_of::<Transfer>()), &mut t) {
+            match ioctl(&self.file, ioc(1, b'A', 0x50, size_of::<Transfer>()), &mut t) {
                 Ok(()) if t.result > 0 => done += t.result as usize * 2,
                 Ok(()) => return Ok(()),
-                Err(e) if e.raw_os_error() == Some(libc::EPIPE) => self.command(0x40)?,
+                Err(e) if e.raw_os_error() == Some(libc::EPIPE) => {
+                    self.underruns.set(self.underruns.get() + 1);
+                    self.command(0x40)?
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -296,7 +374,7 @@ impl Pcm {
             let mut done = 0;
             while done < chunk.len() {
                 let mut t = Transfer { result: 0, buffer: chunk[done..].as_ptr(), frames: ((chunk.len() - done) / 2) as u64 };
-                match ioctl(&self.0, ioc(1, b'A', 0x50, size_of::<Transfer>()), &mut t) {
+                match ioctl(&self.file, ioc(1, b'A', 0x50, size_of::<Transfer>()), &mut t) {
                     Ok(()) if t.result > 0 => done += t.result as usize * 2,
                     Ok(()) => return Ok(()),
                     // The buffer ran empty: start again.
@@ -322,5 +400,16 @@ mod tests {
         assert_eq!(size_of::<HwParams>(), 608);
         assert_eq!(size_of::<SwParams>(), 136);
         assert_eq!(size_of::<Transfer>(), 24);
+    }
+
+    #[test]
+    fn sizes_go_from_short_to_safe() {
+        assert_eq!(STEPS.map(|s| s.millis()), [42, 85, 341]);
+        assert!(STEPS.windows(2).all(|w| w[0].frames() < w[1].frames()));
+        // A call's sound stays well under a fifth of a second on the shortest step.
+        assert!(STEPS[0].millis() + LOOPBACK.millis() < 100);
+        assert_eq!(tries(STEPS[0]), vec![Some(STEPS[0]), Some(STEPS[1]), Some(STEPS[2]), None]);
+        assert_eq!(tries(SAFE), vec![Some(SAFE), None]);
+        assert_eq!(tries(RECORD), vec![Some(RECORD), Some(SAFE), None]);
     }
 }

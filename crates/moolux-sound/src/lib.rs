@@ -197,11 +197,12 @@ fn devices() -> Vec<String> {
     devices
 }
 
-/// The first playback device that opens, set to 48 kHz, 16 bit, stereo.
-fn card() -> Result<Pcm, String> {
+/// The first playback device that opens, set to 48 kHz, 16 bit, stereo, holding `size`
+/// (or the next larger size it takes).
+fn card(size: alsa::Size) -> Result<Pcm, String> {
     let mut last = "no sound card".to_string();
     for d in devices() {
-        match Pcm::open(&format!("/dev/snd/{}", d)) {
+        match Pcm::open_sized(&format!("/dev/snd/{}", d), size) {
             Ok(p) => return Ok(p),
             Err(e) => last = format!("{}: {}", d, e),
         }

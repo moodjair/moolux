@@ -4,7 +4,7 @@
 use std::io;
 use std::os::unix::net::UnixStream;
 
-use crate::alsa::Pcm;
+use crate::alsa::{Pcm, Size, SAFE};
 use crate::bluetooth;
 use crate::mixer;
 
@@ -27,11 +27,13 @@ pub struct Output {
     soft: bool,
     /// Not by way of the mixer daemon: it is the daemon's own output, or the daemon failed us.
     direct: bool,
+    /// How much the card holds when we play on it.
+    size: Size,
 }
 
 /// The mixer daemon if it runs, else the earbuds if they are there, else the card, ready
 /// to take samples.
-fn open_way(direct: bool) -> Result<Way, String> {
+fn open_way(direct: bool, size: Size) -> Result<Way, String> {
     if !direct {
         if let Some(s) = mixer::open(crate::daemon::SOCKET) {
             return Ok(Way::Mixer(s));
@@ -42,23 +44,40 @@ fn open_way(direct: bool) -> Result<Way, String> {
             return Ok(Way::Bluetooth(s));
         }
     }
-    crate::card().map(Way::Card)
+    crate::card(size).map(Way::Card)
 }
 
 impl Output {
     /// 48 kHz, 16 bit, stereo.
     pub fn open() -> Result<Output, String> {
-        Ok(Output { way: open_way(false)?, since_look: 0, soft: crate::soft_volume(), direct: false })
+        Ok(Output { way: open_way(false, SAFE)?, since_look: 0, soft: crate::soft_volume(), direct: false, size: SAFE })
     }
 
-    /// The same, but on the card or the earbuds themselves (what the mixer daemon uses).
-    pub fn open_direct() -> Result<Output, String> {
-        Ok(Output { way: open_way(true)?, since_look: 0, soft: crate::soft_volume(), direct: true })
+    /// The same, but on the card or the earbuds themselves (what the mixer daemon uses),
+    /// the card holding `size` (or the next larger size it takes).
+    pub fn open_direct(size: Size) -> Result<Output, String> {
+        Ok(Output { way: open_way(true, size)?, since_look: 0, soft: crate::soft_volume(), direct: true, size })
+    }
+
+    /// How often the card has run empty while we wrote to it (on the card only).
+    pub fn underruns(&self) -> u32 {
+        match &self.way {
+            Way::Card(p) => p.underruns(),
+            _ => 0,
+        }
+    }
+
+    /// What the card took: `None` when we do not play on it or it kept its own sizes.
+    pub fn size(&self) -> Option<Size> {
+        match &self.way {
+            Way::Card(p) => p.size(),
+            _ => None,
+        }
     }
 
     fn begin(&mut self) -> io::Result<()> {
         if let Way::None = self.way {
-            self.way = open_way(self.direct).map_err(io::Error::other)?;
+            self.way = open_way(self.direct, self.size).map_err(io::Error::other)?;
         }
         match &self.way {
             Way::Card(p) => p.start(),

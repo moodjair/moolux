@@ -19,7 +19,7 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use moolux_sound::alsa::Pcm;
+use moolux_sound::alsa::{Pcm, Size, LOOPBACK};
 use moolux_sound::{loopback, Input, Output, RATE};
 
 use crate::log;
@@ -29,7 +29,8 @@ pub const READY: &str = "/run/bluetooth.bridge";
 /// Silence after which the output is let go of, so that the card is free and the earbuds'
 /// stream stops.
 const QUIET: u64 = RATE as u64;
-const FRAMES: usize = 1024;
+/// Moved at a time: one period of the loopback, so that a call is not held up here.
+const FRAMES: usize = LOOPBACK.period as usize;
 
 /// The loopback's two cables: what is played into device 0 and read from device 1, and
 /// the other way round.
@@ -49,6 +50,19 @@ fn in_use(card: u32, cable: u8) -> bool {
 fn end_open(text: &str, end: &str) -> bool {
     let mut lines = text.lines().map(str::trim).skip(1).take_while(|l| !l.starts_with("Cable "));
     lines.any(|l| l == end) && lines.next().is_some_and(|l| l != "inactive")
+}
+
+/// What [`READY`] says: the card, then the sizes our ends took, which the kernel makes the
+/// browser's ends take too (`desk` writes them into the browser's sound settings). A
+/// size is left out when the device kept its own.
+fn ready_text(card: u32, play: Option<Size>, record: Option<Size>) -> String {
+    let mut text = format!("{}\n", card);
+    for (name, size) in [("play", play), ("record", record)] {
+        if let Some(s) = size {
+            text.push_str(&format!("{} {} {}\n", name, s.period, s.frames()));
+        }
+    }
+    text
 }
 
 /// Load the driver and give its card.
@@ -179,14 +193,15 @@ pub fn start() -> Result<(), String> {
     let card = card().ok_or("no loopback sound card (snd-aloop)")?;
     let open = |e: io::Error| format!("loopback: {}", e);
     // If another of us serves it already, these fail and what it wrote stays as it is.
-    let from = Pcm::capture(&format!("/dev/snd/pcmC{}D1c", card), 2).map_err(open)?;
-    let to = Pcm::open(&format!("/dev/snd/pcmC{}D1p", card)).map_err(open)?;
+    let from = Pcm::capture_sized(&format!("/dev/snd/pcmC{}D1c", card), 2, LOOPBACK).map_err(open)?;
+    let to = Pcm::open_sized(&format!("/dev/snd/pcmC{}D1p", card), LOOPBACK).map_err(open)?;
+    let ready = ready_text(card, from.size(), to.size());
     // The mixer lists what comes through here as one program.
     std::env::set_var("MOOLUX_SOUND_NAME", "Browser");
     let _ = fs::remove_file(READY);
     thread::spawn(move || playback(card, from));
     thread::spawn(move || capture(card, to));
-    fs::write(READY, format!("{}\n", card)).map_err(|e| format!("{}: {}", READY, e))?;
+    fs::write(READY, ready).map_err(|e| format!("{}: {}", READY, e))?;
     log("browser sound goes through the loopback card");
     Ok(())
 }
@@ -203,5 +218,11 @@ mod tests {
         assert!(!end_open("Cable 1 substream 0:\n  inactive\nCable 1 substream 1:\n  valid: 1\n  Capture\n    buffer_size: 1\n", "Capture"));
         assert!(!end_open("", "Playback"));
         assert!(silent(&[0, 1, -2]) && !silent(&[0, 40]));
+    }
+
+    #[test]
+    fn the_ready_file_names_the_sizes() {
+        assert_eq!(ready_text(3, Some(LOOPBACK), Some(LOOPBACK)), "3\nplay 512 2048\nrecord 512 2048\n");
+        assert_eq!(ready_text(3, None, Some(LOOPBACK)), "3\nrecord 512 2048\n");
     }
 }

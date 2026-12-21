@@ -129,27 +129,41 @@ fn first_settings(home: &str) {
 const BRIDGE: &str = "/run/bluetooth.bridge";
 
 /// ALSA settings that point the browser's sound and microphone at the loopback card, whose
-/// other end the daemon serves.
-const TO_BRIDGE: &str = r#"pcm.moolux_play {
+/// other end the daemon serves. `ready` is what the daemon wrote into [`BRIDGE`]: the sizes
+/// its ends took, which the kernel makes ours take too. An older daemon wrote none and
+/// used a third of a second.
+fn to_bridge(ready: &str) -> String {
+    let size = |name: &str| {
+        ready.lines().find_map(|l| {
+            let mut words = l.split_whitespace();
+            (words.next() == Some(name)).then(|| Some((words.next()?.parse::<u32>().ok()?, words.next()?.parse::<u32>().ok()?))).flatten()
+        })
+    };
+    let (play, record) = (size("play").unwrap_or((2048, 16384)), size("record").unwrap_or((2048, 16384)));
+    format!(
+        r#"pcm.moolux_play {{
     type dmix
     ipc_key 1297626704
     ipc_key_add_uid true
-    slave { pcm "hw:Loopback,0,0" rate 48000 channels 2 format S16_LE period_size 2048 buffer_size 16384 }
-}
-pcm.moolux_record {
+    slave {{ pcm "hw:Loopback,0,0" rate 48000 channels 2 format S16_LE period_size {} buffer_size {} }}
+}}
+pcm.moolux_record {{
     type dsnoop
     ipc_key 1297626705
     ipc_key_add_uid true
-    slave { pcm "hw:Loopback,0,0" rate 48000 channels 2 format S16_LE period_size 2048 buffer_size 16384 }
-}
-pcm.moolux_play_any { type plug slave.pcm "moolux_play" }
-pcm.moolux_record_any { type plug slave.pcm "moolux_record" }
-pcm.!default {
+    slave {{ pcm "hw:Loopback,0,0" rate 48000 channels 2 format S16_LE period_size {} buffer_size {} }}
+}}
+pcm.moolux_play_any {{ type plug slave.pcm "moolux_play" }}
+pcm.moolux_record_any {{ type plug slave.pcm "moolux_record" }}
+pcm.!default {{
     type asym
     playback.pcm "moolux_play_any"
     capture.pcm "moolux_record_any"
+}}
+"#,
+        play.0, play.1, record.0, record.1
+    )
 }
-"#;
 
 /// Run `f` with the user's rights on files, so that nothing they put in their own folders
 /// makes root create or change something elsewhere.
@@ -360,7 +374,8 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
                 }
             }
         }
-        std::fs::write(at("/run/asound.conf"), TO_BRIDGE).map_err(|e| e.to_string())?;
+        let ready = std::fs::read_to_string(BRIDGE).unwrap_or_default();
+        std::fs::write(at("/run/asound.conf"), to_bridge(&ready)).map_err(|e| e.to_string())?;
         // The bundle has no such file; an empty one changes nothing.
         let target = at("/etc/asound.conf");
         if !Path::new(&target).exists() {
@@ -529,5 +544,23 @@ mod home_tests {
         assert_eq!(new, "[org/gtk/settings/file-chooser]\nwindow-size=(720, 480)\n[org/gnome/desktop/interface]\ngtk-theme='Adwaita'\n");
         // A second start changes the theme only.
         assert_eq!(with_theme(&new, "Adwaita-dark"), new.replace("'Adwaita'", "'Adwaita-dark'"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_browser_takes_the_sizes_the_bridge_opened() {
+        let short = to_bridge("3\nplay 512 2048\nrecord 512 2048\n");
+        assert_eq!(short.matches("period_size 512 buffer_size 2048").count(), 2);
+        // From a bridge that wrote only its card, or nothing readable: what it used to be.
+        for old in ["3\n", "", "3\nplay x 2048\n"] {
+            assert_eq!(to_bridge(old).matches("period_size 2048 buffer_size 16384").count(), 2);
+        }
+        let mixed = to_bridge("3\nrecord 1024 4096\n");
+        assert!(mixed.contains("dmix\n    ipc_key 1297626704\n    ipc_key_add_uid true\n    slave { pcm \"hw:Loopback,0,0\" rate 48000 channels 2 format S16_LE period_size 2048 buffer_size 16384 }"));
+        assert!(mixed.contains("dsnoop\n    ipc_key 1297626705\n    ipc_key_add_uid true\n    slave { pcm \"hw:Loopback,0,0\" rate 48000 channels 2 format S16_LE period_size 1024 buffer_size 4096 }"));
     }
 }

@@ -9,11 +9,13 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
+use crate::alsa::STEPS;
 use crate::bluetooth;
 use crate::output::Output;
 use crate::RATE;
@@ -24,10 +26,61 @@ pub const SOCKET: &str = "/run/soundd.sock";
 /// Samples per 10 ms stereo mix frame (480 frames * 2 channels).
 pub const FRAME_SAMPLES: usize = (RATE as usize / 100) * 2;
 
-/// A stream that has this much waiting (a fifth of a second) is not read from until it has
-/// less: a program that writes a whole file at once is heard to the end, and pause and
-/// stop are not far behind what is heard.
-const HIGH_WATER: usize = RATE as usize / 5 * 2;
+/// A stream that has this much waiting is not read from until it has less: a program that
+/// writes a whole file at once is heard to the end, and pause and stop are not far behind
+/// what is heard. Samples, for each of [`STEPS`]: 50 ms while the card's buffer is short
+/// (a call), up to a fifth of a second once the machine has shown it needs more.
+const HIGH_WATER: [usize; STEPS.len()] = [RATE as usize / 20 * 2, RATE as usize / 10 * 2, RATE as usize / 5 * 2];
+/// The card running empty this often within [`TROUBLE_WITHIN`] while sound flows moves on
+/// to the next, larger step of [`STEPS`] (and stays there until the daemon starts again).
+const TROUBLE: usize = 3;
+const TROUBLE_WITHIN: Duration = Duration::from_secs(10);
+/// A card that runs empty after this long without samples was not starved: the sound had
+/// stopped (a pause, the end of a sound).
+const PAUSE: Duration = Duration::from_millis(200);
+
+/// Decides when the card's buffer is too short for this machine.
+#[derive(Default)]
+pub struct Watch {
+    step: usize,
+    /// The card's count of underruns when we last looked.
+    seen: u32,
+    /// When the recent ones happened.
+    recent: VecDeque<Instant>,
+}
+
+impl Watch {
+    /// The step of [`STEPS`] to play with.
+    pub fn step(&self) -> usize {
+        self.step
+    }
+
+    /// After a write: `count` is the card's count of underruns now (it starts again at 0
+    /// with each card opened), `gap` how long before that write the card was last given
+    /// samples. True when the next, larger step is due: the card should be opened again.
+    pub fn after_write(&mut self, count: u32, gap: Duration, now: Instant) -> bool {
+        let new = count.saturating_sub(self.seen);
+        self.seen = count;
+        if new == 0 || gap >= PAUSE {
+            return false;
+        }
+        self.recent.push_back(now);
+        while self.recent.front().is_some_and(|&t| now.duration_since(t) > TROUBLE_WITHIN) {
+            self.recent.pop_front();
+        }
+        if self.recent.len() < TROUBLE || self.step + 1 >= STEPS.len() {
+            return false;
+        }
+        self.step += 1;
+        self.recent.clear();
+        true
+    }
+
+    /// A card was (re)opened: its count starts again at 0.
+    pub fn opened(&mut self) {
+        self.seen = 0;
+    }
+}
 /// With nothing to play for this long, the card is let go, so that a browser or another
 /// program can have it.
 const IDLE_RELEASE: Duration = Duration::from_millis(1500);
@@ -226,7 +279,7 @@ pub fn parse_list(text: &str) -> Vec<StreamInfo> {
         .collect()
 }
 
-fn handle_client(stream: UnixStream, state: Arc<Mutex<MixerState>>) {
+fn handle_client(stream: UnixStream, state: Arc<Mutex<MixerState>>, step: Arc<AtomicUsize>) {
     let mut reader = match stream.try_clone() {
         Ok(s) => BufReader::new(s),
         Err(_) => return,
@@ -307,8 +360,8 @@ fn handle_client(stream: UnixStream, state: Arc<Mutex<MixerState>>) {
             if !samples.is_empty() {
                 state.lock().unwrap().push_samples(id, &samples);
             }
-            // Not reading on while a fifth of a second is waiting makes the program wait too.
-            while state.lock().unwrap().queued(id) > HIGH_WATER {
+            // Not reading on while enough is waiting makes the program wait too.
+            while state.lock().unwrap().queued(id) > HIGH_WATER[step.load(Ordering::Relaxed)] {
                 thread::sleep(Duration::from_millis(5));
             }
         }
@@ -346,10 +399,16 @@ pub fn run(socket: &str) -> Result<(), String> {
         }
     }
     let state = Arc::new(Mutex::new(MixerState::new()));
+    // Which of `STEPS` the card plays with; the clients' threads follow it too.
+    let step = Arc::new(AtomicUsize::new(0));
 
     let mix_state = Arc::clone(&state);
+    let mix_step = Arc::clone(&step);
     thread::spawn(move || {
         let mut out: Option<Output> = None;
+        let mut watch = Watch::default();
+        // When the card was last given samples.
+        let mut fed: Option<Instant> = None;
         let mut buf = vec![0i16; FRAME_SAMPLES];
         let mut quiet_since = Instant::now();
         let mut complained = String::new();
@@ -358,8 +417,12 @@ pub fn run(socket: &str) -> Result<(), String> {
                 quiet_since = Instant::now();
                 if out.is_none() {
                     // The card has to be started before it takes samples.
-                    match Output::open_direct().and_then(|mut o| o.start().map(|()| o).map_err(|e| e.to_string())) {
-                        Ok(o) => out = Some(o),
+                    match Output::open_direct(STEPS[watch.step()]).and_then(|mut o| o.start().map(|()| o).map_err(|e| e.to_string())) {
+                        Ok(o) => {
+                            watch.opened();
+                            fed = None;
+                            out = Some(o);
+                        }
                         Err(e) => {
                             // Nowhere to play: what is queued stays (the programs wait, and
                             // go their own way after a while), and the reason is said once.
@@ -374,13 +437,26 @@ pub fn run(socket: &str) -> Result<(), String> {
                 }
                 if mix_state.lock().unwrap().pop_mixed(&mut buf) {
                     if let Some(device) = out.as_mut() {
-                        if let Err(e) = device.write(&buf) {
-                            if complained != e.to_string() {
-                                complained = e.to_string();
-                                kernel_log(&format!("soundd: write failed: {}", e));
+                        let gap = fed.map_or(Duration::MAX, |t| t.elapsed());
+                        match device.write(&buf) {
+                            Ok(()) => {
+                                fed = Some(Instant::now());
+                                if watch.after_write(device.underruns(), gap, Instant::now()) {
+                                    // Crackling: open the card again with a larger buffer.
+                                    let size = STEPS[watch.step()];
+                                    mix_step.store(watch.step(), Ordering::Relaxed);
+                                    kernel_log(&format!("soundd: the card ran empty {} times, buffer now {} ms", TROUBLE, size.millis()));
+                                    out = None;
+                                }
                             }
-                            out = None;
-                            thread::sleep(Duration::from_millis(100));
+                            Err(e) => {
+                                if complained != e.to_string() {
+                                    complained = e.to_string();
+                                    kernel_log(&format!("soundd: write failed: {}", e));
+                                }
+                                out = None;
+                                thread::sleep(Duration::from_millis(100));
+                            }
                         }
                     }
                     buf.fill(0);
@@ -400,8 +476,8 @@ pub fn run(socket: &str) -> Result<(), String> {
     for incoming in listener.incoming() {
         match incoming {
             Ok(stream) => {
-                let s = Arc::clone(&state);
-                thread::spawn(move || handle_client(stream, s));
+                let (s, step) = (Arc::clone(&state), Arc::clone(&step));
+                thread::spawn(move || handle_client(stream, s, step));
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e.to_string()),
@@ -412,6 +488,42 @@ pub fn run(socket: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_buffer_grows_only_when_the_card_runs_empty_while_sound_flows() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let flowing = Duration::from_millis(10);
+        let mut w = Watch::default();
+        assert_eq!(w.step(), 0);
+        // Runs empty after pauses (the end of one sound, the start of the next): not trouble.
+        for n in 1..=10 {
+            assert!(!w.after_write(n, Duration::from_secs(1), at(n as u64 * 100)));
+        }
+        assert_eq!(w.step(), 0);
+        // Twice while flowing, then once more after the ten seconds have passed: still fine.
+        assert!(!w.after_write(11, flowing, at(1_000)));
+        assert!(!w.after_write(12, flowing, at(2_000)));
+        assert!(!w.after_write(13, flowing, at(13_000)));
+        // No new underrun is no trouble, however short the gap.
+        assert!(!w.after_write(13, flowing, at(13_010)));
+        assert!(!w.after_write(14, flowing, at(14_000)));
+        assert!(w.after_write(15, flowing, at(15_000)));
+        assert_eq!(w.step(), 1);
+        // A new card counts from 0 again.
+        w.opened();
+        assert!(!w.after_write(1, flowing, at(16_000)));
+        assert!(!w.after_write(2, flowing, at(16_100)));
+        assert!(w.after_write(3, flowing, at(16_200)));
+        assert_eq!(w.step(), 2);
+        // The largest step is the last.
+        w.opened();
+        for n in 1..=10 {
+            assert!(!w.after_write(n, flowing, at(17_000 + n as u64)));
+        }
+        assert_eq!(w.step(), STEPS.len() - 1);
+        assert_eq!(HIGH_WATER.map(|h| h * 1000 / 2 / RATE as usize), [50, 100, 200]);
+    }
+
     #[test]
     fn a_read_that_ends_inside_a_frame_keeps_the_channels_apart() {
         let mut pending = Vec::new();
