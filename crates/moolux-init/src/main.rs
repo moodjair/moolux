@@ -194,9 +194,11 @@ fn spawn_watcher() -> Option<Child> {
 /// Modules named in /etc/modules are loaded even without matching hardware.
 fn load_listed_modules() {
     let list = fs::read_to_string("/etc/modules").unwrap_or_default();
-    for name in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        if let Err(e) = command("/bin/modprobe").arg(name).status() {
-            eprintln!("[init] modprobe {}: {}", name, e);
+    let names: Vec<&str> = list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    // One modprobe for all of them: one fork instead of one per name.
+    if !names.is_empty() {
+        if let Err(e) = command("/bin/modprobe").args(&names).status() {
+            eprintln!("[init] modprobe {}: {}", names.join(" "), e);
         }
     }
 }

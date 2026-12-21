@@ -157,6 +157,49 @@ impl Index {
         found
     }
 
+    /// What `load(name)` would load, dependencies first, each module once.
+    fn plan(&self, name: &str, done: &mut HashSet<String>, order: &mut Vec<String>) {
+        if !done.insert(name.to_string()) {
+            return;
+        }
+        for dependency in self.dependencies(name).unwrap_or_default() {
+            self.plan(dependency, done, order);
+        }
+        order.push(name.to_string());
+    }
+
+    /// Load modules in the order `plan` gave. The files are read and unpacked by several
+    /// threads, a few modules at a time (so the memory stays small); the kernel is still
+    /// asked for them one by one, dependencies first, as before.
+    fn load_planned(&self, order: &[String]) {
+        const BATCH: usize = 12;
+        let board = fs::read_to_string("/sys/class/dmi/id/board_name").unwrap_or_default();
+        let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 4);
+        for chunk in order.chunks(BATCH) {
+            let todo: Vec<&String> = chunk.iter().filter(|n| !Path::new("/sys/module").join(n).join("initstate").exists()).collect();
+            let paths: Vec<_> = todo.iter().map(|n| Path::new(DIR).join(format!("{}.ko.gz", n))).collect();
+            let mut images: Vec<Option<Result<Vec<u8>, String>>> = (0..paths.len()).map(|_| None).collect();
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let results = std::sync::Mutex::new(&mut images);
+            std::thread::scope(|scope| {
+                for _ in 0..workers.min(paths.len()) {
+                    scope.spawn(|| loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(path) = paths.get(i) else { break };
+                        let image = read_image(path);
+                        results.lock().unwrap()[i] = Some(image);
+                    });
+                }
+            });
+            for ((name, path), image) in todo.iter().zip(&paths).zip(images) {
+                let result = image.unwrap_or_else(|| Err("not read".into())).and_then(|image| insert_image(path, image, &options(name, &board)));
+                if let Err(e) = result {
+                    eprintln!("[modprobe] {}", e);
+                }
+            }
+        }
+    }
+
     fn load(&self, name: &str, done: &mut HashSet<String>) -> Result<(), String> {
         if !done.insert(name.to_string()) {
             return Ok(());
@@ -174,6 +217,12 @@ impl Index {
 
 /// Load a module file, compressed or not.
 pub fn insert(path: &Path, params: &std::ffi::CStr) -> Result<(), String> {
+    insert_image(path, read_image(path)?, params)
+}
+
+/// The module file read and, if compressed, unpacked: the part of loading that needs only
+/// the processor, so that several can be done at once.
+fn read_image(path: &Path) -> Result<Vec<u8>, String> {
     let fail = |e: io::Error| format!("{}: {}", path.display(), e);
     let mut image = fs::read(path).map_err(fail)?;
     if image.starts_with(&[0x1f, 0x8b]) {
@@ -181,6 +230,11 @@ pub fn insert(path: &Path, params: &std::ffi::CStr) -> Result<(), String> {
         flate2::read::GzDecoder::new(&image[..]).read_to_end(&mut plain).map_err(fail)?;
         image = plain;
     }
+    Ok(image)
+}
+
+fn insert_image(path: &Path, image: Vec<u8>, params: &std::ffi::CStr) -> Result<(), String> {
+    let fail = |e: io::Error| format!("{}: {}", path.display(), e);
     match init_module(&image, params) {
         // ENODEV: the module found no hardware it can drive, which is not a fault.
         Ok(()) | Err(rustix::io::Errno::EXIST) | Err(rustix::io::Errno::NODEV) => Ok(()),
@@ -283,7 +337,19 @@ impl Loader {
     fn scan(&mut self) -> bool {
         let mut found = Vec::new();
         hardware(Path::new("/sys/devices"), &mut found);
-        found.iter().fold(false, |new, alias| self.device(alias) | new)
+        let mut new = false;
+        let mut order = Vec::new();
+        for alias in &found {
+            if !self.seen.insert(alias.clone()) {
+                continue;
+            }
+            new = true;
+            for name in self.index.resolve(alias) {
+                self.index.plan(name, &mut self.loaded, &mut order);
+            }
+        }
+        self.index.load_planned(&order);
+        new
     }
 }
 
@@ -384,6 +450,16 @@ pub fn params(args: &[String]) -> Result<CString, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plan_lists_dependencies_first_and_each_module_once() {
+        let index = Index::parse("c: b a\nb: a\na:\nd: a\n", "");
+        let mut done = HashSet::new();
+        let mut order = Vec::new();
+        index.plan("c", &mut done, &mut order);
+        index.plan("d", &mut done, &mut order);
+        assert_eq!(order, ["a", "b", "c", "d"]);
+    }
 
     #[test]
     fn patterns() {
