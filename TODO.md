@@ -294,7 +294,7 @@
   - *(2026-12-21, `[~]`: **`docs/hardware.md` (new, linked from README)**: a matrix with only what was run: the NUC (its devices from `moolux diag`: i7-7567U, Intel graphics `8086:5927`, Intel Wireless `8086:24fd`, Bluetooth `8087:0a2b`; what works there and what the NUC cannot show: no camera, battery, backlight), QEMU/KVM (the `tests/run.sh` groups), and `Not tried` for VirtualBox and VMware (the `.vmdk` is only booted from its disk in QEMU), Ventoy, and every laptop; features by hardware with the same rule, and how to send a machine's `moolux diag`. **One click for the browser (R-09)**: the wizard's \"Get a full web browser\" now opens Software already searched for Chromium (`desk store chromium`, new `Store::searching_for`, unit test) so the Install button is the next click; the label says so. It cannot install by itself: the bundle needs a place to download from (R-12) and an administrator's password; **not seen on a screen**. **Release dry run**: `python3 scripts/check-release.py` (Q-107) is the dry run of the `v0.9.0-beta.0` workflow; the tag itself is the owner's. `./scripts/size-budget.sh` ok on the images in `build/` (the GUI initramfs is 136 of 160 MiB). **Needs physical machines**: the laptop and VM rows of the table above, the Ventoy boot, and R-10's suspend, brightness, battery and HiDPI on a laptop.)*
   - *(2026-12-20: `fuzz/` goes from 4 to 9 targets: new `att`, `sdp`, `eir`, `dhcp`, `dhcp6`, each with a seed corpus; `cargo run --manifest-path fuzz/Cargo.toml --bin replay` (CI) now also runs damaged copies of every corpus file from `crates/mangle.rs` (~46 000 inputs, 1.2 s, no panic found). Already covered by the crates' own `mangle` tests and left as they were: `eap`, `sae`, the shell parser (it needs the whole `shell` module, so no standalone target), `wpa`, `ie`, `nl80211`, `mgmt`, `uhid`, `mdns`, `rfb`. `l2cap` holds no parser (a wrapper of the kernel's sockets); `tar` and `zip` are read by the `tar` and `zip` crates, not by our code. `dhcp::parse_reply`, `dhcp6::parse` and their result types became `pub` for this. Still not run: the real `cargo +nightly fuzz` (no nightly here); no crash found, so no new regression file beyond the seeds.)*
 
-### Prioritas 4 — Performance & Stabilitas Runtime (`[Q-113]`–`[Q-118]`) *(Target test langsung: `7978-moolux` / `itpd-7978`)*
+### Prioritas 4 — Performance & Stabilitas Runtime (`[Q-113]`–`[Q-127]`) *(Target test langsung: `7978-moolux` / `itpd-7978`)*
 
 - [~] **[Q-113] Reduksi Audio Latency untuk Call (`moolux-sound`, `moolux-desk`)**
   - Turunkan buffer `dmix` browser dari 16384 frame (~0.34 s) ke `period 512 / buffer 2048` dan queue `soundd` dari 200 ms ke ~50 ms (dengan fallback otomatis bila terjadi *underrun*/crackle) agar latency panggilan (Meet/Zoom) mendekati ≤ 0.2 s.
@@ -316,6 +316,33 @@
 - [ ] **[Q-118] Hardware Video Decode (`VA-API`) di Bundle Chromium (`scripts/build-chromium.sh`, `moolux-desk`)**
   - Bundel dan verifikasi driver VA-API (`iHD` / `radeonsi`) agar playback video dan remote desktop tidak 100% membebani CPU.
   - *Verify:* cek `vainfo` / `chrome://gpu` dan CPU usage saat playback 1080p di `7978-moolux`.
+- [ ] **[Q-119] Non-Blocking DRM Page Flip di Main `poll()` Loop (`moolux-desk/src/output.rs`, `server.rs`)**
+  - Daftarkan `card.as_fd()` (`POLLIN`) ke `libc::poll()` di event loop utama dan tunda `present()` berikutnya sampai `DRM_EVENT_FLIP_COMPLETE` diterima agar `wait_flip()` sinkron (~16 ms di 60 Hz) tidak memblokir pembacaan input, Wayland clients, dan VNC remote.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` dan ukur input-to-photon latency serta smoothness pointer/scroll di `7978-moolux`.
+- [ ] **[Q-120] Explicit Damage Tracking & Eliminasi Full-Frame Diff / Shadow Copy (`moolux-desk/src/output.rs`, `server/`)**
+  - Propagasikan dirty-rect compositor dan `wl_surface::damage` / `damage_buffer` agar `render()` hanya menggambar area berubah dan `present()` menulis langsung ke backbuffer DRM tanpa scan full-frame `changed(&self.last, frame, w)` maupun shadow copy `self.last` (~8.3 MB di 1080p).
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` dan bandingkan frame time + RSS `desk` di `7978-moolux`.
+- [ ] **[Q-121] Eliminasi Idle Wakeup, Forced Redraw 5 Detik & Re-Parse `~/.desk.conf` (`moolux-desk/src/server.rs`)**
+  - Cache `~/.desk.conf` berdasarkan `mtime`/`inotify` (tidak di-parse ~10× tiap 5 detik), set `state.dirty = true` hanya bila jam (menit), jaringan/sinyal, baterai, atau Bluetooth benar-benar berubah, dan perpanjang timeout `wait_ms()` saat idle tanpa animasi/cursor blink untuk menaikkan C-state residency CPU.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` dan cek wakeup/s (`powertop` / `/proc/stat`) saat desktop idle di `7978-moolux`.
+- [ ] **[Q-122] Zero-Allocation Hot Event Loop (`moolux-desk/src/server.rs`)**
+  - Pindahkan buffer `fds`, `gone`, dan `requests` ke luar loop `while !state.quit` dengan `.clear()` + `.extend(...)` agar nol alokasi heap pada setiap iterasi event/mouse move.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+- [ ] **[Q-123] Evaluasi Custom Global Allocator Pengganti `musl` `mallocng` (`Cargo.toml`, `moolux-desk`, `moolux-web`, `moolux-sshd`)**
+  - Uji `#[global_allocator]` performa tinggi (mis. pure-Rust `talc` atau `mimalloc`) pada binary hot-path yang rentan lock contention / high-churn di `x86_64-unknown-linux-musl`, lalu bandingkan throughput, RSS, dan ukuran binary.
+  - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`, `./scripts/size-budget.sh`, dan `python3 tests/bench.py`.
+- [ ] **[Q-124] Profil Kompilasi `opt-level = 3` untuk Crate Kripto & Audio (`Cargo.toml`)**
+  - Tambahkan override `[profile.release.package.moolux-sshd]` dan `[profile.release.package.moolux-sound]` (`opt-level = 3` atau `2`) guna meningkatkan throughput enkripsi SSH/SFTP/SOCKS5 dan margin real-time audio mixing (`[Q-113]`) sambil tetap dalam batas `scripts/size-budget.sh`.
+  - *Verify:* `cargo build --release --target x86_64-unknown-linux-musl` dan `./scripts/size-budget.sh`.
+- [ ] **[Q-125] Fast-Path Stamp Verification di `drivers::to_disk` (`moolux-init/src/drivers.rs`)**
+  - Simpan stamp hash base-layer / `uname -r` + build ID di `/persist/.moolux-drivers/.stamp` agar boot berikutnya langsung bind-mount dan membebaskan RAM tanpa membaca & membandingkan byte-per-byte seluruh ~135 MiB `/lib/modules` & `/lib/firmware` via `same_file()`.
+  - *Verify:* `cargo test -p moolux-init --target x86_64-unknown-linux-musl` dan bandingkan `dmesg | grep moolux:` sebelum/sesudah di `7978-moolux`.
+- [ ] **[Q-126] Paralelisasi / Batching `modprobe` Saat Boot (`moolux-init/src/main.rs`)**
+  - Muat daftar modul kernel independen secara paralel atau batch dalam satu proses `modprobe` (tanpa fork/exec berulang) untuk memangkas fase *drivers settled* (~4.4 s di NUC).
+  - *Verify:* `python3 tests/bench.py` dan bandingkan timestamp `dmesg | grep moolux:` di `7978-moolux`.
+- [ ] **[Q-127] Userspace PSI OOM Guard (`/proc/pressure/memory`) (`moolux-health`, `moolux-init`)** *(pelengkap `[Q-116]`)*
+  - Tambahkan watcher ringan terhadap `/proc/pressure/memory` (`some`/`full avg10`); bila tekanan melewati ambang kritis (`full avg10 > 50%` dan available RAM+swap < 5%), terminasi proses non-kritis ber-`oom_score_adj` tertinggi (renderer tab browser) sebelum compositor membeku karena thrashing.
+  - *Verify:* `cargo test -p moolux-health -p moolux-init --target x86_64-unknown-linux-musl` dan uji beban multi-tab Chromium di `7978-moolux`.
 
 ### Menunggu Verifikasi Langsung di NUC (`[~]` — Kode Sudah Ada, Jangan Dikerjakan Ulang Sebelum Tes NUC)
 
