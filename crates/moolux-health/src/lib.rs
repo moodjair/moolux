@@ -5,6 +5,7 @@
 pub mod crash;
 pub mod ext4;
 pub mod monitor;
+pub mod psi;
 pub mod size;
 pub mod swap;
 

@@ -617,6 +617,7 @@ fn main() {
     tune::apply();
     // After the sysctl settings (swappiness) and before services start using memory.
     let swap = moolux_health::swap::boot();
+    thread::spawn(moolux_health::psi::run);
     init_network();
     mark("network started");
     print_banner();
