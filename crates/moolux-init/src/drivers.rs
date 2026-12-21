@@ -75,6 +75,73 @@ fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
+/// A cheap fingerprint of a tree, without reading any file: every path with its kind, its
+/// size (or link target) and, if asked, its modification time. The initramfs keeps the times
+/// of the build, so the copy in memory has the same fingerprint on every boot of one build.
+fn shape(dir: &Path, with_time: bool) -> io::Result<u64> {
+    fn eat(hash: &mut u64, bytes: &[u8]) {
+        for &b in bytes {
+            *hash = (*hash ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+        }
+        // A separator, so that "ab","c" and "a","bc" differ.
+        *hash = (*hash ^ 0xff).wrapping_mul(0x100_0000_01b3);
+    }
+    fn walk(dir: &Path, rel: &Path, with_time: bool, hash: &mut u64) -> io::Result<()> {
+        let mut entries = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let path = rel.join(entry.file_name());
+            eat(hash, path.as_os_str().as_encoded_bytes());
+            let meta = fs::symlink_metadata(entry.path())?;
+            if meta.is_dir() {
+                eat(hash, b"d");
+                walk(&entry.path(), &path, with_time, hash)?;
+            } else if meta.file_type().is_symlink() {
+                eat(hash, b"l");
+                eat(hash, fs::read_link(entry.path())?.as_os_str().as_encoded_bytes());
+            } else {
+                eat(hash, b"f");
+                eat(hash, &meta.len().to_le_bytes());
+                if with_time {
+                    use std::os::unix::fs::MetadataExt;
+                    eat(hash, &meta.mtime().to_le_bytes());
+                }
+            }
+        }
+        Ok(())
+    }
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    walk(dir, Path::new(""), with_time, &mut hash)?;
+    Ok(hash)
+}
+
+fn kernel_release() -> String {
+    fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_string()
+}
+
+/// What a stamp says: the memory copy's fingerprint (with this kernel) and the shape of the
+/// copy on the disk once it was complete.
+fn stamp_text(source: &Path, stored: &Path) -> io::Result<String> {
+    Ok(format!("{} {:016x} {:016x}\n", kernel_release(), shape(source, true)?, shape(stored, false)?))
+}
+
+/// `mirror`, unless the stamp from a finished copy of this very build still fits: then the
+/// ~135 MiB are not read at all, only listed. The stamp is removed before any change and
+/// written after a complete, verified copy, so a power cut leaves no stamp that lies.
+/// (Bit rot inside a file of the copy is not looked for on the fast path; `moolux.ramdrivers`
+/// or deleting the store forces a full check.)
+fn ensure(from: &Path, to: &Path, stamp: &Path) -> io::Result<()> {
+    if let (Ok(old), Ok(now)) = (fs::read_to_string(stamp), stamp_text(from, to)) {
+        if old == now {
+            return Ok(());
+        }
+    }
+    let _ = fs::remove_file(stamp);
+    mirror(from, to)?;
+    rustix::fs::sync();
+    fs::write(stamp, stamp_text(from, to)?)
+}
+
 /// Make `to` hold exactly what `from` holds. Files that are already right are only read, so
 /// a boot after the first writes nothing.
 fn mirror(from: &Path, to: &Path) -> io::Result<()> {
@@ -144,7 +211,8 @@ fn release() -> Result<u64, String> {
         if free_on(STORE).saturating_add(size(&stored)) < bytes.saturating_add(SPARE) {
             return Err(format!("not enough room on the data disk for {}", place));
         }
-        mirror(Path::new(place), &stored).map_err(|e| format!("copying {}: {}", place, e))?;
+        let stamp = Path::new(STORE).join(format!("{name}.stamp"));
+        ensure(Path::new(place), &stored, &stamp).map_err(|e| format!("copying {}: {}", place, e))?;
         ready.push((place, name, stored, bytes));
     }
     if ready.is_empty() {
@@ -213,6 +281,33 @@ mod tests {
         assert!(!to.join("extra").exists());
         assert_eq!(fs::read_to_string(to.join("b")).unwrap(), "b");
         assert_eq!(size(&from), 100_001);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_matching_stamp_skips_the_copy_and_any_change_brings_it_back() {
+        let base = std::env::temp_dir().join(format!("moolux-drivers-stamp-{}", std::process::id()));
+        let (from, to, stamp) = (base.join("from"), base.join("to"), base.join("to.stamp"));
+        fs::create_dir_all(from.join("sub")).unwrap();
+        fs::write(from.join("sub/a"), vec![1u8; 5000]).unwrap();
+        ensure(&from, &to, &stamp).unwrap();
+        assert!(stamp.exists());
+        // Tamper with the copy without changing its shape: the fast path does not look.
+        fs::write(to.join("sub/a"), vec![2u8; 5000]).unwrap();
+        ensure(&from, &to, &stamp).unwrap();
+        assert_eq!(fs::read(to.join("sub/a")).unwrap()[0], 2);
+        // A file missing from the copy, or the memory tree changing: a full copy follows.
+        fs::remove_file(to.join("sub/a")).unwrap();
+        ensure(&from, &to, &stamp).unwrap();
+        assert_eq!(fs::read(to.join("sub/a")).unwrap()[0], 1);
+        fs::write(from.join("new"), "n").unwrap();
+        ensure(&from, &to, &stamp).unwrap();
+        assert_eq!(fs::read_to_string(to.join("new")).unwrap(), "n");
+        // No stamp, full check again (and the tampered byte is repaired).
+        fs::write(to.join("sub/a"), vec![2u8; 5000]).unwrap();
+        fs::remove_file(&stamp).unwrap();
+        ensure(&from, &to, &stamp).unwrap();
+        assert_eq!(fs::read(to.join("sub/a")).unwrap()[0], 1);
         let _ = fs::remove_dir_all(&base);
     }
 }
