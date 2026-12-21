@@ -21,7 +21,8 @@ use rustix::stdio::{stdin, stdout};
 use rustix::termios::{
     isatty, tcgetattr, tcgetwinsize, tcsetattr, LocalModes, OptionalActions, Termios,
 };
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, Notify};
@@ -99,6 +100,148 @@ fn split_forward_parts(spec: &str) -> Result<Vec<String>, String> {
     Ok(parts)
 }
 
+/// A dynamic SOCKS5 port forwarding specification: `[bind_address:]port`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DynamicForwardSpec {
+    pub bind_addr: String,
+    pub bind_port: u16,
+}
+
+impl DynamicForwardSpec {
+    pub fn parse(spec: &str) -> Result<Self, String> {
+        let parts = split_forward_parts(spec)?;
+        let (bind_raw, port_str) = match parts.as_slice() {
+            [bp] => (None, bp.as_str()),
+            [ba, bp] => (Some(ba.as_str()), bp.as_str()),
+            _ => {
+                return Err(format!(
+                    "invalid dynamic forward specification '{}' (expected [bind:]port)",
+                    spec
+                ));
+            }
+        };
+        let bind_port: u16 = port_str
+            .parse()
+            .map_err(|_| format!("invalid bind port '{}' in '{}'", port_str, spec))?;
+        let bind_addr = match bind_raw {
+            None => "127.0.0.1".to_string(),
+            Some("" | "*") => "0.0.0.0".to_string(),
+            Some(addr) => addr.to_string(),
+        };
+        Ok(Self { bind_addr, bind_port })
+    }
+}
+
+/// Handle one incoming SOCKS5 (RFC 1928) CONNECT client and bridge it through SSH direct-tcpip.
+async fn handle_socks5(
+    mut tcp: TcpStream,
+    peer: SocketAddr,
+    sess: Arc<russh::client::Handle<ClientHandler>>,
+) {
+    let mut header = [0u8; 2];
+    if tcp.read_exact(&mut header).await.is_err() || header[0] != 0x05 {
+        return;
+    }
+    let nmethods = header[1] as usize;
+    let mut methods = vec![0u8; nmethods];
+    if tcp.read_exact(&mut methods).await.is_err() {
+        return;
+    }
+    if !methods.contains(&0x00) {
+        let _ = tcp.write_all(&[0x05, 0xFF]).await;
+        return;
+    }
+    if tcp.write_all(&[0x05, 0x00]).await.is_err() {
+        return;
+    }
+
+    let mut req = [0u8; 4];
+    if tcp.read_exact(&mut req).await.is_err() || req[0] != 0x05 {
+        return;
+    }
+    if req[1] != 0x01 {
+        let _ = tcp
+            .write_all(&[0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+            .await;
+        return;
+    }
+
+    let target_host = match req[3] {
+        0x01 => {
+            let mut b = [0u8; 4];
+            if tcp.read_exact(&mut b).await.is_err() {
+                return;
+            }
+            Ipv4Addr::from(b).to_string()
+        }
+        0x03 => {
+            let mut len = [0u8; 1];
+            if tcp.read_exact(&mut len).await.is_err() {
+                return;
+            }
+            let mut domain = vec![0u8; len[0] as usize];
+            if tcp.read_exact(&mut domain).await.is_err() {
+                return;
+            }
+            match String::from_utf8(domain) {
+                Ok(s) if !s.is_empty() => s,
+                _ => {
+                    let _ = tcp
+                        .write_all(&[0x05, 0x04, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                        .await;
+                    return;
+                }
+            }
+        }
+        0x04 => {
+            let mut b = [0u8; 16];
+            if tcp.read_exact(&mut b).await.is_err() {
+                return;
+            }
+            Ipv6Addr::from(b).to_string()
+        }
+        _ => {
+            let _ = tcp
+                .write_all(&[0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                .await;
+            return;
+        }
+    };
+
+    let mut port_buf = [0u8; 2];
+    if tcp.read_exact(&mut port_buf).await.is_err() {
+        return;
+    }
+    let target_port = u16::from_be_bytes(port_buf) as u32;
+
+    match sess
+        .channel_open_direct_tcpip(
+            target_host,
+            target_port,
+            peer.ip().to_string(),
+            peer.port() as u32,
+        )
+        .await
+    {
+        Ok(channel) => {
+            if tcp
+                .write_all(&[0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                .await
+                .is_err()
+            {
+                return;
+            }
+            let mut stream = channel.into_stream();
+            let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
+        }
+        Err(_) => {
+            let _ = tcp
+                .write_all(&[0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                .await;
+        }
+    }
+}
+
 /// Wraps a `ProxyCommand` subprocess's stdin/stdout as a bidirectional async stream.
 struct ProxyStream {
     child: Child,
@@ -173,6 +316,7 @@ pub struct ConnectOptions {
     pub user_known_hosts_file: Option<String>,
     pub server_alive_interval: Option<u64>,
     pub server_alive_count_max: Option<usize>,
+    pub connect_timeout: Option<u64>,
     pub batch_mode: bool,
     pub no_inactivity_timeout: bool,
     pub remote_forwards: Arc<Mutex<HashMap<u16, (String, u16)>>>,
@@ -630,7 +774,19 @@ pub async fn connect_with_options(
             }
         }
     } else {
-        match russh::client::connect(config, (host.as_str(), port), handler).await {
+        let connect_fut = russh::client::connect(config, (host.as_str(), port), handler);
+        let res = if let Some(secs) = opts.connect_timeout.filter(|&s| s > 0) {
+            match tokio::time::timeout(Duration::from_secs(secs), connect_fut).await {
+                Ok(r) => r,
+                Err(_) => {
+                    eprintln!("ssh: connect to {}:{} timed out after {}s", host, port, secs);
+                    return Err(255);
+                }
+            }
+        } else {
+            connect_fut.await
+        };
+        match res {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("ssh: connect to {}:{} failed: {}", host, port, e);
@@ -782,6 +938,11 @@ fn apply_option(
                 *exit_on_forward_failure = Some(b);
             }
         }
+        "connecttimeout" => {
+            if let Ok(n) = val.parse() {
+                opts.connect_timeout = Some(n);
+            }
+        }
         "batchmode" => {
             if let Some(b) = crate::ssh_config::parse_bool(val) {
                 opts.batch_mode = b;
@@ -806,7 +967,7 @@ fn apply_option(
     }
 }
 
-const USAGE: &str = "Usage: ssh [-N] [-p port] [-i keyfile] [-l user] [-L [bind:]port:host:hostport] [-R [bind:]port:host:hostport] [-o Option=Value] [user@]host [command...]";
+const USAGE: &str = "Usage: ssh [-N] [-p port] [-i keyfile] [-l user] [-L [bind:]port:host:hostport] [-R [bind:]port:host:hostport] [-D [bind:]port] [-o Option=Value] [user@]host [command...]";
 
 pub async fn run_ssh_client(args: &[String]) -> i32 {
     let mut opts = ConnectOptions {
@@ -816,6 +977,7 @@ pub async fn run_ssh_client(args: &[String]) -> i32 {
     let mut no_exec = false;
     let mut local_forwards: Vec<ForwardSpec> = Vec::new();
     let mut remote_forwards: Vec<ForwardSpec> = Vec::new();
+    let mut dynamic_forwards: Vec<DynamicForwardSpec> = Vec::new();
     let mut exit_on_forward_failure: Option<bool> = None;
     let mut target: Option<String> = None;
     let mut remote_cmd: Vec<String> = Vec::new();
@@ -899,6 +1061,20 @@ pub async fn run_ssh_client(args: &[String]) -> i32 {
                 }
                 i += 2;
             }
+            "-D" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("ssh: -D requires [bind:]port");
+                    return 1;
+                };
+                match DynamicForwardSpec::parse(val) {
+                    Ok(spec) => dynamic_forwards.push(spec),
+                    Err(e) => {
+                        eprintln!("ssh: {}", e);
+                        return 1;
+                    }
+                }
+                i += 2;
+            }
             "-o" => {
                 let Some(val) = args.get(i + 1) else {
                     eprintln!("ssh: -o requires an option");
@@ -932,6 +1108,16 @@ pub async fn run_ssh_client(args: &[String]) -> i32 {
             s if s.starts_with("-R") && s.len() > 2 => {
                 match ForwardSpec::parse(&s[2..], true) {
                     Ok(spec) => remote_forwards.push(spec),
+                    Err(e) => {
+                        eprintln!("ssh: {}", e);
+                        return 1;
+                    }
+                }
+                i += 1;
+            }
+            s if s.starts_with("-D") && s.len() > 2 => {
+                match DynamicForwardSpec::parse(&s[2..]) {
+                    Ok(spec) => dynamic_forwards.push(spec),
                     Err(e) => {
                         eprintln!("ssh: {}", e);
                         return 1;
@@ -1044,6 +1230,30 @@ pub async fn run_ssh_client(args: &[String]) -> i32 {
                         }
                     }
                 });
+            }
+        });
+    }
+
+    // Set up dynamic SOCKS5 port forwards (-D)
+    for spec in dynamic_forwards {
+        let listener = match TcpListener::bind((spec.bind_addr.as_str(), spec.bind_port)).await {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!(
+                    "ssh: dynamic port forwarding failed for {}:{}: {}",
+                    spec.bind_addr, spec.bind_port, e
+                );
+                if fail_on_fwd {
+                    return 255;
+                }
+                continue;
+            }
+        };
+        let sess = Arc::clone(&session);
+        tokio::spawn(async move {
+            while let Ok((tcp, peer)) = listener.accept().await {
+                let sess = Arc::clone(&sess);
+                tokio::spawn(handle_socks5(tcp, peer, sess));
             }
         });
     }
@@ -1249,6 +1459,34 @@ mod tests {
             "::1"
         );
         assert!(ForwardSpec::parse("bad:spec", false).is_err());
+    }
+
+    #[test]
+    fn dynamic_forward_spec_parsing() {
+        assert_eq!(
+            DynamicForwardSpec::parse("1080").unwrap(),
+            DynamicForwardSpec {
+                bind_addr: "127.0.0.1".into(),
+                bind_port: 1080,
+            }
+        );
+        assert_eq!(
+            DynamicForwardSpec::parse("127.0.0.1:1080").unwrap(),
+            DynamicForwardSpec {
+                bind_addr: "127.0.0.1".into(),
+                bind_port: 1080,
+            }
+        );
+        assert_eq!(
+            DynamicForwardSpec::parse("*:1080").unwrap().bind_addr,
+            "0.0.0.0"
+        );
+        assert_eq!(
+            DynamicForwardSpec::parse("[::1]:1080").unwrap().bind_addr,
+            "::1"
+        );
+        assert!(DynamicForwardSpec::parse("127.0.0.1:1080:extra").is_err());
+        assert!(DynamicForwardSpec::parse("notaport").is_err());
     }
 
     #[test]
