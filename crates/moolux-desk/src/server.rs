@@ -918,13 +918,15 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
     (state.link, state.signal) = panel::link();
     let mut events = Vec::new();
     let mut remote = remote::Remote::new();
+    let mut fds: Vec<libc::pollfd> = Vec::new();
+    let mut gone: Vec<usize> = Vec::new();
     while !state.quit {
-        let mut fds: Vec<libc::pollfd> = [listener.as_raw_fd(), display.backend().poll_fd().as_raw_fd()]
+        fds.clear();
+        fds.extend([listener.as_raw_fd(), display.backend().poll_fd().as_raw_fd()]
             .into_iter()
             .chain([state.session.as_ref().map_or(-1, |s| s.requests.as_raw_fd())])
             .chain(devices.iter().map(|d| d.file.as_raw_fd()))
-            .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 })
-            .collect();
+            .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }));
         // The remote screen's sockets go last: the indexes above stay as they are.
         fds.extend(remote.fds());
         // SAFETY: a valid array of pollfd of the given length.
@@ -937,8 +939,9 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         }
         input::turn(&mut events, output.turn, &mut touched);
         // An unplugged device would otherwise keep waking the loop.
-        let gone: Vec<usize> = (0..devices.len()).filter(|&i| fds[i + 3].revents & (libc::POLLHUP | libc::POLLERR) != 0).collect();
-        for i in gone.into_iter().rev() {
+        gone.clear();
+        gone.extend((0..devices.len()).filter(|&i| fds[i + 3].revents & (libc::POLLHUP | libc::POLLERR) != 0));
+        for &i in gone.iter().rev() {
             devices.remove(i);
         }
         if scanned.elapsed().as_secs() >= 2 {

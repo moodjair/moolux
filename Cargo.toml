@@ -52,6 +52,12 @@ strip = true
 [profile.release.package.moolux-ui]
 opt-level = 3
 
+[profile.release.package.moolux-sshd]
+opt-level = 3
+
+[profile.release.package.moolux-sound]
+opt-level = 3
+
 [profile.release.package.moolux-desk]
 opt-level = 3
 

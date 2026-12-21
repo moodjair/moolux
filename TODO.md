@@ -325,15 +325,17 @@
 - [ ] **[Q-121] Eliminasi Idle Wakeup, Forced Redraw 5 Detik & Re-Parse `~/.desk.conf` (`moolux-desk/src/server.rs`)**
   - Cache `~/.desk.conf` berdasarkan `mtime`/`inotify` (tidak di-parse ~10× tiap 5 detik), set `state.dirty = true` hanya bila jam (menit), jaringan/sinyal, baterai, atau Bluetooth benar-benar berubah, dan perpanjang timeout `wait_ms()` saat idle tanpa animasi/cursor blink untuk menaikkan C-state residency CPU.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` dan cek wakeup/s (`powertop` / `/proc/stat`) saat desktop idle di `7978-moolux`.
-- [ ] **[Q-122] Zero-Allocation Hot Event Loop (`moolux-desk/src/server.rs`)**
+- [~] **[Q-122] Zero-Allocation Hot Event Loop (`moolux-desk/src/server.rs`)**
   - Pindahkan buffer `fds`, `gone`, dan `requests` ke luar loop `while !state.quit` dengan `.clear()` + `.extend(...)` agar nol alokasi heap pada setiap iterasi event/mouse move.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl`.
+  - *(2026-12-21 (Claude): `fds` and `gone` now live outside the `while !state.quit` loop (`clear()` + `extend`), so the poll array and the unplugged-device list no longer allocate per iteration. `cargo test -p moolux-desk` ok (284). `requests`/`events` were already reused.)*
 - [ ] **[Q-123] Evaluasi Custom Global Allocator Pengganti `musl` `mallocng` (`Cargo.toml`, `moolux-desk`, `moolux-web`, `moolux-sshd`)**
   - Uji `#[global_allocator]` performa tinggi (mis. pure-Rust `talc` atau `mimalloc`) pada binary hot-path yang rentan lock contention / high-churn di `x86_64-unknown-linux-musl`, lalu bandingkan throughput, RSS, dan ukuran binary.
   - *Verify:* `cargo test --workspace --target x86_64-unknown-linux-musl`, `./scripts/size-budget.sh`, dan `python3 tests/bench.py`.
-- [ ] **[Q-124] Profil Kompilasi `opt-level = 3` untuk Crate Kripto & Audio (`Cargo.toml`)**
+- [~] **[Q-124] Profil Kompilasi `opt-level = 3` untuk Crate Kripto & Audio (`Cargo.toml`)**
   - Tambahkan override `[profile.release.package.moolux-sshd]` dan `[profile.release.package.moolux-sound]` (`opt-level = 3` atau `2`) guna meningkatkan throughput enkripsi SSH/SFTP/SOCKS5 dan margin real-time audio mixing (`[Q-113]`) sambil tetap dalam batas `scripts/size-budget.sh`.
   - *Verify:* `cargo build --release --target x86_64-unknown-linux-musl` dan `./scripts/size-budget.sh`.
+  - *(2026-12-21 (Claude): `[profile.release.package.moolux-sshd]` and `moolux-sound` set to `opt-level = 3`; `cargo build --release` of both ok. Image size not re-measured (`size-budget.sh` only checks the ISOs already in `build/`): run it at the next checkpoint rebuild.)*
 - [ ] **[Q-125] Fast-Path Stamp Verification di `drivers::to_disk` (`moolux-init/src/drivers.rs`)**
   - Simpan stamp hash base-layer / `uname -r` + build ID di `/persist/.moolux-drivers/.stamp` agar boot berikutnya langsung bind-mount dan membebaskan RAM tanpa membaca & membandingkan byte-per-byte seluruh ~135 MiB `/lib/modules` & `/lib/firmware` via `same_file()`.
   - *Verify:* `cargo test -p moolux-init --target x86_64-unknown-linux-musl` dan bandingkan `dmesg | grep moolux:` sebelum/sesudah di `7978-moolux`.
