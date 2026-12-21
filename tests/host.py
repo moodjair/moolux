@@ -477,8 +477,41 @@ def subshell():
     a.kill()
 
 
+def publish_isos():
+    """publish-release.sh puts the ISOs of the bundle's version beside it (dry run, in a copy)."""
+    print('publish: ISOs')
+    d = folder('publish')
+    os.makedirs(d + '/scripts')
+    os.makedirs(d + '/build')
+    for name in ('publish-release.sh', 'make-release.sh'):
+        shutil.copy(ROOT + '/scripts/' + name, d + '/scripts/' + name)
+    key = d + '/update.key'
+    subprocess.run(['openssl', 'genpkey', '-algorithm', 'ed25519', '-out', key], check=True, capture_output=True)
+    write(d + '/release', 'version=9.8.7\nserial=20261221000000\n')
+    subprocess.run(['tar', '-C', d, '-cf', d + '/build/moolux-9.8.7.bundle', 'release'], check=True)
+    env = dict(os.environ, UPDATE_KEY=key)
+    run = lambda **extra: subprocess.run(['sh', d + '/scripts/publish-release.sh', 'build/moolux-9.8.7.bundle', '--dry-run'],
+                                         cwd=d, env=dict(env, **extra), capture_output=True, text=True)
+    write(d + '/build/moolux-9.8.7.iso', 'desktop')
+    r = run()
+    check('a missing CLI ISO stops the publish', r.returncode != 0 and 'moolux-cli-9.8.7.iso is missing' in r.stderr, r.stderr)
+    check('NO_ISO=1 publishes the bundle alone', run(NO_ISO='1').returncode == 0)
+    check('another channel needs no ISO', run(CHANNEL='testing').returncode == 0)
+    write(d + '/build/moolux-cli-9.8.7.iso', 'server')
+    write(d + '/build/moolux-cli-9.8.7-vm.iso', 'vm')
+    write(d + '/build/moolux-cli-9.8.6.iso', 'old')
+    r = run()
+    sums = d + '/build/release/SHA256SUMS-9.8.7'
+    check('with both ISOs the dry run passes', r.returncode == 0, r.stdout + r.stderr)
+    check('SHA256SUMS names the ISOs of this version only', os.path.exists(sums) and
+          sorted(l.split()[1] for l in read(sums).splitlines()) ==
+          ['moolux-9.8.7.iso', 'moolux-cli-9.8.7-vm.iso', 'moolux-cli-9.8.7.iso'], os.path.exists(sums) and read(sums))
+    check('the sums are right', subprocess.run(['sha256sum', '-c', sums], cwd=d + '/build', capture_output=True).returncode == 0)
+
+
 if __name__ == '__main__':
     try:
+        publish_isos()
         setup()
         shell()
         history()
