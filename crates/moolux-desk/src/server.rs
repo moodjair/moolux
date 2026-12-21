@@ -714,12 +714,44 @@ fn clock() -> String {
         .unwrap_or_default()
 }
 
+thread_local! {
+    /// Settings files as last read: path -> (modified, length, text). The desktop asks for
+    /// a dozen settings every few seconds; a file is read again only when it changed.
+    static CONF_CACHE: std::cell::RefCell<std::collections::HashMap<String, (Option<std::time::SystemTime>, u64, Option<String>)>> = Default::default();
+    /// Counts the times a file was found changed, so that the loop can tell.
+    static CONF_CHANGES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times a settings file has been found different from before (the first read
+/// of each counts too).
+fn conf_changes() -> u64 {
+    CONF_CHANGES.with(|c| c.get())
+}
+
+/// The text of a settings file: only an ordinary small file (reading a pipe would stall the
+/// whole desktop), read again only when its time or length changed.
+fn conf_text(path: &str) -> Option<String> {
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file() && m.len() < 4096);
+    let stamp = meta.as_ref().map(|m| (m.modified().ok(), m.len()));
+    CONF_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some((time, len, text)) = cache.get(path) {
+            if stamp == Some((*time, *len)) || (stamp.is_none() && text.is_none()) {
+                return text.clone();
+            }
+        }
+        let text = stamp.and_then(|_| std::fs::read_to_string(path).ok());
+        let (time, len) = stamp.unwrap_or((None, 0));
+        cache.insert(path.to_string(), (time, len, text.clone()));
+        CONF_CHANGES.with(|c| c.set(c.get() + 1));
+        text
+    })
+}
+
 /// A `key=value` line of the user's own settings, else of those for everybody.
 fn setting(home: Option<&str>, key: &str) -> Option<String> {
-    // Only an ordinary small file: reading a pipe would stall the whole desktop.
-    let read = |p: String| std::fs::metadata(&p).ok().filter(|m| m.is_file() && m.len() < 4096).and_then(|_| std::fs::read_to_string(p).ok());
     let find = |text: String| text.lines().find_map(|l| l.strip_prefix(key).map(String::from));
-    home.and_then(|h| read(format!("{}/.desk.conf", h))).and_then(find).or_else(|| read(settings::CONFIG.into()).and_then(find))
+    home.and_then(|h| conf_text(&format!("{}/.desk.conf", h))).and_then(find).or_else(|| conf_text(settings::CONFIG).and_then(find))
 }
 
 /// The time spent suspended since boot: the clock that counts sleep less the one that
@@ -1070,8 +1102,8 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             asked = Instant::now();
             panel::follow_zone(&mut zone_seen);
             let now = clock();
-            // Also picks up a new background.
-            state.dirty = true;
+            // The panel is drawn again only when something it shows (or a setting) changed.
+            let before = (state.clock.clone(), state.link, state.signal, state.battery, state.bluetooth, conf_changes());
             state.clock = now;
             (state.link, state.signal) = panel::link();
             if state.popup == Some(Popup::Network) {
@@ -1085,6 +1117,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             }
             for note in warnings.news(state.session.is_some() && !state.screen_locked, matches!(state.link, panel::Link::Wifi | panel::Link::Wired)) {
                 state.notify(note);
+                state.dirty = true;
             }
             let home = state.session.as_ref().map(|s| s.user.home.clone());
             let value = |key| setting(home.as_deref(), key).unwrap_or_default();
@@ -1105,6 +1138,10 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             lock_after = setting(state.session.as_ref().map(|s| s.user.home.as_str()), "lock=").and_then(|v| v.parse().ok()).or(Some(10));
             // Also turns the evening schedule on and off as the clock passes its hours.
             state.read_night_light();
+            let after = (state.clock.clone(), state.link, state.signal, state.battery, state.bluetooth, conf_changes());
+            if before != after || resized {
+                state.dirty = true;
+            }
         }
         state.tip_tick();
         // The pointer goes on the cursor plane unless someone watches from afar, who would
@@ -1182,6 +1219,25 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_settings_file_is_read_again_only_when_it_changed() {
+        let dir = std::env::temp_dir().join(format!("desk-conf-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let home = dir.to_str().unwrap();
+        let file = dir.join(".desk.conf");
+        std::fs::write(&file, "theme=dark\n").unwrap();
+        assert_eq!(setting(Some(home), "theme=").as_deref(), Some("dark"));
+        let seen = conf_changes();
+        // Asked again: from the cache, no change counted.
+        assert_eq!(setting(Some(home), "theme=").as_deref(), Some("dark"));
+        assert_eq!(conf_changes(), seen);
+        // A different length is a change, whatever the clock says.
+        std::fs::write(&file, "theme=light\n").unwrap();
+        assert_eq!(setting(Some(home), "theme=").as_deref(), Some("light"));
+        assert!(conf_changes() > seen);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn xwayland_window_is_named_after_its_program() {
