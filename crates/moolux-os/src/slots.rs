@@ -494,7 +494,24 @@ fn frugal() -> Option<Frugal> {
 /// Init mounts the folder of a folder install here.
 const FRUGAL_BOOT: &str = "/persist/boot";
 
-fn menu(serial: bool, has_other: bool, windows: bool, frugal: Option<&Frugal>) -> String {
+/// Kernel parameters added to the menu by hand (such as `video=HDMI-A-1:1280x720@60D` for a
+/// screen the kernel does not find by itself): the words of the main entry's `linux` line
+/// that the menu does not write itself. Rewriting the menu keeps them, or a machine that
+/// needed one loses its screen after an update.
+fn added_by_hand(cfg: &str) -> String {
+    let Some(line) = cfg.lines().map(str::trim_start).find(|l| l.starts_with("linux ")) else { return String::new() };
+    const OURS: [&str; 8] = ["console=", "init=", "panic=", "psi=", "pci=", "moolux.wait=", "moolux.slot=", "moolux.persist="];
+    const WORDS: [&str; 7] = ["moolux.frugal", "quiet", "loglevel=3", "nomodeset", "moolux.text", "moolux.rescue", "moolux.nopersist"];
+    let mut kept: Vec<&str> = Vec::new();
+    for word in line.split_whitespace().skip(2) {
+        if !OURS.iter().any(|p| word.starts_with(p)) && !WORDS.contains(&word) && !kept.contains(&word) {
+            kept.push(word);
+        }
+    }
+    kept.iter().map(|w| format!(" {}", w)).collect()
+}
+
+fn menu(serial: bool, has_other: bool, windows: bool, frugal: Option<&Frugal>, kept: &str) -> String {
     // The last console= gets the shell. `init=/init` makes a broken /init a panic (and so a
     // reboot into the old version) instead of letting the kernel fall back to /bin/sh.
     let console = if serial {
@@ -509,7 +526,7 @@ fn menu(serial: bool, has_other: bool, windows: bool, frugal: Option<&Frugal>) -
     };
     let entry = |indent: &str, title: &str, slot: &str, extra: &str| {
         format!(
-            "{indent}menuentry \"{title}\" {{\n{indent}    linux {base}/{slot}/vmlinuz {console} init=/init panic=10 pci=noaer moolux.wait=5 moolux.slot={slot}{place}{extra}\n{indent}    initrd {base}/{slot}/initrd\n{indent}}}\n"
+            "{indent}menuentry \"{title}\" {{\n{indent}    linux {base}/{slot}/vmlinuz {console} init=/init panic=10 psi=1 pci=noaer moolux.wait=5 moolux.slot={slot}{place}{extra}\n{indent}    initrd {base}/{slot}/initrd\n{indent}}}\n"
         )
     };
     let mut out = String::from(
@@ -552,10 +569,10 @@ if [ \"$slot\" = \"b\" ]; then set prev_slot=a; else set prev_slot=b; fi
         );
         out = out.replace("set default_slot=a\n", &format!("search --no-floppy --fs-uuid --set=root {}\nset default_slot=a\n", f.uuid));
     }
-    let quiet = if serial { "" } else { " quiet loglevel=3" };
-    out.push_str(&entry("", "MooLux OS", "$slot", quiet));
+    let quiet = format!("{kept}{}", if serial { "" } else { " quiet loglevel=3" });
+    out.push_str(&entry("", "MooLux OS", "$slot", &quiet));
     if has_other {
-        out.push_str(&entry("", "MooLux OS (previous version)", "$prev_slot", quiet));
+        out.push_str(&entry("", "MooLux OS (previous version)", "$prev_slot", &quiet));
     }
     out.push_str("submenu \"Advanced options\" {\n");
     out.push_str(&entry("    ", "MooLux OS (safe graphics, no video driver)", "$slot", " nomodeset"));
@@ -565,8 +582,8 @@ if [ \"$slot\" = \"b\" ]; then set prev_slot=a; else set prev_slot=b; fi
     }
     out.push_str(&entry("    ", "MooLux OS (text console, no desktop)", "$slot", " moolux.text"));
     out.push_str(&entry("    ", "MooLux Rescue (recovery shell)", "$slot", " moolux.rescue"));
-    out.push_str(&entry("    ", "MooLux OS: slot a", "a", ""));
-    out.push_str(&entry("    ", "MooLux OS: slot b", "b", ""));
+    out.push_str(&entry("    ", "MooLux OS: slot a", "a", kept));
+    out.push_str(&entry("    ", "MooLux OS: slot b", "b", kept));
     out.push_str("}\n");
     if windows {
         out.push_str("menuentry \"Windows Boot Manager\" {\n    search --file --no-floppy --set=root /EFI/Microsoft/Boot/bootmgfw.efi\n    chainloader /EFI/Microsoft/Boot/bootmgfw.efi\n}\n");
@@ -580,11 +597,11 @@ fn has_other_slot(root: &Path, active: &str) -> bool {
 
 pub fn write_menu_with_windows(root: &Path, serial: bool, windows: bool) -> Result<(), String> {
     let has_other = root.join("a/vmlinuz").is_file() && root.join("b/vmlinuz").is_file();
-    replace_menu(root, &menu(serial, has_other, windows, None))
+    replace_menu(root, &menu(serial, has_other, windows, None, ""))
 }
 
 pub fn write_frugal_menu(root: &Path, serial: bool, frugal: &Frugal) -> Result<(), String> {
-    replace_menu(root, &menu(serial, false, false, Some(frugal)))
+    replace_menu(root, &menu(serial, false, false, Some(frugal), ""))
 }
 
 fn replace_menu(root: &Path, text: &str) -> Result<(), String> {
@@ -606,8 +623,9 @@ fn serial_from_cfg_or_cmdline(root: &Path) -> bool {
 fn sync_menu(root: &Path, active: &str) -> Result<(), String> {
     let windows = root.join("EFI/Microsoft/Boot/bootmgfw.efi").is_file()
         || fs::read_to_string(root.join("grub/grub.cfg")).is_ok_and(|c| c.contains("Windows Boot Manager"));
-    let desired = menu(serial_from_cfg_or_cmdline(root), has_other_slot(root, active), windows, frugal().as_ref());
-    if fs::read_to_string(root.join("grub/grub.cfg")).ok().as_deref() == Some(desired.as_str()) {
+    let current = fs::read_to_string(root.join("grub/grub.cfg")).unwrap_or_default();
+    let desired = menu(serial_from_cfg_or_cmdline(root), has_other_slot(root, active), windows, frugal().as_ref(), &added_by_hand(&current));
+    if current == desired {
         return Ok(());
     }
     replace_menu(root, &desired)
@@ -942,7 +960,7 @@ mod tests {
         let f = super::frugal_of(line).unwrap();
         assert_eq!(f, super::Frugal { uuid: "ab-cd".into(), dir: "os/moolux".into() });
         assert_eq!(super::frugal_of("moolux.slot=a moolux.persist=UUID=ab:/x"), None, "made by hand: no slots");
-        let m = super::menu(false, true, false, Some(&f));
+        let m = super::menu(false, true, false, Some(&f), "");
         assert!(m.contains("search --no-floppy --fs-uuid --set=root ab-cd\n"));
         assert!(m.contains("linux /os/moolux/boot/$slot/vmlinuz"));
         assert!(m.contains("initrd /os/moolux/boot/$prev_slot/initrd"));
@@ -957,7 +975,7 @@ mod tests {
     #[test]
     fn menu_has_a_picture_on_bios_and_a_safe_graphics_entry() {
         for serial in [false, true] {
-            let m = super::menu(serial, true, false, None);
+            let m = super::menu(serial, true, false, None, "");
             assert!(m.contains("if [ \"$grub_platform\" = pc ]; then\n    set gfxpayload=1024x768x32,auto\n"));
             assert!(m.contains("menuentry \"MooLux OS\" {\n"));
             assert!(m.contains("menuentry \"MooLux OS (previous version)\" {\n"));
@@ -974,13 +992,37 @@ mod tests {
     }
 
     #[test]
+    fn a_rewritten_menu_keeps_what_was_added_by_hand() {
+        let f = super::Frugal { uuid: "ab-cd".into(), dir: "moolux7".into() };
+        // The 7978 case: video= added by hand, psi=1 doubled by a hand edit.
+        let by_hand = super::menu(false, true, false, Some(&f), "")
+            .replace(" moolux.frugal moolux.persist=", " moolux.frugal video=HDMI-A-1:1280x720@60D moolux.persist=")
+            .replace(" psi=1 ", " psi=1 psi=1 ");
+        let kept = super::added_by_hand(&by_hand);
+        assert_eq!(kept, " video=HDMI-A-1:1280x720@60D");
+        let m = super::menu(false, true, false, Some(&f), &kept);
+        let lines: Vec<&str> = m.lines().filter(|l| l.trim_start().starts_with("linux ")).collect();
+        let with = |w: &str| lines.iter().filter(|l| l.contains(w)).count();
+        // Main, previous, slot a, slot b; not safe graphics, text or rescue.
+        assert_eq!(with("video=HDMI-A-1:1280x720@60D"), 4);
+        assert!(lines.iter().all(|l| l.matches("psi=1").count() == 1));
+        assert!(!lines.iter().any(|l| l.contains("nomodeset") && l.contains("video=")));
+        // Rewriting it again changes nothing.
+        assert_eq!(super::menu(false, true, false, Some(&f), &super::added_by_hand(&m)), m);
+        // A menu of our own keeps nothing extra, serial or not.
+        for serial in [false, true] {
+            assert_eq!(super::added_by_hand(&super::menu(serial, true, false, None, "")), "");
+        }
+    }
+
+    #[test]
     fn menu_without_other_slot_omits_previous_and_fallback() {
-        let m = super::menu(false, false, false, None);
+        let m = super::menu(false, false, false, None, "");
         assert!(m.contains("menuentry \"MooLux OS\" {\n"));
         assert!(!m.contains("previous version"));
         assert!(!m.contains("set fallback=1"));
         assert!(m.contains("submenu \"Advanced options\" {\n"));
-        let w = super::menu(false, false, true, None);
+        let w = super::menu(false, false, true, None, "");
         assert!(w.contains("Windows Boot Manager"));
         assert!(w.contains("/EFI/Microsoft/Boot/bootmgfw.efi"));
     }
