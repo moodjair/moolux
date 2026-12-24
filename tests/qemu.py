@@ -295,11 +295,23 @@ OVMF = '/usr/share/OVMF/OVMF_CODE_4M.fd'
 
 
 def monitor(path, *commands):
+    """Send monitor commands; returns what the monitor printed."""
+    out = b''
     with socket.socket(socket.AF_UNIX) as s:
         s.connect(path)
+        s.settimeout(0.5)
         for c in commands:
             s.sendall((c + '\n').encode())
             time.sleep(0.15)
+            try:
+                while True:
+                    chunk = s.recv(65536)
+                    if not chunk:
+                        break
+                    out += chunk
+            except socket.timeout:
+                pass
+    return out.decode(errors='replace')
 
 
 def serial_entry(vm, entry=1):
@@ -1396,6 +1408,20 @@ def usb_eject():
         check('other devices are left alone', 'no drive on USB device' in out, out)
         out = vm.run('wifi usb-eject 46f4:0001; sleep 3; head -c 16 /dev/sr0', 60)
         check('the eject command opens the drive', 'No medium' in out, out)
+        # A kernel that ignores the device (the Alpine lts kernel and 0bda:1a2b) makes no
+        # drive of it: the same commands then go over USB itself. The tray is watched from
+        # QEMU's side, which the guest cannot fake.
+        tray = lambda: monitor(mon, 'info block cd')
+        monitor(mon, 'change cd ' + disc)
+        out = tray()
+        check('the CD is back, tray closed', 'tray closed' in out.lower(), out)
+        out = vm.run('cd /sys/bus/usb/drivers/usb-storage; for i in *:*; do echo $i > unbind; done; sleep 1; ls /sys/bus/usb/drivers/usb-storage', 60)
+        check('the driver let go of it', not re.search(r'\d-\d.*:1\.0', out), out)
+        out = vm.run('wifi usb-eject 46f4:0001', 60)
+        check('without a driver, the eject goes over USB', 'leave its CD mode' in out, out)
+        time.sleep(2)
+        out = tray()
+        check('and QEMU saw the tray open', 'tray open' in out.lower(), out)
 
         loaded = vm.run('cat /proc/modules')
         extra = [m for m in ('e1000', 'nvme', 'mlx5_core', 'megaraid_sas', 'bnxt_en', 'vmxnet3')
