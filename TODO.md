@@ -304,12 +304,14 @@
 - [ ] **[Q-114] Finalisasi DRM Hardware Overlay Plane / Zero-Copy DMABUF (`moolux-desk/src/output.rs`, `server.rs`)** *(lanjutan `[Q-86]`)*
   - Fokuskan *scanout* langsung untuk jendela fullscreen (video, browser, VNC) guna memangkas copy CPU framebuffer pada resolusi HD/Full HD/4K.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` dan ukur CPU usage `desk` saat playback fullscreen di `7978-moolux`.
-- [ ] **[Q-115] CPU Governor, Power Profile & Thermal Throttling Check (`moolux-os`, `moolux-desk`)**
+- [~] **[Q-115] CPU Governor, Power Profile & Thermal Throttling Check (`moolux-os`, `moolux-desk`)**
   - Tambahkan kontrol/tuning `scaling_governor` (`powersave` / `performance` / `schedutil`) dan `energy_performance_preference` (EPP) sesuai status AC/baterai beserta indikator profile aktif.
   - *Verify:* uji baca/tulis sysfs cpufreq dan pergantian profile langsung di `7978-moolux`.
-- [ ] **[Q-116] Memory Pressure & `zram` Swap (`moolux-os`, `scripts/init`)**
+  - *(2026-12-24 (Claude): most of this already existed (`moolux power performance|balanced|power-saver` writes ACPI platform_profile, EPP and governor; Quick Settings cycles it; `svc` thermal guard lowers the max frequency when hot). Bug fixed: balanced/power-saver always wrote the `powersave` governor, which only scales with intel_pstate in active mode and pins the lowest frequency elsewhere; on `7978-moolux` (intel_cpufreq, governors ondemand/performance/schedutil, no EPP/platform_profile) the command failed outright. `pick_governor` now chooses from `scaling_available_governors` by driver (schedutil/ondemand for balanced, conservative first for power-saver); `moolux power` shows the driver. Unit test `the_governor_scales_on_every_driver`; run on 7978 from /tmp: performance -> `performance`, power-saver/balanced -> `schedutil`, left as it was. NOT done: switching profile by itself on AC/battery (no battery machine to test on), and the Quick Settings label still shows the last choice made there rather than what is set.)*
+- [~] **[Q-116] Memory Pressure & `zram` Swap (`moolux-os`, `scripts/init`)**
   - Aktifkan `zram` (kompresi `zstd`/`lz4`) saat boot untuk mencegah OOM/freeze ketika menjalankan Chromium/Electron dan beberapa tab pada perangkat RAM kecil.
   - *Verify:* uji `swapon` / `zramctl` dan beban multi-tab browser di `7978-moolux` (serta `tests/bench.py`).
+  - *(2026-12-24 (Claude): already in place before this ticket: `moolux-health::swap` makes zram at boot (50 % of RAM, at most 8 GB, zstd > lz4 > lzo-rle), swappiness 100, `moolux swap` to change it, QEMU checks in `tests/qemu.py basic`. On `7978-moolux`: zram0 1.9 G with zstd, swappiness 100. Memory pressure is now also watched by [Q-127] (psi=1 on). NOT done: the multi-tab browser load test on 7978.)*
 - [ ] **[Q-117] Perbaikan Regresi `tests/desktop.py` & Baseline Benchmark Otomatis (`tests/desktop.py`, `tests/bench.py`)**
   - Perbaiki 45 check `tests/desktop.py` yang gagal di `HEAD` (seperti tercatat di `[Q-81]`, `[Q-89]`, `[Q-90]`) agar regresi performa compositor (frame time, CPU idle, RAM footprint) kembali terdeteksi otomatis.
   - *Verify:* `python3 tests/desktop.py` dan `python3 tests/bench.py`.
