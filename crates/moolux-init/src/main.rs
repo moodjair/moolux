@@ -570,7 +570,7 @@ fn share_media() {
 
 /// A line in the kernel's log (`dmesg`), which carries the time since the kernel started:
 /// where the boot spends its time, also on a machine with no console to look at.
-fn mark(what: &str) {
+pub(crate) fn mark(what: &str) {
     use std::io::Write;
     if let Ok(mut kmsg) = fs::OpenOptions::new().write(true).open("/dev/kmsg") {
         let _ = kmsg.write_all(format!("<6>moolux: {}\n", what).as_bytes());

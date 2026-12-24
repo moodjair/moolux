@@ -240,10 +240,12 @@ pub fn to_disk() {
     if cmdline.split_whitespace().any(|w| w == "moolux.ramdrivers") {
         return;
     }
+    let start = std::time::Instant::now();
     match release() {
         Ok(0) => {}
-        Ok(bytes) => eprintln!("[init] drivers and firmware are used from the data disk: {} MiB of memory freed", bytes >> 20),
-        Err(e) => eprintln!("[init] drivers stay in memory: {}", e),
+        // In the kernel log too, beside the other boot marks, to see what the stamp saves.
+        Ok(bytes) => crate::mark(&format!("drivers on the data disk, {} MiB of memory freed in {:.1} s", bytes >> 20, start.elapsed().as_secs_f32())),
+        Err(e) => crate::mark(&format!("drivers stay in memory: {}", e)),
     }
 }
 

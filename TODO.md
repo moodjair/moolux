@@ -312,9 +312,10 @@
   - Aktifkan `zram` (kompresi `zstd`/`lz4`) saat boot untuk mencegah OOM/freeze ketika menjalankan Chromium/Electron dan beberapa tab pada perangkat RAM kecil.
   - *Verify:* uji `swapon` / `zramctl` dan beban multi-tab browser di `7978-moolux` (serta `tests/bench.py`).
   - *(2026-12-24 (Claude): already in place before this ticket: `moolux-health::swap` makes zram at boot (50 % of RAM, at most 8 GB, zstd > lz4 > lzo-rle), swappiness 100, `moolux swap` to change it, QEMU checks in `tests/qemu.py basic`. On `7978-moolux`: zram0 1.9 G with zstd, swappiness 100. Memory pressure is now also watched by [Q-127] (psi=1 on). NOT done: the multi-tab browser load test on 7978.)*
-- [ ] **[Q-117] Perbaikan Regresi `tests/desktop.py` & Baseline Benchmark Otomatis (`tests/desktop.py`, `tests/bench.py`)**
+- [~] **[Q-117] Perbaikan Regresi `tests/desktop.py` & Baseline Benchmark Otomatis (`tests/desktop.py`, `tests/bench.py`)**
   - Perbaiki 45 check `tests/desktop.py` yang gagal di `HEAD` (seperti tercatat di `[Q-81]`, `[Q-89]`, `[Q-90]`) agar regresi performa compositor (frame time, CPU idle, RAM footprint) kembali terdeteksi otomatis.
   - *Verify:* `python3 tests/desktop.py` dan `python3 tests/bench.py`.
+  - *(2026-12-24 (Claude): `python3 tests/desktop.py` on HEAD (`be10755` + Q-121/Q-122 desk changes): **78 ok, 0 failures**; the 45 failures noted in Q-81/Q-89/Q-90 no longer happen. The benchmark gate already exists (`MAX_BOOT_S`/`MAX_USED_MIB` in `ci.yml` and `release.yml`); today: CLI 4.5 s to a shell, 111 MiB used (ceiling 120: close), drivers settled 2.3 s; lts-gui 5.1 s, 390 MiB (ceiling 500). `tests/qemu.py monitor()` now returns the monitor's output (used by the eject test). Left `[~]` only because the CLI memory figure is 9 MiB from its ceiling: worth a look before it trips CI.)*
 - [ ] **[Q-118] Hardware Video Decode (`VA-API`) di Bundle Chromium (`scripts/build-chromium.sh`, `moolux-desk`)**
   - Bundel dan verifikasi driver VA-API (`iHD` / `radeonsi`) agar playback video dan remote desktop tidak 100% membebani CPU.
   - *Verify:* cek `vainfo` / `chrome://gpu` dan CPU usage saat playback 1080p di `7978-moolux`.
