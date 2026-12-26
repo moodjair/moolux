@@ -186,6 +186,8 @@ struct Resize {
 struct Pending {
     buffer: Option<Option<wl_buffer::WlBuffer>>,
     frames: Vec<wl_callback::WlCallback>,
+    /// Explicit surface damage accumulated before `wl_surface::commit` (Q-120).
+    damage: Option<ui::Rect>,
 }
 
 /// What a surface currently shows, copied out of the client's buffer at commit.
@@ -198,6 +200,8 @@ pub struct SurfaceData {
     /// The window geometry inside the buffer: what is the window, without its shadow.
     geometry: Mutex<Option<(i32, i32, i32, i32)>>,
     xdg: Mutex<Option<xdg_surface::XdgSurface>>,
+    /// Duplicated DMA-BUF fd + metadata for fullscreen hardware overlay scanout (Q-114).
+    scanout: Mutex<Option<(OwnedFd, crate::output::overlay::ScanoutRequest)>>,
 }
 
 struct Pool {
@@ -274,6 +278,12 @@ struct State {
     /// What the open menu lists and where in it the user is.
     start_menu: menu::Menu,
     dirty: bool,
+    /// Explicit damage rect accumulated from Wayland surface commits this tick (Q-120).
+    commit_damage: Option<ui::Rect>,
+    /// Set when a commit cannot be represented as a single sub-rect (first frame, resize, etc.).
+    commit_full: bool,
+    /// True when the DRM output exposes a hardware overlay plane (Q-114).
+    has_overlay: bool,
     mods: u32,
     locked: u32,
     serial: u32,
@@ -855,6 +865,9 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         menu: false,
         start_menu: menu::Menu::default(),
         dirty: true,
+        commit_damage: None,
+        commit_full: true,
+        has_overlay: output.overlay().is_some(),
         mods: 0,
         // Num Lock on, as on the text console.
         locked: 16,
@@ -952,17 +965,27 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
     let mut remote = remote::Remote::new();
     let mut fds: Vec<libc::pollfd> = Vec::new();
     let mut gone: Vec<usize> = Vec::new();
+    let mut pending_damage: Option<ui::Rect> = None;
+    let mut pending_full = true;
     while !state.quit {
         fds.clear();
-        fds.extend([listener.as_raw_fd(), display.backend().poll_fd().as_raw_fd()]
+        fds.extend([
+            listener.as_raw_fd(),
+            display.backend().poll_fd().as_raw_fd(),
+            state.session.as_ref().map_or(-1, |s| s.requests.as_raw_fd()),
+            output.flip_fd().unwrap_or(-1),
+        ]
             .into_iter()
-            .chain([state.session.as_ref().map_or(-1, |s| s.requests.as_raw_fd())])
             .chain(devices.iter().map(|d| d.file.as_raw_fd()))
             .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }));
         // The remote screen's sockets go last: the indexes above stay as they are.
         fds.extend(remote.fds());
+        let wait = output.flip_wait_ms().map_or(state.wait_ms(), |f| state.wait_ms().min(f));
         // SAFETY: a valid array of pollfd of the given length.
-        unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, state.wait_ms()) };
+        unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, wait) };
+        if fds[3].revents & libc::POLLIN != 0 {
+            output.finish_flip();
+        }
         while let Ok((stream, _)) = listener.accept() {
             let _ = dh.insert_client(stream, Arc::new(Quiet));
         }
@@ -972,7 +995,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         input::turn(&mut events, output.turn, &mut touched);
         // An unplugged device would otherwise keep waking the loop.
         gone.clear();
-        gone.extend((0..devices.len()).filter(|&i| fds[i + 3].revents & (libc::POLLHUP | libc::POLLERR) != 0));
+        gone.extend((0..devices.len()).filter(|&i| fds[i + 4].revents & (libc::POLLHUP | libc::POLLERR) != 0));
         for &i in gone.iter().rev() {
             devices.remove(i);
         }
@@ -1080,6 +1103,10 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         if state.osd.is_some_and(|(_, t)| t.elapsed() >= OSD_TIME) {
             (state.osd, state.dirty) = (None, true);
         }
+        let pre_dirty = state.dirty;
+        state.dirty = false;
+        state.commit_damage = None;
+        state.commit_full = false;
         display.dispatch_clients(&mut state).map_err(|e| e.to_string())?;
         state.tick();
         state.pointers.retain(|p| p.is_alive());
@@ -1175,30 +1202,74 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         state.record_tick(&back);
         state.note_popup();
         state.sync_activation();
-        state.dirty |= state.fade.is_some() || state.starting.is_some() || state.menu_fading() || state.popup_fading();
-        let drew = state.dirty;
-        if state.dirty {
-            state.dirty = false;
-            let mut canvas = Canvas { px: &mut back, w: screen.0, h: screen.1 };
-            state.draw(&mut canvas);
-            if let Some(area) = state.shot.take() {
-                state.save_shot(&canvas, area);
+        let non_commit_dirty = pre_dirty
+            || state.dirty
+            || state.commit_full
+            || state.fade.is_some()
+            || state.starting.is_some()
+            || state.menu_fading()
+            || state.popup_fading();
+        state.dirty = false;
+        if non_commit_dirty {
+            pending_full = true;
+            pending_damage = None;
+        } else if let Some(r) = state.commit_damage.take() {
+            if !pending_full {
+                pending_damage = Some(crate::output::joined(pending_damage, r));
             }
-            // The night light is laid over only on the way to the screen: the picture kept
-            // in `back`, which screenshots are taken from, stays true to its colours.
-            if let Some((old, since)) = &state.fade {
-                let done = since.elapsed().as_secs_f32() / FADE.as_secs_f32();
-                if done >= 1.0 || old.len() != back.len() {
-                    state.fade = None;
-                } else {
-                    // Quick at first, settling at the end (as the menu does).
-                    let a = menu::crossfade_alpha(done);
-                    for (now, before) in back.iter_mut().zip(old).filter(|(now, before)| **now != **before) {
-                        *now = crate::canvas::mix(*before, *now, a);
+        }
+        let need_draw = pending_full || pending_damage.is_some();
+        let mut drew = false;
+        if need_draw && !output.is_flipping() {
+            let damage = if pending_full { None } else { pending_damage };
+            pending_full = false;
+            pending_damage = None;
+            // Q-114: direct fullscreen hardware overlay scanout when unobstructed.
+            let overlay_ok = state.has_overlay
+                && !state.greeting()
+                && !state.menu
+                && state.popup.is_none()
+                && state.ext.popups.is_empty()
+                && state.osd.is_none()
+                && state.notes.is_empty()
+                && state.fade.is_none()
+                && state.starting.is_none()
+                && state.shot.is_none()
+                && !remote.connected()
+                && state.recording.is_none()
+                && !state.ext.quick.overview
+                && state.fullscreen().is_some_and(|i| {
+                    state.windows[i]
+                        .surface
+                        .data::<SurfaceData>()
+                        .and_then(|d| d.scanout.lock().ok())
+                        .is_some_and(|g| {
+                            g.as_ref().is_some_and(|(fd, req)| output.present_overlay(fd.as_fd(), req))
+                        })
+                });
+            if !overlay_ok {
+                let mut canvas = Canvas { px: &mut back, w: screen.0, h: screen.1 };
+                state.draw(&mut canvas);
+                if let Some(area) = state.shot.take() {
+                    state.save_shot(&canvas, area);
+                }
+                // The night light is laid over only on the way to the screen: the picture kept
+                // in `back`, which screenshots are taken from, stays true to its colours.
+                if let Some((old, since)) = &state.fade {
+                    let done = since.elapsed().as_secs_f32() / FADE.as_secs_f32();
+                    if done >= 1.0 || old.len() != back.len() {
+                        state.fade = None;
+                    } else {
+                        // Quick at first, settling at the end (as the menu does).
+                        let a = menu::crossfade_alpha(done);
+                        for (now, before) in back.iter_mut().zip(old).filter(|(now, before)| **now != **before) {
+                            *now = crate::canvas::mix(*before, *now, a);
+                        }
                     }
                 }
+                output.present(&back, damage, state.warm);
+                drew = true;
             }
-            output.present(&back, state.warm);
             state.send_frames();
         }
         state.frames_tick();
@@ -1207,6 +1278,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         }
         display.flush_clients().map_err(|e| e.to_string())?;
     }
+    output.clear_overlay();
     remote.shutdown();
     for mut child in state.children {
         let _ = child.kill();

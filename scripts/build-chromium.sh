@@ -15,7 +15,7 @@ docker run --rm --cpus="${CPUS:-4}" --memory="${MEMORY:-6g}" -v "$ROOT_DIR/build
     apt-get update -q
     apt-get install -y -q --no-install-recommends chromium ca-certificates fonts-dejavu-core fonts-liberation \
         fonts-droid-fallback fonts-noto-color-emoji \
-        libvulkan1 libcurl3t64-gnutls libegl1 libgles2 libgl1-mesa-dri mesa-va-drivers intel-media-va-driver vainfo
+        libvulkan1 libcurl3t64-gnutls libegl1 libgles2 libgl1-mesa-dri mesa-va-drivers intel-media-va-driver i965-va-driver vainfo
     fc-cache -f
     dpkg-query -W -f "\${Version}\n" chromium > /tmp/version
     mkdir -p /tmp/s/chromium

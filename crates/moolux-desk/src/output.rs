@@ -4,10 +4,11 @@
 //! where there is one, so that moving it draws nothing.
 
 use std::fs::{File, OpenOptions};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
+use std::time::{Duration, Instant};
 
-use drm::buffer::{Buffer, DrmFourcc};
-use drm::control::{self, connector, crtc, dumbbuffer::DumbBuffer, dumbbuffer::DumbMapping, framebuffer, ClipRect, Device as ControlDevice, PageFlipFlags};
+use drm::buffer::{self, Buffer, DrmFourcc, DrmModifier, PlanarBuffer};
+use drm::control::{self, connector, crtc, dumbbuffer::DumbBuffer, dumbbuffer::DumbMapping, framebuffer, ClipRect, Device as ControlDevice, FbCmd2Flags, PageFlipFlags};
 use drm::Device;
 
 use crate::light::Warm;
@@ -58,16 +59,51 @@ struct Pointer {
     shown: bool,
 }
 
+/// A linear single-plane DMA-BUF imported as a DRM GEM handle for overlay scanout.
+struct DmabufPlanar {
+    handle: buffer::Handle,
+    size: (u32, u32),
+    format: DrmFourcc,
+    stride: u32,
+    offset: u32,
+}
+
+impl PlanarBuffer for DmabufPlanar {
+    fn size(&self) -> (u32, u32) {
+        self.size
+    }
+    fn format(&self) -> DrmFourcc {
+        self.format
+    }
+    fn modifier(&self) -> Option<DrmModifier> {
+        None
+    }
+    fn pitches(&self) -> [u32; 4] {
+        [self.stride, 0, 0, 0]
+    }
+    fn handles(&self) -> [Option<buffer::Handle>; 4] {
+        [Some(self.handle), None, None, None]
+    }
+    fn offsets(&self) -> [u32; 4] {
+        [self.offset, 0, 0, 0]
+    }
+}
+
+/// Maximum time to wait for a pending DRM page flip before assuming the event was lost.
+const FLIP_TIMEOUT: Duration = Duration::from_millis(100);
+
 pub struct Output {
     card: Card,
     screens: [Screen; 2],
     front: usize,
     /// A flip was asked for and has not happened yet.
     flipping: bool,
+    /// When the in-flight page flip was submitted.
+    flip_since: Option<Instant>,
     /// False once the driver refused a flip: the shown buffer is then written directly.
     flips: bool,
-    /// The last frame given, and through which filter, to find what changed.
-    last: Vec<u32>,
+    /// Force a full-screen upload on the next present (startup, modeset, DPMS wake, mirror).
+    full_next: bool,
     warm: Option<u32>,
     pointer: Option<Pointer>,
     /// False while the monitor is powered down: nothing is drawn to it.
@@ -87,29 +123,22 @@ pub struct Output {
     /// until tried; false once it refused, and the filter is applied while copying again.
     gamma_hw: Option<bool>,
     overlay: Option<overlay::OverlayInfo>,
+    /// Active imported DMA-BUF framebuffer + GEM handle currently displayed on `overlay`.
+    overlay_fb: Option<(framebuffer::Handle, buffer::Handle)>,
     /// The filter the gamma tables hold now.
     gamma_for: Option<Warm>,
 }
 
-/// The smallest rectangle holding every pixel that differs between two frames `w` wide.
-fn changed(old: &[u32], new: &[u32], w: usize) -> Option<Rect> {
-    let mut rows = old.chunks_exact(w).zip(new.chunks_exact(w)).enumerate().filter(|(_, (a, b))| a != b);
-    let (first, (a, b)) = rows.next()?;
-    let span = |a: &[u32], b: &[u32]| {
-        let left = a.iter().zip(b).position(|(a, b)| a != b).unwrap_or(0);
-        let right = a.iter().zip(b).rposition(|(a, b)| a != b).unwrap_or(0);
-        (left, right)
-    };
-    let (mut left, mut right) = span(a, b);
-    let mut bottom = first;
-    for (y, (a, b)) in rows {
-        let (l, r) = span(a, b);
-        (left, right, bottom) = (left.min(l), right.max(r), y);
-    }
-    Some(Rect { x: left as i32, y: first as i32, w: (right - left + 1) as i32, h: (bottom - first + 1) as i32 })
+/// Clamp `r` to `[0, w) x [0, h)`, returning `None` if the intersection is empty.
+pub fn clamp_rect(r: Rect, w: i32, h: i32) -> Option<Rect> {
+    let x0 = r.x.clamp(0, w);
+    let y0 = r.y.clamp(0, h);
+    let x1 = r.x.saturating_add(r.w).clamp(0, w);
+    let y1 = r.y.saturating_add(r.h).clamp(0, h);
+    (x1 > x0 && y1 > y0).then_some(Rect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 })
 }
 
-fn joined(a: Option<Rect>, b: Rect) -> Rect {
+pub fn joined(a: Option<Rect>, b: Rect) -> Rect {
     let Some(a) = a else { return b };
     let (x, y) = (a.x.min(b.x), a.y.min(b.y));
     Rect { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
@@ -186,7 +215,7 @@ impl Output {
         // Without a cursor plane the desktop draws the pointer itself.
         let pointer = card.create_dumb_buffer((CURSOR as u32, CURSOR as u32), DrmFourcc::Argb8888, 32).ok().map(|buffer| Pointer { buffer, image: Vec::new(), at: (i32::MIN, 0), shown: false });
         let overlay = overlay::find_overlay_plane(&card, crtc);
-        Ok(Output { card, screens, front: 0, flipping: false, flips: true, last: Vec::new(), warm: None, pointer, on: true, width: w as i32, height: h as i32, mode: (w as i32, h as i32), percent: 100, turn: 0, mirrors: Vec::new(), crtc, connector: con.handle(), modes: con.modes().to_vec(), gamma_hw: None, gamma_for: None, overlay })
+        Ok(Output { card, screens, front: 0, flipping: false, flip_since: None, flips: true, full_next: true, warm: None, pointer, on: true, width: w as i32, height: h as i32, mode: (w as i32, h as i32), percent: 100, turn: 0, mirrors: Vec::new(), crtc, connector: con.handle(), modes: con.modes().to_vec(), gamma_hw: None, gamma_for: None, overlay, overlay_fb: None })
     }
 
     fn screen(card: &Card, size: (u32, u32)) -> std::io::Result<Screen> {
@@ -218,6 +247,7 @@ impl Output {
         if (self.width, self.height, self.percent, self.turn, self.mode) == (logical.0, logical.1, percent, turn, (w as i32, h as i32)) {
             return false;
         }
+        self.clear_overlay();
         self.wait_flip();
         let size = (w as u32, h as u32);
         let (Ok(a), Ok(b)) = (Self::screen(&self.card, size), Self::screen(&self.card, size)) else { return false };
@@ -234,7 +264,7 @@ impl Output {
         for m in std::mem::take(&mut self.mirrors) {
             self.drop_mirror(m);
         }
-        (self.front, self.last, self.on) = (0, Vec::new(), true);
+        (self.front, self.full_next, self.on) = (0, true, true);
         // The cursor is set again for the new mode.
         if let Some(p) = &mut self.pointer {
             (p.image, p.at, p.shown) = (Vec::new(), (i32::MIN, 0), false);
@@ -293,7 +323,7 @@ impl Output {
             eprintln!("desk: showing the picture on a second monitor, {}x{}", size.0, size.1);
             self.mirrors.push(Mirror { connector: con.handle(), crtc, screen, size: (size.0 as usize, size.1 as usize) });
             // Draw everything again, for the new one too, and give it the tint.
-            self.last = Vec::new();
+            self.full_next = true;
             self.gamma_for = None;
             changed = true;
         }
@@ -347,6 +377,7 @@ impl Output {
         if on == self.on {
             return;
         }
+        self.clear_overlay();
         self.wait_flip();
         // The connector's DPMS values: 0 on, 3 off.
         let dpms = self.card.get_properties(self.connector).ok().and_then(|p| {
@@ -376,7 +407,7 @@ impl Output {
         if on {
             self.watch_mirrors();
         }
-        self.last = Vec::new();
+        self.full_next = true;
         self.gamma_for = None;
         if let Some(p) = &mut self.pointer {
             (p.image, p.at, p.shown) = (Vec::new(), (i32::MIN, 0), false);
@@ -393,9 +424,48 @@ impl Output {
         self.on
     }
 
-    /// Wait for the flip asked for last, so that the buffer to write is off the screen.
+    /// DRM fd to watch in the main `poll()` loop while a page flip is in flight (Q-119).
+    pub fn flip_fd(&self) -> Option<RawFd> {
+        (self.flips && self.flipping).then(|| self.card.0.as_raw_fd())
+    }
+
+    /// True while a non-blocking page flip is still pending completion.
+    pub fn is_flipping(&mut self) -> bool {
+        if self.flipping && self.flip_since.is_some_and(|t| t.elapsed() >= FLIP_TIMEOUT) {
+            self.flipping = false;
+            self.flip_since = None;
+        }
+        self.flipping
+    }
+
+    /// Maximum poll timeout while a flip is in flight so a lost event cannot stall forever.
+    pub fn flip_wait_ms(&self) -> Option<i32> {
+        if !self.flipping {
+            return None;
+        }
+        let left = self.flip_since.map_or(0, |t| FLIP_TIMEOUT.saturating_sub(t.elapsed()).as_millis() as i32);
+        Some(left.clamp(1, 100))
+    }
+
+    /// Drain DRM flip completion events when the main `poll()` loop reports `POLLIN` (Q-119).
+    pub fn finish_flip(&mut self) {
+        if let Ok(events) = self.card.receive_events() {
+            for ev in events {
+                if matches!(ev, control::Event::PageFlip(_)) {
+                    self.flipping = false;
+                    self.flip_since = None;
+                }
+            }
+        } else {
+            self.flipping = false;
+            self.flip_since = None;
+        }
+    }
+
+    /// Synchronous wait used only on modeset / DPMS power transitions.
     fn wait_flip(&mut self) {
         if std::mem::take(&mut self.flipping) {
+            self.flip_since = None;
             let mut fd = libc::pollfd { fd: self.card.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
             // SAFETY: one valid pollfd.
             if unsafe { libc::poll(&mut fd, 1, 100) } > 0 {
@@ -404,26 +474,88 @@ impl Output {
         }
     }
 
+    /// Tear down any active hardware overlay plane framebuffer (Q-114).
+    pub fn clear_overlay(&mut self) {
+        let Some((fb, bo)) = self.overlay_fb.take() else { return };
+        if let Some(info) = &self.overlay {
+            let _ = self.card.set_plane(info.plane, self.crtc, None, 0, (0, 0, 0, 0), (0, 0, 0, 0));
+        }
+        let _ = self.card.destroy_framebuffer(fb);
+        let _ = self.card.close_buffer(bo);
+    }
+
+    /// Present a fullscreen linear DMA-BUF directly on the hardware overlay plane (Q-114).
+    /// Returns `true` on success; on any failure cleans up and lets the caller fall back to
+    /// software compositing.
+    pub fn present_overlay(&mut self, fd: BorrowedFd<'_>, req: &overlay::ScanoutRequest) -> bool {
+        if !self.on || self.turn != 0 || self.percent != 100 || !self.mirrors.is_empty() || self.gamma_hw == Some(false) {
+            self.clear_overlay();
+            return false;
+        }
+        let Some(info) = self.overlay.clone() else { return false };
+        if overlay::can_scanout_fullscreen(req, &info).is_err() {
+            self.clear_overlay();
+            return false;
+        }
+        let fourcc = match req.fourcc {
+            0x3432_5258 => DrmFourcc::Xrgb8888,
+            0x3432_5241 => DrmFourcc::Argb8888,
+            _ => return false,
+        };
+        let Ok(bo) = self.card.prime_fd_to_buffer(fd) else {
+            self.clear_overlay();
+            return false;
+        };
+        let planar = DmabufPlanar {
+            handle: bo,
+            size: (req.width, req.height),
+            format: fourcc,
+            stride: req.stride,
+            offset: req.offset,
+        };
+        let Ok(fb) = self.card.add_planar_framebuffer(&planar, FbCmd2Flags::empty()) else {
+            let _ = self.card.close_buffer(bo);
+            self.clear_overlay();
+            return false;
+        };
+        let dst = (0, 0, req.crtc_width, req.crtc_height);
+        let src = (0, 0, req.width << 16, req.height << 16);
+        if self.card.set_plane(info.plane, self.crtc, Some(fb), 0, dst, src).is_err() {
+            let _ = self.card.destroy_framebuffer(fb);
+            let _ = self.card.close_buffer(bo);
+            self.clear_overlay();
+            return false;
+        }
+        if let Some((old_fb, old_bo)) = self.overlay_fb.replace((fb, bo)) {
+            let _ = self.card.destroy_framebuffer(old_fb);
+            let _ = self.card.close_buffer(old_bo);
+        }
+        true
+    }
+
     /// Put a finished frame (width x height pixels) on the screen.
-    pub fn present(&mut self, frame: &[u32], warm: Option<Warm>) {
+    /// `damage` is an explicit dirty region in desktop coordinates (`None` = whole screen, Q-120).
+    pub fn present(&mut self, frame: &[u32], damage: Option<Rect>, warm: Option<Warm>) {
         if !self.on {
             return;
         }
+        self.clear_overlay();
         let warm = self.tint(warm);
         let (w, h) = (self.width as usize, self.height as usize);
         let tint = warm.map(|warm| warm.apply(0x00ff_ffff));
         let whole = Rect { x: 0, y: 0, w: self.width, h: self.height };
-        let damage = if self.last.len() != frame.len() || tint != self.warm { Some(whole) } else { changed(&self.last, frame, w) };
-        let Some(damage) = damage else { return };
-        self.warm = tint;
-        if self.last.len() == frame.len() {
-            for y in damage.y as usize..(damage.y + damage.h) as usize {
-                let row = y * w + damage.x as usize..y * w + (damage.x + damage.w) as usize;
-                self.last[row.clone()].copy_from_slice(&frame[row]);
-            }
+        let damage = if std::mem::take(&mut self.full_next) || tint != self.warm {
+            whole
         } else {
-            self.last = frame[..w * h].to_vec();
-        }
+            match damage {
+                Some(r) => match clamp_rect(r, self.width, self.height) {
+                    Some(c) => c,
+                    None => return,
+                },
+                None => whole,
+            }
+        };
+        self.warm = tint;
         for s in &mut self.screens {
             s.stale = Some(joined(s.stale, damage));
         }
@@ -431,16 +563,24 @@ impl Output {
             let Some(map) = &mut m.screen.map else { continue };
             let view = View::fitted((w, h), self.turn, m.size);
             let pitch = m.screen.buffer.pitch() as usize;
-            view.draw(map.as_mut(), pitch, &self.last, damage, warm);
+            view.draw(map.as_mut(), pitch, frame, damage, warm);
             let a = view.cover(damage);
             let _ = self.card.dirty_framebuffer(m.screen.fb, &[ClipRect::new(a.x as u16, a.y as u16, (a.x + a.w) as u16, (a.y + a.h) as u16)]);
         }
         if self.flips {
-            self.wait_flip();
+            // Normally the main loop waits asynchronously via `flip_fd()`; fallback if called directly.
+            if self.is_flipping() {
+                self.wait_flip();
+            }
             let back = 1 - self.front;
-            self.write(back, warm);
+            self.write(back, frame, warm);
             match self.card.page_flip(self.crtc, self.screens[back].fb, PageFlipFlags::EVENT, None) {
-                Ok(()) => return (self.front, self.flipping) = (back, true),
+                Ok(()) => {
+                    self.front = back;
+                    self.flipping = true;
+                    self.flip_since = Some(Instant::now());
+                    return;
+                }
                 Err(e) => {
                     eprintln!("desk: no page flips on this screen ({}): drawing on the shown buffer", e);
                     self.flips = false;
@@ -448,7 +588,7 @@ impl Output {
                 }
             }
         }
-        let area = self.write(self.front, warm);
+        let area = self.write(self.front, frame, warm);
         // Virtual screens only repaint what they are told has changed.
         if let Some(a) = area {
             let a = self.view().cover(a);
@@ -456,8 +596,8 @@ impl Output {
         }
     }
 
-    /// Bring a buffer up to the last frame; what was written.
-    fn write(&mut self, which: usize, warm: Option<Warm>) -> Option<Rect> {
+    /// Bring a buffer up to `frame` for its stale area; returns what was written.
+    fn write(&mut self, which: usize, frame: &[u32], warm: Option<Warm>) -> Option<Rect> {
         let view = self.view();
         let screen = &mut self.screens[which];
         let area = screen.stale.take()?;
@@ -465,8 +605,8 @@ impl Output {
         if let Some(map) = &mut screen.map {
             // Unturned at a whole size, rows are copied as they are.
             match view.plain() {
-                Some(k) => copy(map.as_mut(), pitch, &self.last, view.frame.0, k, area, warm),
-                None => view.draw(map.as_mut(), pitch, &self.last, area, warm),
+                Some(k) => copy(map.as_mut(), pitch, frame, view.frame.0, k, area, warm),
+                None => view.draw(map.as_mut(), pitch, frame, area, warm),
             }
         }
         Some(area)
@@ -591,13 +731,15 @@ mod tests {
     }
 
     #[test]
-    fn only_what_changed_is_copied() {
-        let old = vec![0u32; 8 * 6];
-        let mut new = old.clone();
-        assert_eq!(changed(&old, &new, 8).map(|r| (r.x, r.y, r.w, r.h)), None);
+    fn explicit_damage_rect_is_clamped_joined_and_copied() {
+        let mut new = vec![0u32; 8 * 6];
         (new[8 + 5], new[3 * 8 + 2]) = (1, 2);
-        let area = changed(&old, &new, 8).unwrap();
+        // Clamp out-of-bounds damage to the screen rectangle.
+        let area = clamp_rect(Rect { x: 2, y: 1, w: 4, h: 3 }, 8, 6).unwrap();
         assert_eq!((area.x, area.y, area.w, area.h), (2, 1, 4, 3));
+        assert!(clamp_rect(Rect { x: 10, y: 0, w: 2, h: 2 }, 8, 6).is_none());
+        let clipped = clamp_rect(Rect { x: -2, y: -1, w: 4, h: 3 }, 8, 6).unwrap();
+        assert_eq!((clipped.x, clipped.y, clipped.w, clipped.h), (0, 0, 2, 2));
         // Doubled, into a buffer with room to spare on each line.
         let mut out = vec![0xAAu8; 80 * 12];
         copy(&mut out, 80, &new, 8, 2, area, None);

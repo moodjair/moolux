@@ -490,7 +490,7 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
     ]);
     if has_gpu {
         // Video decoding on the graphics chip, where the driver offers it (VA-API).
-        c.args(["--enable-gpu-rasterization", "--ignore-gpu-blocklist", "--enable-features=VaapiVideoDecoder,VaapiVideoEncoder"]);
+        c.args(["--enable-gpu-rasterization", "--ignore-gpu-blocklist", "--enable-zero-copy", "--enable-features=VaapiVideoDecoder,VaapiVideoEncoder,VaapiVideoDecodeLinuxGL"]);
     } else {
         c.arg("--disable-gpu");
     }

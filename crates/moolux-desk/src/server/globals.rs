@@ -64,11 +64,43 @@ impl Dispatch<wl_surface::WlSurface, SurfaceData> for State {
         let Ok(mut pending) = data.pending.lock() else { return };
         match request {
             wl_surface::Request::Attach { buffer, .. } => pending.buffer = Some(buffer),
+            wl_surface::Request::Damage { x, y, width, height }
+            | wl_surface::Request::DamageBuffer { x, y, width, height } => {
+                if width > 0 && height > 0 {
+                    let r = ui::Rect { x, y, w: width, h: height };
+                    pending.damage = Some(crate::output::joined(pending.damage, r));
+                }
+            }
             wl_surface::Request::Frame { callback } => pending.frames.push(init.init(callback, ())),
             wl_surface::Request::Commit => {
                 let attached = pending.buffer.take();
+                let surf_damage = pending.damage.take();
                 drop(pending);
+                let prev_size = Self::size_of(surface);
+                let mut resized = false;
                 if let Some(buffer) = attached {
+                    // Capture a dup'd DMA-BUF fd for fullscreen direct overlay scanout (Q-114).
+                    let is_full = state.has_overlay
+                        && state.fullscreen().is_some_and(|i| &state.windows[i].surface == surface);
+                    let scanout = if is_full {
+                        buffer.as_ref().and_then(|b| b.data::<dmabuf::DmabufBuffer>()).and_then(|d| {
+                            // SAFETY: duplicating a valid open DMA-BUF fd with CLOEXEC.
+                            let dup = unsafe { libc::fcntl(d.raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+                            if dup >= 0 {
+                                use std::os::fd::FromRawFd;
+                                // SAFETY: `dup` is a freshly duplicated owned descriptor.
+                                let owned = unsafe { OwnedFd::from_raw_fd(dup) };
+                                Some((owned, d.scanout_request(state.screen.0 as u32, state.screen.1 as u32)))
+                            } else {
+                                None
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    if let Ok(mut s) = data.scanout.lock() {
+                        *s = scanout;
+                    }
                     let mut reusable = data.image.lock().map(|mut i| std::mem::take(&mut i.2)).unwrap_or_default();
                     let image = buffer
                         .as_ref()
@@ -87,7 +119,8 @@ impl Dispatch<wl_surface::WlSurface, SurfaceData> for State {
                             || b.data::<dmabuf::DmabufBuffer>().is_some_and(|d| d.alpha)
                     });
                     data.alpha.store(alpha, std::sync::atomic::Ordering::Relaxed);
-                    let first = Self::size_of(surface).0 == 0 && image.0 > 0;
+                    let first = prev_size.0 == 0 && image.0 > 0;
+                    resized = (image.0, image.1) != prev_size;
                     if let Ok(mut i) = data.image.lock() {
                         *i = image;
                     }
@@ -104,7 +137,18 @@ impl Dispatch<wl_surface::WlSurface, SurfaceData> for State {
                         }
                     }
                 }
-                state.dirty = true;
+                // Propagate explicit surface damage into desktop coordinates (Q-120).
+                if !resized {
+                    if let (Some(d), Some(win)) = (surf_damage, state.windows.iter().find(|w| &w.surface == surface && !w.minimized && w.desk == state.ext.desks.current)) {
+                        let (ox, oy) = if win.full.is_some() { (0, 0) } else { (win.x, win.y) };
+                        let mapped = ui::Rect { x: d.x.saturating_add(ox), y: d.y.saturating_add(oy), w: d.w, h: d.h };
+                        state.commit_damage = Some(crate::output::joined(state.commit_damage, mapped));
+                    } else {
+                        state.commit_full = true;
+                    }
+                } else {
+                    state.commit_full = true;
+                }
             }
             _ => {}
         }
