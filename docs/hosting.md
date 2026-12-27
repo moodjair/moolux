@@ -15,6 +15,11 @@ A channel is the GitHub release (tag) that holds `manifest`, `manifest.sig` and 
 | `testing` | `https://github.com/moodjair/moolux/releases/download/testing`   |
 | `stable`  | `https://github.com/moodjair/moolux/releases/download/stable`    |
 
+Images read `latest` unless they were built with `UPDATE_CHANNEL=testing|stable`
+(`scripts/build-initramfs.sh` writes it into `/etc/update.conf`). 7.1.14's ISOs read
+`stable`; systems installed from them only get updates once `stable` is published, or after
+`moolux update source https://github.com/moodjair/moolux/releases/download/latest`.
+
 Publish a build (the owner runs this, with a GitHub token; the bundle first, the manifest
 last, only what is in `origin/main`):
 

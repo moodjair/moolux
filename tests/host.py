@@ -507,6 +507,14 @@ def publish_isos():
           sorted(l.split()[1] for l in read(sums).splitlines()) ==
           ['moolux-9.8.7.iso', 'moolux-cli-9.8.7-vm.iso', 'moolux-cli-9.8.7.iso'], os.path.exists(sums) and read(sums))
     check('the sums are right', subprocess.run(['sha256sum', '-c', sums], cwd=d + '/build', capture_output=True).returncode == 0)
+    old = os.path.getmtime(d + '/build/moolux-9.8.7.bundle') - 2 * 86400
+    os.utime(d + '/build/moolux-cli-9.8.7-vm.iso', (old, old))
+    r = run()
+    check('an ISO left from an older build stops the publish',
+          r.returncode != 0 and 'moolux-cli-9.8.7-vm.iso is older than the bundle' in r.stderr, r.stderr)
+    check('images read the channel that publish-release.sh fills by default',
+          'releases/download/%s\\n\' "${UPDATE_CHANNEL:-latest}"' in read(ROOT + '/scripts/build-initramfs.sh') and
+          'CHANNEL="${CHANNEL:-latest}"' in read(ROOT + '/scripts/publish-release.sh'))
 
 
 if __name__ == '__main__':

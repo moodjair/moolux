@@ -39,6 +39,15 @@ if [ "$CHANNEL" = latest ] && [ "${NO_ISO:-}" != 1 ]; then
             exit 1 ;;
         esac
     done
+    # An ISO made long before the bundle is from another build (7.1.14 shipped a -vm ISO left
+    # from a week earlier under the new number): refuse it rather than publish it.
+    BTIME="$(stat -c %Y "$BUNDLE")"
+    for f in $ISOS; do
+        [ "$(stat -c %Y "build/$f")" -ge $((BTIME - 43200)) ] || {
+            echo "[publish] build/$f is older than the bundle by more than 12 hours: make it again (scripts/make-iso.sh)" >&2
+            exit 1
+        }
+    done
     # shellcheck disable=SC2086 # ISOS is a list of plain file names
     (cd build && sha256sum $ISOS) > "$OUT/SHA256SUMS-$VER"
     echo "[publish] ISOs for v$VER:$ISOS"

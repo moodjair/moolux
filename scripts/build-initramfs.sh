@@ -122,11 +122,13 @@ ln -sf /bin/sh "$ROOTFS_DIR/usr/bin/sh"
 ln -sf /bin "$ROOTFS_DIR/sbin"
 ln -sf /bin "$ROOTFS_DIR/usr/sbin"
 
-# Freedesktop os-release & default official update channel.
+# Freedesktop os-release & default official update channel. `latest` is the channel
+# publish-release.sh fills by default; an image pointed at a channel nobody publishes never
+# gets an update (7.1.14 shipped pointing at `stable`, which did not exist).
 VERSION_STR="$(cat "$ROOT_DIR/VERSION")"
 printf 'NAME="MooLux"\nID=moolux\nVERSION="%s"\nVERSION_ID="%s"\nPRETTY_NAME="MooLux %s"\nHOME_URL="https://github.com/moodjair/moolux"\nBUG_REPORT_URL="https://github.com/moodjair/moolux/issues"\n' \
     "$VERSION_STR" "$VERSION_STR" "$VERSION_STR" > "$ROOTFS_DIR/etc/os-release"
-printf 'source=https://github.com/moodjair/moolux/releases/download/%s\n' "${UPDATE_CHANNEL:-stable}" > "$ROOTFS_DIR/etc/update.conf"
+printf 'source=https://github.com/moodjair/moolux/releases/download/%s\n' "${UPDATE_CHANNEL:-latest}" > "$ROOTFS_DIR/etc/update.conf"
 
 # Installer support: bootloader images and an empty data filesystem (needs GRUB and
 # e2fsprogs on the build host).
