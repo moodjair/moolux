@@ -118,7 +118,10 @@ d=$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M%S00)
 n=$#
 while [ $n -gt 0 ]; do
     a="$1"; shift; n=$((n - 1))
-    case "$a" in --modification-date=*) a="--modification-date=$d" ;; esac
+    case "$a" in
+        --modification-date=*) a="--modification-date=$d" ;;
+        /tmp/*) [ -d "$a" ] && find "$a" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} + ;;
+    esac
     set -- "$@" "$a"
 done
 exec /usr/bin/xorriso "$@"
@@ -132,7 +135,7 @@ SH
     fi
 fi
 if [ -n "$FAKE" ]; then
-    faketime -f "@$FAKE" grub-mkrescue --xorriso="$WRAP/xorriso" -o "$ISO" "$STAGE" >/dev/null 2>&1 || { echo "grub-mkrescue failed" >&2; exit 1; }
+    TZ=UTC faketime -f "$FAKE" grub-mkrescue --xorriso="$WRAP/xorriso" -o "$ISO" "$STAGE" >/dev/null 2>&1 || { echo "grub-mkrescue failed" >&2; exit 1; }
 elif [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
     grub-mkrescue --xorriso="$WRAP/xorriso" -o "$ISO" "$STAGE" >/dev/null 2>&1 || { echo "grub-mkrescue failed" >&2; exit 1; }
 else

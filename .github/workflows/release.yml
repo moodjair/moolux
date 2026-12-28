@@ -23,7 +23,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools cpio zstd grub-pc-bin grub-efi-amd64-bin xorriso mtools openssl qemu-system-x86 qemu-utils
+          sudo apt-get install -y musl-tools cpio zstd grub-pc-bin grub-efi-amd64-bin xorriso mtools faketime openssl qemu-system-x86 qemu-utils
           rustup target add x86_64-unknown-linux-musl
       - name: The tag must be the version in VERSION (a trial tag with a suffix, such as v0.9.0-beta.0, is exempt)
         run: |
