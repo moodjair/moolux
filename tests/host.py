@@ -541,6 +541,22 @@ def admin():
           and 'moolux disk format' in r.stderr, r.stdout + r.stderr)
 
 
+def process_substitution():
+    print('process substitution')
+    d = folder('procsub')
+    for script, want in [
+        ('cat <(echo x); cat < <(echo y)', 'x\ny\n'),
+        ('diff <(echo a) <(echo b); echo rc=$?', '1c1\n< a\n---\n> b\nrc=1\n'),
+        ('while read l; do n="$n$l,"; done < <(printf "1\n2\n"); echo $n', '1,2,\n'),
+        ('echo hi > >(tr a-z A-Z)', 'HI\n'),
+        ('head -n 1 <(yes); f() { cat "$1"; }; f <(echo ")"); echo "<(no)"', 'y\n)\n<(no)\n'),
+        ('source <(echo v=7); echo $v; echo <(true); echo <(true)', '7\n/proc/self/fd/10\n/proc/self/fd/10\n'),
+    ]:
+        r = subprocess.run([BIN + '/sh', '-c', script], cwd=d, env={'PATH': BIN, 'HOME': d},
+                           capture_output=True, text=True, timeout=30)
+        check('procsub: ' + script.split(';')[0].replace('\n', '\\n'), r.stdout == want, r.stdout[:500] + r.stderr[:500])
+
+
 def publish_isos():
     """publish-release.sh puts the ISOs of the bundle's version beside it (dry run, in a copy)."""
     print('publish: ISOs')
@@ -591,6 +607,7 @@ if __name__ == '__main__':
         builtins()
         common_flags()
         admin()
+        process_substitution()
         archives()
         user_services()
         open_door()

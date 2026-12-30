@@ -134,6 +134,10 @@ pub struct Shell {
     exit_trap: Option<String>,
     depth: usize,
     rng: u64,
+    /// The pipe ends of the `<(...)` and `>(...)` in use, closed with their command.
+    procsubs: Vec<OwnedFd>,
+    /// Their processes, reaped once they are done.
+    procsub_pids: Vec<i32>,
     /// What `hash` was told to remember.
     hashed: HashMap<String, String>,
 }
@@ -213,6 +217,8 @@ impl Shell {
             exit_trap: None,
             depth: 0,
             rng: seed,
+            procsubs: Vec::new(),
+            procsub_pids: Vec::new(),
             hashed: HashMap::new(),
         }
     }
@@ -338,6 +344,44 @@ impl Shell {
             s.pop();
         }
         s
+    }
+
+    /// Start `cmd` on a pipe and name our end of it, for the command being expanded.
+    fn process_subst(&mut self, cmd: &str, reads: bool) -> String {
+        let Ok((reader, writer)) = std::io::pipe() else {
+            eprintln!("{}: cannot make a pipe", self.argv0);
+            return String::new();
+        };
+        let (ours, theirs): (OwnedFd, OwnedFd) =
+            if reads { (reader.into(), writer.into()) } else { (writer.into(), reader.into()) };
+        // Above the descriptors redirections use, and open across exec.
+        // SAFETY: F_DUPFD on a descriptor we own gives a new one that is ours.
+        let high = unsafe { libc::fcntl(ours.as_raw_fd(), libc::F_DUPFD, 10) };
+        if high < 0 {
+            eprintln!("{}: cannot make a pipe: {}", self.argv0, io_err(&io::Error::last_os_error()));
+            return String::new();
+        }
+        drop(ours);
+        // SAFETY: `high` was just made and nothing else holds it.
+        let ours = unsafe { OwnedFd::from_raw_fd(high) };
+        let mut fds = Fds::default();
+        fds.f[if reads { 1 } else { 0 }] = Some(theirs);
+        let started = self.fork_run(fds, Some(high), false, |s| {
+            // The other substitutions must see their end of file.
+            s.procsubs.clear();
+            s.run_str(cmd)
+        });
+        match started {
+            Ok(pid) => {
+                self.procsub_pids.push(pid);
+                self.procsubs.push(ours);
+                format!("/proc/self/fd/{}", high)
+            }
+            Err(e) => {
+                eprintln!("{}: {}", self.argv0, e);
+                String::new()
+            }
+        }
     }
 
     // ───────────── arithmetic ─────────────
@@ -740,6 +784,10 @@ impl Shell {
         for (idx, seg) in w.iter().enumerate() {
             match seg.kind {
                 Kind::Sq => fb.push(&seg.text, true),
+                Kind::ProcIn | Kind::ProcOut => {
+                    let name = self.process_subst(&seg.text, seg.kind == Kind::ProcIn);
+                    fb.push(&name, true);
+                }
                 Kind::Dq => {
                     fb.started = true;
                     self.expand_into(&seg.text, Kind::Dq, &mut fb);
@@ -788,6 +836,10 @@ impl Shell {
         for seg in w {
             match seg.kind {
                 Kind::Sq => fb.push(&seg.text, true),
+                Kind::ProcIn | Kind::ProcOut => {
+                    let name = self.process_subst(&seg.text, seg.kind == Kind::ProcIn);
+                    fb.push(&name, true);
+                }
                 _ => {
                     self.expand_into(&seg.text, Kind::Dq, &mut fb);
                 }
@@ -806,6 +858,9 @@ impl Shell {
                     self.expand_into_mode(&seg.text, Kind::Dq, false, &mut fb);
                 }
                 Kind::Unq => self.expand_into_mode(&seg.text, Kind::Unq, false, &mut fb),
+                // A pattern has no use for a file: the text stands as written.
+                Kind::ProcIn => fb.push(&format!("<({})", seg.text), true),
+                Kind::ProcOut => fb.push(&format!(">({})", seg.text), true),
             }
         }
         fb.cur.pat
@@ -980,6 +1035,7 @@ impl Shell {
         if self.flow != Flow::None {
             return self.status;
         }
+        let substitutions = self.procsubs.len();
         let st = match node {
             Node::Simple(sc) => self.run_simple(sc),
             Node::Pipeline(neg, cmds) => {
@@ -1136,6 +1192,10 @@ impl Shell {
                 self.with_redirected(fds, |s| s.run_node(inner))
             }
         };
+        self.procsubs.truncate(substitutions);
+        // Not waited for: `true <(sleep 60)` does not take a minute.
+        // SAFETY: WNOHANG on our own children.
+        self.procsub_pids.retain(|&pid| unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) } == 0);
         self.status = st;
         st
     }

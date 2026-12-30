@@ -6,6 +6,10 @@ pub enum Kind {
     Unq,
     Sq,
     Dq,
+    /// `<(command)`: the text is the command, the word a file that reads its output.
+    ProcIn,
+    /// `>(command)`: a file that writes into its input.
+    ProcOut,
 }
 
 #[derive(Clone, Debug)]
@@ -183,7 +187,7 @@ pub fn lex(src: &str) -> Result<Vec<Tok>, ParseErr> {
                 toks.push(Tok::RParen);
                 i += 1;
             }
-            '<' | '>' => {
+            '<' | '>' if c.get(i + 1) != Some(&'(') => {
                 let (tok, ni) = lex_redir(&c, i, if ch == '<' { 0 } else { 1 }, &mut toks, &mut pending)?;
                 i = ni;
                 let _ = tok;
@@ -279,6 +283,14 @@ pub(super) fn read_word(c: &[char], mut i: usize) -> Result<(Word, usize), Parse
     }
     while i < c.len() {
         let ch = c[i];
+        if matches!(ch, '<' | '>') && c.get(i + 1) == Some(&'(') {
+            flush(&mut cur, &mut segs);
+            let end = scan_balanced(c, i + 1, '(', ')').ok_or(ParseErr::Incomplete)?;
+            let kind = if ch == '<' { Kind::ProcIn } else { Kind::ProcOut };
+            segs.push(Seg { text: c[i + 2..end - 1].iter().collect(), kind });
+            i = end;
+            continue;
+        }
         if is_delim(ch) {
             break;
         }
