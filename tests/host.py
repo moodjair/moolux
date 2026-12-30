@@ -511,6 +511,27 @@ def builtins():
     check('a new file follows the umask', os.stat(d + '/private').st_mode & 0o777 == 0o600)
 
 
+def common_flags():
+    print('common flags')
+    d = folder('flags')
+    for script, want in [
+        ('kill -l 9; kill -l TERM', 'KILL\n15\n'),
+        ('printf "%d %d %d|%+.2d|%g\n" 0x10 010 "\'a" 5 1000000', '16 8 97|+05|1e+06\n'),
+        ('printf -- "-%s\n" a; printf "%d\n" abc 2>/dev/null || echo bad', '-a\n0\nbad\n'),
+        ('printf "a\n\n\nb\n" | tr -s "\n"; echo hello | tr --delete l', 'a\nb\nheo\n'),
+        ('printf "a b\\0c\\0" | xargs -0 -n1', 'a b\nc\n'),
+        ('echo a:b:c | cut -d: -f1,3 --output-delimiter=,; echo a:b:c | cut --complement -d: -f1', 'a,c\nb:c\n'),
+        (': > m; chmod 1777 m; stat -c %a m; chmod -- 600 m; chmod -c 640 m | grep -c changed', '1777\n1\n'),
+        ('mkdir -p t/a/b; : > t/a/b/f; tar -cf t.tar t; mkdir x; tar -xf t.tar --strip-components=2 -C x; ls x', 'b\n'),
+        ('mkdir -p r/sub; realpath --relative-to=r r/sub', 'sub\n'),
+        ('free -b -t | tail -1 | cut -c1-6', 'Total:\n'),
+        ('printf "old\n" > o; printf "new\n" > n; diff -u0 o n | tail -n 3', '@@ -1 +1 @@\n-old\n+new\n'),
+    ]:
+        r = subprocess.run([BIN + '/sh', '-c', script], cwd=d, env={'PATH': BIN, 'HOME': d},
+                           capture_output=True, text=True, timeout=30)
+        check('flags: ' + script.split(';')[0].replace('\n', '\\n')[:60], r.stdout == want, r.stdout + r.stderr)
+
+
 def publish_isos():
     """publish-release.sh puts the ISOs of the bundle's version beside it (dry run, in a copy)."""
     print('publish: ISOs')
@@ -559,6 +580,7 @@ if __name__ == '__main__':
         history()
         process_list()
         builtins()
+        common_flags()
         archives()
         user_services()
         open_door()

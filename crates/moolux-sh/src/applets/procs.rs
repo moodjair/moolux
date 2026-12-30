@@ -270,7 +270,7 @@ fn timeout(args: &[String]) -> i32 {
             }
         } else if a == "--preserve-status" {
             preserve = true;
-        } else if a == "--foreground" {
+        } else if a == "--foreground" || a == "-f" {
             foreground = true;
         } else if a == "-v" || a == "--verbose" {
             verbose = true;
@@ -314,7 +314,8 @@ fn timeout(args: &[String]) -> i32 {
         if !timed_out && deadline.is_some_and(|d| now >= d) {
             timed_out = true;
             if verbose {
-                eprintln!("timeout: sending signal {} to command '{}'", sig, cmd);
+                let name = SIGNALS.iter().find(|s| s.1 == sig).map_or_else(|| sig.to_string(), |s| s.0.to_string());
+                eprintln!("timeout: sending signal {} to command '{}'", name, cmd);
             }
             let _ = send(target, sig);
             // A stopped command would never see the signal.

@@ -688,9 +688,11 @@ fn describe(name: &str, follow: bool, mime: bool) -> (String, bool) {
 
 fn file(args: &[String]) -> i32 {
     let (mut brief, mut follow, mut mime) = (false, false, false);
+    let (mut charset, mut strict, mut listed) = (false, false, false);
     let mut names = Vec::new();
     let mut opts_done = false;
-    for a in args {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
         if opts_done || !a.starts_with('-') || a.len() == 1 {
             names.push(a.clone());
             continue;
@@ -700,14 +702,27 @@ fn file(args: &[String]) -> i32 {
             "--brief" => brief = true,
             "--dereference" => follow = true,
             "--no-dereference" => follow = false,
-            "--mime-type" | "--mime" => mime = true,
-            s if s[1..].chars().all(|c| "bLhiz".contains(c)) => {
+            "--mime-type" => mime = true,
+            "--mime" => (mime, charset) = (true, true),
+            "-f" => {
+                let Some(list) = it.next() else { continue };
+                match fs::read_to_string(list) {
+                    Ok(text) => names.extend(text.lines().map(String::from)),
+                    Err(e) => {
+                        eprintln!("file: {}: {}", list, errmsg(&e));
+                        return 1;
+                    }
+                }
+                listed = true;
+            }
+            s if s[1..].chars().all(|c| "bLhizsNE".contains(c)) => {
                 for c in s[1..].chars() {
                     match c {
                         'b' => brief = true,
                         'L' => follow = true,
                         'h' => follow = false,
-                        'i' => mime = true,
+                        'i' => (mime, charset) = (true, true),
+                        'E' => strict = true,
                         _ => {}
                     }
                 }
@@ -718,21 +733,31 @@ fn file(args: &[String]) -> i32 {
             }
         }
     }
-    if names.is_empty() {
+    if names.is_empty() && !listed {
         eprintln!("usage: file [-bLhi] FILE...");
         return 1;
     }
     let width = names.iter().map(|n| n.chars().count()).max().unwrap_or(0) + 1;
     let mut out = io::stdout().lock();
+    let mut rc = 0;
     for n in &names {
-        let (desc, _) = describe(n, follow, mime);
+        // `-` is whatever standard input is.
+        let (name, follow) = if n == "-" { ("/dev/stdin", true) } else { (n.as_str(), follow) };
+        let n = &name.to_string();
+        let (mut desc, found) = describe(name, follow, mime);
+        if strict && !found {
+            rc = 1;
+        }
+        if charset && found && desc.starts_with("text/") {
+            desc.push_str(if fs::read(name).is_ok_and(|d| d.is_ascii()) { "; charset=us-ascii" } else { "; charset=utf-8" });
+        }
         let _ = if brief {
             writeln!(out, "{}", desc)
         } else {
             writeln!(out, "{:<w$} {}", format!("{}:", n), desc, w = width)
         };
     }
-    0
+    rc
 }
 
 #[cfg(test)]

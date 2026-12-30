@@ -16,7 +16,7 @@ type Res = Result<i32, String>;
 pub fn run(name: &str, args: &[String]) -> Option<Res> {
     Some(match name {
         "echo" => echo(args),
-        "printf" => printf(args),
+        "printf" => super::printf::run(args),
         "test" => test(args),
         "[" => match args.split_last() {
             Some((last, rest)) if last == "]" => test(rest),
@@ -47,7 +47,7 @@ pub fn run(name: &str, args: &[String]) -> Option<Res> {
 /// `\xHH` give bytes, not characters, so `printf 'caf\303\251'` prints "café" as
 /// in other shells. Bytes that are not valid UTF-8 become stand-ins (see `unicode`)
 /// and go out unchanged.
-fn unescape(s: &str) -> (String, bool) {
+pub(super) fn unescape(s: &str) -> (String, bool) {
     unescape_with(s, false)
 }
 
@@ -109,6 +109,28 @@ fn unescape_with(s: &str, bare_octal: bool) -> (String, bool) {
 }
 
 /// Write text from the shell, turning stand-ins for invalid UTF-8 back into bytes.
+/// A `printf` format: `\c` means nothing there, and `\"` and `\?` drop the backslash.
+pub(super) fn unescape_format(s: &str) -> String {
+    let mut kept = String::new();
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        if c != '\\' {
+            kept.push(c);
+            continue;
+        }
+        match it.next() {
+            Some(q @ ('"' | '?' | '\'')) => kept.push(q),
+            Some('c') => kept.push_str("\\\\c"),
+            Some(e) => {
+                kept.push('\\');
+                kept.push(e);
+            }
+            None => kept.push('\\'),
+        }
+    }
+    unescape_octal(&kept).0
+}
+
 fn write_text(text: &str) -> io::Result<()> {
     io::stdout().write_all(&crate::unicode::to_bytes(text))
 }
@@ -138,112 +160,6 @@ fn echo(args: &[String]) -> Res {
     write_text(&text)
         .and_then(|_| if newline { io::stdout().write_all(b"\n") } else { Ok(()) })
         .map_err(|e| e.to_string())?;
-    Ok(0)
-}
-
-fn printf(args: &[String]) -> Res {
-    let (fmt, mut rest) = args.split_first().ok_or("usage: printf FORMAT [ARG...]")?;
-    let fmt: Vec<char> = fmt.chars().collect();
-    let mut out = String::new();
-    loop {
-        let before = rest.len();
-        let mut next = || match rest.split_first() {
-            Some((a, r)) => {
-                rest = r;
-                a.clone()
-            }
-            None => String::new(),
-        };
-        let mut i = 0;
-        let mut literal = String::new();
-        while i < fmt.len() {
-            if fmt[i] != '%' {
-                literal.push(fmt[i]);
-                i += 1;
-                continue;
-            }
-            out.push_str(&unescape_octal(&literal).0);
-            literal.clear();
-            i += 1;
-            if fmt.get(i) == Some(&'%') {
-                out.push('%');
-                i += 1;
-                continue;
-            }
-            let (mut left, mut zero) = (false, false);
-            while let Some(&f) = fmt.get(i).filter(|c| "-0+ #".contains(**c)) {
-                left |= f == '-';
-                zero |= f == '0';
-                i += 1;
-            }
-            let number = |i: &mut usize| {
-                let mut n = None;
-                while let Some(d) = fmt.get(*i).and_then(|c| c.to_digit(10)) {
-                    n = Some(n.unwrap_or(0) * 10 + d as usize);
-                    *i += 1;
-                }
-                n
-            };
-            let width = number(&mut i).unwrap_or(0).min(10_000);
-            let mut precision = None;
-            if fmt.get(i) == Some(&'.') {
-                i += 1;
-                precision = Some(number(&mut i).unwrap_or(0).min(100));
-            }
-            let Some(&conv) = fmt.get(i) else {
-                return Err("missing conversion character".into());
-            };
-            i += 1;
-            let int = |s: String| -> i64 {
-                let s = s.trim();
-                match s.strip_prefix("0x") {
-                    Some(h) => i64::from_str_radix(h, 16).unwrap_or(0),
-                    None => s.parse().unwrap_or(0),
-                }
-            };
-            let body = match conv {
-                's' => {
-                    let v = next();
-                    match precision {
-                        Some(p) => v.chars().take(p).collect(),
-                        None => v,
-                    }
-                }
-                'b' => unescape(&next()).0,
-                'c' => next().chars().take(1).collect(),
-                'd' | 'i' => int(next()).to_string(),
-                'u' => (int(next()) as u64).to_string(),
-                'x' => format!("{:x}", int(next())),
-                'X' => format!("{:X}", int(next())),
-                'o' => format!("{:o}", int(next())),
-                'f' | 'e' | 'g' => {
-                    let v: f64 = next().trim().parse().unwrap_or(0.0);
-                    format!("{:.*}", precision.unwrap_or(6), v)
-                }
-                other => return Err(format!("%{}: invalid conversion", other)),
-            };
-            // Widths count screen columns, so tables with accents and CJK line up.
-            let pad = width.saturating_sub(crate::unicode::str_width(&body));
-            if left {
-                out.push_str(&body);
-                out.push_str(&" ".repeat(pad));
-            } else if zero && !matches!(conv, 's' | 'c' | 'b') {
-                let (sign, digits) = body.split_at(body.starts_with('-') as usize);
-                out.push_str(sign);
-                out.push_str(&"0".repeat(pad));
-                out.push_str(digits);
-            } else {
-                out.push_str(&" ".repeat(pad));
-                out.push_str(&body);
-            }
-        }
-        out.push_str(&unescape_octal(&literal).0);
-        // The format is reused while it keeps consuming arguments.
-        if rest.is_empty() || rest.len() == before {
-            break;
-        }
-    }
-    write_text(&out).map_err(|e| e.to_string())?;
     Ok(0)
 }
 
@@ -1287,7 +1203,8 @@ fn parse_ranges(spec: &str) -> Result<Vec<(usize, usize)>, String> {
 }
 
 fn cut(args: &[String]) -> Res {
-    let o = Opts::parse(args, "s", "dfcb")?;
+    let args = super::longopts::expand("cut", args);
+    let o = Opts::parse(&args, "snzC", "dfcbO")?;
     let delim = o.value('d').and_then(|s| s.chars().next()).unwrap_or('\t');
     let (by_char, by_byte) = (o.value('c'), o.value('b'));
     let spec = by_char
@@ -1295,25 +1212,27 @@ fn cut(args: &[String]) -> Res {
         .or(o.value('f'))
         .ok_or("you must specify a list of bytes, characters, or fields")?;
     let ranges = parse_ranges(spec)?;
-    let wanted = |n: usize| ranges.iter().any(|&(a, b)| n >= a && n <= b);
+    let wanted = |n: usize| ranges.iter().any(|&(a, b)| n >= a && n <= b) != o.has('C');
+    let between = o.value('O').map(str::to_string).unwrap_or_else(|| delim.to_string());
+    let (end, end_text) = if o.has('z') { (0u8, "\0") } else { (b'\n', "\n") };
     Ok(each_input("cut", &o.args, |_, r| {
         if by_byte.is_some() && by_char.is_none() {
             // -b counts bytes: a multibyte character may be cut in two, as asked.
             let mut out = io::stdout().lock();
-            for line in r.split(b'\n') {
+            for line in r.split(end) {
                 let mut picked: Vec<u8> = line?
                     .into_iter()
                     .enumerate()
                     .filter(|(i, _)| wanted(i + 1))
                     .map(|(_, b)| b)
                     .collect();
-                picked.push(b'\n');
+                picked.push(end);
                 out.write_all(&picked)?;
             }
             return Ok(());
         }
-        for line in lines(r) {
-            let line = line?;
+        for line in r.split(end) {
+            let line = String::from_utf8_lossy(&line?).into_owned();
             if by_char.is_some() {
                 // -c counts characters, so "café" -c4 is "é", not half of it.
                 let s: String = line
@@ -1322,10 +1241,10 @@ fn cut(args: &[String]) -> Res {
                     .filter(|(i, _)| wanted(i + 1))
                     .map(|(_, c)| c)
                     .collect();
-                println!("{}", s);
+                print!("{}{}", s, end_text);
             } else if !line.contains(delim) {
                 if !o.has('s') {
-                    println!("{}", line);
+                    print!("{}{}", line, end_text);
                 }
             } else {
                 let parts: Vec<&str> = line
@@ -1334,7 +1253,7 @@ fn cut(args: &[String]) -> Res {
                     .filter(|(i, _)| wanted(i + 1))
                     .map(|(_, p)| p)
                     .collect();
-                println!("{}", parts.join(&delim.to_string()));
+                print!("{}{}", parts.join(&between), end_text);
             }
         }
         Ok(())
@@ -1342,8 +1261,11 @@ fn cut(args: &[String]) -> Res {
 }
 
 /// Expand a `tr` set: ranges, escapes and `[:class:]`.
-fn tr_set(spec: &str) -> Vec<char> {
-    let mut s = unescape_octal(spec).0;
+/// Expand a `tr` set: ranges, escapes, `[:class:]` and `[c*n]` (filling up to `fill`).
+fn tr_set(spec: &str, fill: usize) -> Vec<char> {
+    // `\-` is a minus sign, never the middle of a range.
+    const MINUS: char = '\u{e000}';
+    let mut s = unescape_octal(&spec.replace("\\\\", "\\134").replace("\\-", "\u{e000}")).0;
     for (name, f) in [
         ("[:lower:]", (|c: char| c.is_ascii_lowercase()) as fn(char) -> bool),
         ("[:upper:]", |c| c.is_ascii_uppercase()),
@@ -1359,28 +1281,53 @@ fn tr_set(spec: &str) -> Vec<char> {
         }
     }
     let c: Vec<char> = s.chars().collect();
+    let real = |c: char| if c == MINUS { '-' } else { c };
     let mut out = Vec::new();
+    let mut repeat: Option<(usize, char)> = None;
     let mut i = 0;
     while i < c.len() {
+        if c[i] == '[' && c.get(i + 2) == Some(&'*') {
+            if let Some(end) = (i + 3..c.len()).find(|&j| c[j] == ']') {
+                let count: String = c[i + 3..end].iter().collect();
+                let radix = if count.starts_with('0') { 8 } else { 10 };
+                match usize::from_str_radix(&count, radix) {
+                    Ok(n) if n > 0 => out.extend(std::iter::repeat(real(c[i + 1])).take(n.min(65536))),
+                    _ => repeat = Some((out.len(), real(c[i + 1]))),
+                }
+                i = end + 1;
+                continue;
+            }
+        }
         if i + 2 < c.len() && c[i + 1] == '-' && c[i] <= c[i + 2] {
-            out.extend(c[i]..=c[i + 2]);
+            out.extend((c[i]..=c[i + 2]).map(real));
             i += 3;
         } else {
-            out.push(c[i]);
+            out.push(real(c[i]));
             i += 1;
         }
+    }
+    if let Some((at, ch)) = repeat {
+        let n = fill.saturating_sub(out.len());
+        out.splice(at..at, std::iter::repeat(ch).take(n));
     }
     out
 }
 
 fn tr(args: &[String]) -> Res {
-    let o = Opts::parse(args, "dscC", "")?;
-    let set1 = tr_set(o.args.first().ok_or("missing operand")?);
-    let set2 = o.args.get(1).map(|s| tr_set(s)).unwrap_or_default();
+    let args = super::longopts::expand("tr", args);
+    let o = Opts::parse(&args, "dscCt", "")?;
+    let mut set1 = tr_set(o.args.first().ok_or("missing operand")?, 0);
+    let set2 = o.args.get(1).map(|s| tr_set(s, set1.len())).unwrap_or_default();
     let complement = o.has('c') || o.has('C');
     let (delete, squeeze) = (o.has('d'), o.has('s'));
     if !delete && !squeeze && set2.is_empty() {
-        return Err("missing operand".into());
+        return Err(match o.args.first() {
+            Some(a) => format!("missing operand after '{}'", a),
+            None => "missing operand".into(),
+        });
+    }
+    if o.has('t') && !delete {
+        set1.truncate(set2.len());
     }
     let data = read_all(&mut io::stdin().lock()).map_err(|e| e.to_string())?;
     let mut out = String::new();
@@ -1560,8 +1507,8 @@ mod tests {
     fn ranges_and_sets() {
         assert_eq!(parse_ranges("2,4-").unwrap(), vec![(2, 2), (4, usize::MAX)]);
         assert!(parse_ranges("0").is_err());
-        assert_eq!(tr_set("a-c"), vec!['a', 'b', 'c']);
-        assert_eq!(tr_set("é-ê"), vec!['é', 'ê']);
+        assert_eq!(tr_set("a-c", 0), vec!['a', 'b', 'c']);
+        assert_eq!(tr_set("é-ê", 0), vec!['é', 'ê']);
     }
 
     #[test]

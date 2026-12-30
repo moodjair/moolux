@@ -555,34 +555,130 @@ fn walk(root: &Path, recursive: bool, f: &mut dyn FnMut(&Path, &fs::Metadata)) -
     Ok(())
 }
 
+/// The options of chmod and chown. A mode such as `-x` is an operand, not an option.
+#[derive(Default)]
+struct OwnerOptions {
+    recursive: bool,
+    verbose: bool,
+    changes: bool,
+    quiet: bool,
+    reference: Option<String>,
+    from: Option<String>,
+    operands: Vec<String>,
+}
+
+fn owner_options(cmd: &str, args: &[String], flags: &str) -> Result<OwnerOptions, String> {
+    let args = super::longopts::expand(cmd, args);
+    let mut o = OwnerOptions::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            o.operands.extend(it.by_ref().cloned());
+            break;
+        }
+        match a.strip_prefix('-') {
+            Some(body) if !body.is_empty() && body.chars().all(|c| flags.contains(c) || c == 'r' && a.len() == 2) => {
+                for c in body.chars() {
+                    match c {
+                        'R' => o.recursive = true,
+                        'v' => o.verbose = true,
+                        'c' => o.changes = true,
+                        'f' if cmd == "chmod" || cmd == "chown" => o.quiet = true,
+                        'r' => o.reference = it.next().cloned(),
+                        'F' => o.from = it.next().cloned(),
+                        _ => {}
+                    }
+                }
+            }
+            // `-F SPEC` and `-r FILE` as longopts leaves them.
+            _ if a == "-F" => o.from = it.next().cloned(),
+            _ => o.operands.push(a.clone()),
+        }
+    }
+    Ok(o)
+}
+
+/// What went wrong, without Rust's `(os error N)`.
+fn reason(e: &io::Error) -> String {
+    let text = e.to_string();
+    text.split(" (os error").next().unwrap_or(&text).to_string()
+}
+
 fn chmod(args: &[String]) -> Res {
-    let recursive = args.first().is_some_and(|a| a == "-R");
-    let args = &args[recursive as usize..];
-    let Some((spec, files)) = args.split_first().filter(|(_, f)| !f.is_empty()) else {
-        return Err("usage: chmod [-R] MODE FILE...".into());
+    let mut o = owner_options("chmod", args, "Rvcf")?;
+    let reference = match &o.reference {
+        Some(f) => Some(fs::metadata(path(f)).map_err(|e| format!("failed to get attributes of '{}': {}", f, reason(&e)))?.mode() & 0o7777),
+        None => None,
     };
-    apply_mode(spec, 0, false)?;
+    let spec = match reference {
+        Some(mode) => format!("{:o}", mode),
+        None if o.operands.is_empty() => return Err("usage: chmod [-Rvcf] MODE FILE...".into()),
+        None => o.operands.remove(0),
+    };
+    if o.operands.is_empty() {
+        return Err("usage: chmod [-Rvcf] MODE FILE...".into());
+    }
+    apply_mode(&spec, 0, false)?;
+    // `=rw` without saying whom leaves out what the umask takes away.
+    let umask = {
+        // SAFETY: umask has no memory-safety preconditions; the old mask is put back.
+        unsafe {
+            let m = libc::umask(0);
+            libc::umask(m);
+            m as u32
+        }
+    };
+    let bare = spec.starts_with(['=', '+', '-']);
     let mut rc = 0;
-    for file in files {
+    for file in &o.operands {
         // A symlink given directly is followed; links found while recursing are skipped.
-        let root = fs::canonicalize(file).unwrap_or_else(|_| PathBuf::from(file));
-        let res = walk(&root, recursive, &mut |p, m| {
+        let root = fs::canonicalize(path(file)).unwrap_or_else(|_| path(file));
+        let res = walk(&root, o.recursive, &mut |p, m| {
             if m.file_type().is_symlink() {
                 return;
             }
-            if let Ok(mode) = apply_mode(spec, m.mode(), m.is_dir()) {
-                if let Err(e) = fs::set_permissions(p, fs::Permissions::from_mode(mode)) {
-                    eprintln!("chmod: {}: {}", p.display(), e);
-                    rc = 1;
+            let Ok(mut mode) = apply_mode(&spec, m.mode(), m.is_dir()) else { return };
+            if bare {
+                mode &= !(umask & !(m.mode() & 0o777));
+                if spec.starts_with('=') {
+                    mode &= !umask;
                 }
+            }
+            let old = m.mode() & 0o7777;
+            let shown = if p == root { file.clone() } else { p.display().to_string() };
+            if let Err(e) = fs::set_permissions(p, fs::Permissions::from_mode(mode)) {
+                if !o.quiet {
+                    eprintln!("chmod: changing permissions of '{}': {}", shown, reason(&e));
+                }
+                rc = 1;
+                return;
+            }
+            let symbols = |mode: u32| mode_bits(mode);
+            if old != mode && (o.verbose || o.changes) {
+                println!("mode of '{}' changed from {:04o} ({}) to {:04o} ({})", shown, old, symbols(old), mode, symbols(mode));
+            } else if o.verbose {
+                println!("mode of '{}' retained as {:04o} ({})", shown, mode, symbols(mode));
             }
         });
         if let Err(e) = res {
-            eprintln!("chmod: {}: {}", file, e);
+            if !o.quiet {
+                eprintln!("chmod: cannot access '{}': {}", file, reason(&e));
+            }
             rc = 1;
         }
     }
     Ok(rc)
+}
+
+/// `rwxr-sr-t` for the permission bits.
+fn mode_bits(mode: u32) -> String {
+    let mut s: Vec<char> = (0..9).map(|i| if mode & (0o400 >> i) != 0 { "rwx".as_bytes()[i % 3] as char } else { '-' }).collect();
+    for (bit, at, c) in [(0o4000, 2, 's'), (0o2000, 5, 's'), (0o1000, 8, 't')] {
+        if mode & bit != 0 {
+            s[at] = if s[at] == 'x' { c } else { c.to_ascii_uppercase() };
+        }
+    }
+    s.into_iter().collect()
 }
 
 /// `USER[:GROUP]` as chown takes it: names (from passwd/group lines split on ':') or
@@ -616,44 +712,164 @@ fn owner_spec(spec: &str, users: &[Vec<String>], groups: &[Vec<String>]) -> Resu
 }
 
 fn chown(args: &[String]) -> Res {
-    let recursive = args.first().is_some_and(|a| a == "-R");
-    let args = &args[recursive as usize..];
-    let Some((spec, files)) = args.split_first().filter(|(_, f)| !f.is_empty()) else {
-        return Err("usage: chown [-R] USER[:GROUP] FILE...".into());
+    let mut o = owner_options("chown", args, "RvcfhHLP")?;
+    let (users, groups) = (super::sysutils::passwd_entries(), super::sysutils::group_entries());
+    let (uid, gid) = match &o.reference {
+        Some(f) => {
+            let m = fs::metadata(path(f)).map_err(|e| format!("failed to get attributes of '{}': {}", f, reason(&e)))?;
+            (Some(m.uid()), Some(m.gid()))
+        }
+        None => {
+            if o.operands.is_empty() {
+                return Err("usage: chown [-R] USER[:GROUP] FILE...".into());
+            }
+            let mut spec = o.operands.remove(0);
+            // The old `user.group` spelling.
+            if !spec.contains(':') && spec.contains('.') && !users.iter().any(|f| f.first() == Some(&spec)) {
+                eprintln!("chown: warning: '.' should be ':': '{}'", spec);
+                spec = spec.replacen('.', ":", 1);
+            }
+            owner_spec(&spec, &users, &groups)?
+        }
     };
-    let (uid, gid) = owner_spec(spec, &super::sysutils::passwd_entries(), &super::sysutils::group_entries())?;
+    let from = match &o.from {
+        Some(f) => Some(owner_spec(f, &users, &groups)?),
+        None => None,
+    };
+    if o.operands.is_empty() {
+        return Err("usage: chown [-R] USER[:GROUP] FILE...".into());
+    }
     let mut rc = 0;
-    for file in files {
-        let res = walk(Path::new(file), recursive, &mut |p, _| {
+    for file in &o.operands {
+        let res = walk(&path(file), o.recursive, &mut |p, m| {
+            if from.is_some_and(|(u, g)| u.is_some_and(|u| u != m.uid()) || g.is_some_and(|g| g != m.gid())) {
+                return;
+            }
             if let Err(e) = std::os::unix::fs::lchown(p, uid, gid) {
-                eprintln!("chown: {}: {}", p.display(), e);
+                if !o.quiet {
+                    eprintln!("chown: changing ownership of '{}': {}", p.display(), reason(&e));
+                }
                 rc = 1;
+                return;
+            }
+            let changed = uid.is_some_and(|u| u != m.uid()) || gid.is_some_and(|g| g != m.gid());
+            if o.verbose || (o.changes && changed) {
+                let how = if changed { "changed ownership of" } else { "ownership of" };
+                let tail = if changed { "" } else { " retained" };
+                println!("{} '{}'{}", how, p.display(), tail);
             }
         });
         if let Err(e) = res {
-            eprintln!("chown: {}: {}", file, e);
+            if !o.quiet {
+                eprintln!("chown: cannot access '{}': {}", file, reason(&e));
+            }
             rc = 1;
         }
     }
     Ok(rc)
 }
 
+/// `p` made absolute with `.` and `..` worked out by name alone.
+fn tidy(p: &Path) -> PathBuf {
+    let full = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
+    let mut out = PathBuf::from("/");
+    for part in full.components() {
+        match part {
+            std::path::Component::Normal(n) => out.push(n),
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Follow every link there is; what does not exist is kept as named.
+fn resolve_missing(p: &Path) -> PathBuf {
+    let full = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(p) };
+    let mut out = PathBuf::from("/");
+    for part in full.components() {
+        match part {
+            std::path::Component::Normal(n) => {
+                out.push(n);
+                if let Ok(real) = fs::canonicalize(&out) {
+                    out = real;
+                }
+            }
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `target` as seen from the directory `from`.
+fn relative(target: &Path, from: &Path) -> PathBuf {
+    let (t, f): (Vec<_>, Vec<_>) = (target.components().collect(), from.components().collect());
+    let same = t.iter().zip(&f).take_while(|(a, b)| a == b).count();
+    let mut out = PathBuf::new();
+    for _ in same..f.len() {
+        out.push("..");
+    }
+    for part in &t[same..] {
+        out.push(part);
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    out
+}
+
 fn readlink(args: &[String], always_canonical: bool) -> Res {
-    let o = Opts::parse(args, "fn", "")?;
+    let cmd = if always_canonical { "realpath" } else { "readlink" };
+    let args = super::longopts::expand(cmd, args);
+    let o = Opts::parse(&args, "femnqsvzLP", "12")?;
     if o.args.is_empty() {
         return Err("missing operand".into());
     }
     let mut rc = 0;
+    let base = o.value('2').map(|d| resolve_missing(&path(d)));
+    let from = o.value('1').map(|d| resolve_missing(&path(d))).or_else(|| base.clone());
     for a in &o.args {
-        let res = if o.has('f') || always_canonical {
-            fs::canonicalize(a)
+        let name = path(a);
+        let res = if o.has('s') {
+            Ok(tidy(&name))
+        } else if o.has('m') {
+            Ok(resolve_missing(&name))
+        } else if o.has('e') {
+            fs::canonicalize(&name)
+        } else if o.has('f') || always_canonical {
+            // Only the last part may be missing.
+            fs::canonicalize(&name).or_else(|e| {
+                let parent = name.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+                match (name.file_name(), fs::canonicalize(parent)) {
+                    (Some(last), Ok(dir)) => Ok(dir.join(last)),
+                    _ => Err(e),
+                }
+            })
         } else {
-            fs::read_link(a)
+            fs::read_link(&name)
         };
         match res {
-            Ok(p) if o.has('n') => print!("{}", p.display()),
-            Ok(p) => println!("{}", p.display()),
-            Err(_) => rc = 1,
+            Ok(mut p) => {
+                if let Some(from) = &from {
+                    // --relative-base leaves what lies outside it absolute.
+                    if base.as_ref().is_none_or(|b| p.starts_with(b)) {
+                        p = relative(&p, from);
+                    }
+                }
+                let end = if o.has('n') { "" } else if o.has('z') { "\0" } else { "\n" };
+                print!("{}{}", p.display(), end);
+            }
+            Err(e) => {
+                if (always_canonical && !o.has('q')) || o.has('v') {
+                    eprintln!("{}: {}: {}", cmd, a, reason(&e));
+                }
+                rc = 1;
+            }
         }
     }
     Ok(rc)

@@ -479,15 +479,11 @@ fn power(args: &[String], signal: i32, cmd: RebootCommand) -> Res {
 }
 
 const SIGNALS: &[(&str, i32)] = &[
-    ("HUP", 1),
-    ("INT", 2),
-    ("QUIT", 3),
-    ("KILL", 9),
-    ("USR1", 10),
-    ("USR2", 12),
-    ("TERM", 15),
-    ("CONT", 18),
-    ("STOP", 19),
+    ("HUP", 1), ("INT", 2), ("QUIT", 3), ("ILL", 4), ("TRAP", 5), ("ABRT", 6), ("BUS", 7), ("FPE", 8),
+    ("KILL", 9), ("USR1", 10), ("SEGV", 11), ("USR2", 12), ("PIPE", 13), ("ALRM", 14), ("TERM", 15),
+    ("STKFLT", 16), ("CHLD", 17), ("CONT", 18), ("STOP", 19), ("TSTP", 20), ("TTIN", 21), ("TTOU", 22),
+    ("URG", 23), ("XCPU", 24), ("XFSZ", 25), ("VTALRM", 26), ("PROF", 27), ("WINCH", 28), ("IO", 29),
+    ("PWR", 30), ("SYS", 31),
 ];
 
 fn parse_signal(s: &str) -> Result<i32, String> {
@@ -498,14 +494,37 @@ fn parse_signal(s: &str) -> Result<i32, String> {
         .find(|x| x.0 == name)
         .map(|x| x.1)
         .or_else(|| name.parse().ok().filter(|n| (0..=64).contains(n)))
-        .ok_or_else(|| format!("unknown signal '{}'", s))
+        .ok_or_else(|| format!("{}: invalid signal specification", s))
+}
+
+/// `kill -l`: the table as bash prints it, or the other spelling of each argument.
+fn kill_list(args: &[String]) -> Res {
+    if args.is_empty() {
+        for (i, (name, n)) in SIGNALS.iter().enumerate() {
+            let end = if i % 5 == 4 || i + 1 == SIGNALS.len() { "\n" } else { "\t" };
+            print!("{:>2}) SIG{}{}", n, name, end);
+        }
+        return Ok(0);
+    }
+    for a in args {
+        match a.parse::<i32>() {
+            // An exit status above 128 names the signal that ended the program.
+            Ok(n) => {
+                let n = if n > 128 { n - 128 } else { n };
+                let found = SIGNALS.iter().find(|s| s.1 == n);
+                println!("{}", found.ok_or_else(|| format!("{}: invalid signal specification", a))?.0);
+            }
+            Err(_) => println!("{}", parse_signal(a)?),
+        }
+    }
+    Ok(0)
 }
 
 /// Split an optional leading `-SIG` / `-s SIG` from the targets.
 fn signal_args(args: &[String]) -> Result<(i32, &[String]), String> {
     match args.first().map(String::as_str) {
-        Some("-s") => Ok((
-            parse_signal(args.get(1).ok_or("-s needs a signal")?)?,
+        Some(f @ ("-s" | "-n")) => Ok((
+            parse_signal(args.get(1).ok_or_else(|| format!("{}: option requires an argument", f))?)?,
             &args[2..],
         )),
         Some("--") => Ok((15, &args[1..])),
@@ -524,11 +543,8 @@ fn send(pid: i32, sig: i32) -> io::Result<()> {
 }
 
 fn kill(args: &[String]) -> Res {
-    if args.first().is_some_and(|a| a == "-l") {
-        for (n, s) in SIGNALS {
-            println!("{:>2}) SIG{}", s, n);
-        }
-        return Ok(0);
+    if args.first().is_some_and(|a| a == "-l" || a == "-L") {
+        return kill_list(&args[1..]);
     }
     let (sig, targets) = signal_args(args)?;
     if targets.is_empty() {
@@ -539,7 +555,7 @@ fn kill(args: &[String]) -> Res {
         // `%N` job specs are not visible to an external command.
         let res = t
             .parse::<i32>()
-            .map_err(|_| "arguments must be process IDs".to_string())
+            .map_err(|_| "not a process ID".to_string())
             .and_then(|pid| send(pid, sig).map_err(|e| e.to_string()));
         if let Err(e) = res {
             eprintln!("kill: {}: {}", t, e);
@@ -584,46 +600,84 @@ pub(super) fn meminfo(key: &str) -> u64 {
 }
 
 fn free(args: &[String]) -> Res {
-    let o = Opts::parse(args, "hkmg", "")?;
+    let args = super::longopts::expand("free", args);
+    let o = Opts::parse(&args, "hkmgbwtlvVS", "sc")?;
+    // The last of `-b -k -m -g` wins; --si counts in thousands.
+    let step: u64 = if o.has('S') { 1000 } else { 1024 };
     let show = |kb: u64| -> String {
+        let bytes = kb * 1024;
         if o.has('h') {
-            format_bytes(kb * 1024)
-        } else if o.has('m') {
-            (kb / 1024).to_string()
+            format_bytes(bytes)
+        } else if o.has('b') {
+            bytes.to_string()
         } else if o.has('g') {
-            (kb / 1024 / 1024).to_string()
+            (bytes / step.pow(3)).to_string()
+        } else if o.has('m') {
+            (bytes / step.pow(2)).to_string()
         } else {
-            kb.to_string()
+            (bytes / step).to_string()
         }
     };
-    let (total, free, avail) = (
-        meminfo("MemTotal"),
-        meminfo("MemFree"),
-        meminfo("MemAvailable"),
-    );
-    let cache = meminfo("Buffers") + meminfo("Cached") + meminfo("SReclaimable");
-    println!(
-        "{:<7}{:>12}{:>12}{:>12}{:>12}{:>12}{:>12}",
-        "", "total", "used", "free", "shared", "buff/cache", "available"
-    );
-    println!(
-        "{:<7}{:>12}{:>12}{:>12}{:>12}{:>12}{:>12}",
-        "Mem:",
-        show(total),
-        show(total.saturating_sub(avail)),
-        show(free),
-        show(meminfo("Shmem")),
-        show(cache),
-        show(avail)
-    );
-    let (st, sf) = (meminfo("SwapTotal"), meminfo("SwapFree"));
-    println!(
-        "{:<7}{:>12}{:>12}{:>12}",
-        "Swap:",
-        show(st),
-        show(st.saturating_sub(sf)),
-        show(sf)
-    );
+    if o.has('V') {
+        println!("free (MooLux)");
+        return Ok(0);
+    }
+    let pause: f64 = match o.value('s') {
+        Some(s) => s.parse().ok().filter(|s| (0.0..1e9).contains(s)).ok_or("invalid seconds argument")?,
+        None => 0.0,
+    };
+    let mut left: Option<u64> = match o.value('c') {
+        Some(c) => Some(c.parse().ok().filter(|&c| c > 0).ok_or("invalid count argument")?),
+        None if o.value('s').is_some() => None,
+        None => Some(1),
+    };
+    let row = |name: &str, cells: &[u64]| {
+        print!("{:<8}", name);
+        for &c in cells {
+            print!("{:>12}", show(c));
+        }
+        println!();
+    };
+    loop {
+        let (total, free, avail) = (meminfo("MemTotal"), meminfo("MemFree"), meminfo("MemAvailable"));
+        let buffers = meminfo("Buffers");
+        let cache = meminfo("Cached") + meminfo("SReclaimable");
+        let used = total.saturating_sub(avail);
+        let (st, sf) = (meminfo("SwapTotal"), meminfo("SwapFree"));
+        let wide = o.has('w');
+        let heads: &[&str] = if wide {
+            &["total", "used", "free", "shared", "buffers", "cache", "available"]
+        } else {
+            &["total", "used", "free", "shared", "buff/cache", "available"]
+        };
+        print!("{:<8}", "");
+        for h in heads {
+            print!("{:>12}", h);
+        }
+        println!();
+        let shared = meminfo("Shmem");
+        if wide {
+            row("Mem:", &[total, used, free, shared, buffers, cache, avail]);
+        } else {
+            row("Mem:", &[total, used, free, shared, buffers + cache, avail]);
+        }
+        if o.has('l') {
+            row("Low:", &[total, total.saturating_sub(free), free]);
+            row("High:", &[0, 0, 0]);
+        }
+        row("Swap:", &[st, st.saturating_sub(sf), sf]);
+        if o.has('t') {
+            row("Total:", &[total + st, used + st.saturating_sub(sf), free + sf]);
+        }
+        if let Some(n) = left.as_mut() {
+            *n -= 1;
+            if *n == 0 {
+                break;
+            }
+        }
+        println!();
+        std::thread::sleep(Duration::from_secs_f64(if pause > 0.0 { pause } else { 1.0 }));
+    }
     Ok(0)
 }
 

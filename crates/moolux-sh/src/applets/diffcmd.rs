@@ -634,7 +634,8 @@ pub fn run(args: &[String]) -> Res {
                 } else if c.is_ascii_digit() {
                     let n: String = cs[k - 1..].iter().take_while(|c| c.is_ascii_digit()).collect();
                     k += n.len() - 1;
-                    items.push(("C".into(), Some(n)));
+                    // `-u0` and `-3`: the number alone keeps the style already chosen.
+                    items.push(("#".into(), Some(n)));
                 } else if "uceqsfnyprNiEZbwBatTdlv".contains(c) {
                     items.push((c.to_string(), None));
                 } else {
@@ -654,7 +655,7 @@ pub fn run(args: &[String]) -> Res {
                     cfg.context = v.unwrap().parse().map_err(|_| "invalid context length")?;
                 }
                 "c" => cfg.style = Style::Context,
-                "C" if args_digit_only(&v) => {
+                "#" => {
                     if cfg.style == Style::Normal {
                         cfg.style = Style::Context;
                     }
@@ -756,6 +757,3 @@ pub fn run(args: &[String]) -> Res {
     Ok(status)
 }
 
-fn args_digit_only(v: &Option<String>) -> bool {
-    false && v.is_some()
-}

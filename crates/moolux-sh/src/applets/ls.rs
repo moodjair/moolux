@@ -46,6 +46,8 @@ struct Ls {
     time: char,
     time_style: String,
     classify: bool,
+    /// `--file-type`: as `-F`, without the `*` of programs.
+    file_type: bool,
     slash: bool,
     inode: bool,
     blocks: bool,
@@ -151,7 +153,7 @@ fn indicator(l: &Ls, e: &Entry) -> &'static str {
         "|"
     } else if t.is_socket() {
         "="
-    } else if e.meta.mode() & 0o111 != 0 {
+    } else if !l.file_type && e.meta.mode() & 0o111 != 0 {
         "*"
     } else {
         ""
@@ -488,7 +490,7 @@ pub fn run(args: &[String]) -> Res {
         other => return Err(format!("invalid argument '{}' for '--color'", other)),
     };
     let mut layout = if o.has('l') || o.has('g') || o.has('o') || o.has('n') || o.has('G') && false { Layout::Long } else if o.has('1') { Layout::One } else if tty { Layout::Columns } else { Layout::One };
-    if o.has('l') || o.has('g') || o.has('o') || o.has('n') {
+    if o.has('l') || o.has('g') || o.has('o') || o.has('n') || o.has(')') {
         layout = Layout::Long;
     }
     if let Some(f) = o.value('^') {
@@ -547,6 +549,7 @@ pub fn run(args: &[String]) -> Res {
         time,
         time_style: if o.has(')') { "full-iso".into() } else { o.value('#').map(String::from).unwrap_or_else(|| std::env::var("TIME_STYLE").unwrap_or_else(|_| "locale".into())) },
         classify: o.has('F'),
+        file_type: false,
         slash: o.has('p'),
         inode: o.has('i'),
         blocks: o.has('s'),
@@ -574,10 +577,14 @@ pub fn run(args: &[String]) -> Res {
     if !l.hide_control && !l.escape && !l.quote {
         l.literal = true;
     }
-    // -F wins over -p; --file-type is -p without the other indicators.
-    if o.has('P') {
-        l.slash = true;
-        l.classify = false;
+    let style = o.value('*').or(o.has('P').then_some("file-type"));
+    match style {
+        None => {}
+        Some("none") => (l.classify, l.slash) = (false, false),
+        Some("slash") => (l.classify, l.slash) = (false, true),
+        Some("file-type") => (l.classify, l.file_type) = (true, true),
+        Some("classify") => l.classify = true,
+        Some(other) => return Err(format!("invalid argument '{}' for '--indicator-style'", other)),
     }
     let targets: Vec<String> = if o.args.is_empty() { vec![".".to_string()] } else { o.args.clone() };
     let (mut files, mut dirs, mut rc) = (Vec::new(), Vec::new(), 0);

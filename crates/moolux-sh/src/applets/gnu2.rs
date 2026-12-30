@@ -124,7 +124,8 @@ fn unescape_delim(d: &str) -> Option<u8> {
 
 fn xargs(args: &[String]) -> Res {
     // Options come first; attached values (-n1, -I{}, -L2, -P4, -s100, -d,) are accepted.
-    let args = longopts::expand("xargs", args);
+    let args: Vec<String> = args.iter().map(|a| if a == "--replace" { "-i".into() } else { a.clone() }).collect();
+    let args = longopts::expand("xargs", &args);
     let (mut nul, mut no_empty, mut verbose, mut interactive, mut exit_on_size) = (false, false, false, false, false);
     let (mut per, mut lines_per, mut procs): (Option<usize>, Option<usize>, usize) = (None, None, 1);
     let (mut replace, mut eof, mut delim, mut arg_file, mut max_size): (Option<String>, Option<String>, Option<u8>, Option<String>, Option<usize>) = (None, None, None, None, None);

@@ -8,6 +8,7 @@ mod awk;
 mod calc;
 mod compare;
 mod extras;
+mod printf;
 mod procs;
 mod ps;
 mod fetch;
