@@ -81,7 +81,9 @@ fn unescape_with(s: &str, bare_octal: bool) -> (String, bool) {
         match it.next() {
             Some('0') if !bare_octal => out.push(number(8, 3, 0, &mut it) as u8),
             Some(d @ '0'..='7') if bare_octal => out.push(number(8, 2, d as u32 - '0' as u32, &mut it) as u8),
-            Some('x') => out.push(number(16, 2, 0, &mut it) as u8),
+            // `\x` with no digit after it stays as written.
+            Some('x') if it.peek().is_some_and(char::is_ascii_hexdigit) => out.push(number(16, 2, 0, &mut it) as u8),
+            Some('x') => out.extend_from_slice(b"\\x"),
             Some(u @ ('u' | 'U')) => {
                 let v = number(16, if u == 'u' { 4 } else { 8 }, 0, &mut it);
                 push(&mut out, char::from_u32(v).unwrap_or('\u{fffd}'));
@@ -847,12 +849,15 @@ fn sed(args: &[String]) -> Res {
 
 /// Accept the historic `-5` spelling for `-n 5`.
 fn count_flags(args: &[String]) -> Vec<String> {
+    let mut value_next = false;
     args.iter()
-        .map(|a| match a.strip_prefix('-') {
-            Some(d) if !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()) => {
-                format!("-n{}", d)
+        .map(|a| {
+            // The `-2` of `head -n -2` belongs to `-n`.
+            let is_value = std::mem::replace(&mut value_next, a == "-n" || a == "-c");
+            match a.strip_prefix('-') {
+                Some(d) if !is_value && !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()) => format!("-n{}", d),
+                _ => a.clone(),
             }
-            _ => a.clone(),
         })
         .collect()
 }
@@ -1137,40 +1142,54 @@ fn leading_number(s: &str) -> f64 {
 }
 
 fn uniq(args: &[String]) -> Res {
-    let o = Opts::parse(args, "cdui", "")?;
-    let same = |a: &str, b: &str| {
+    let args = super::longopts::expand("uniq", args);
+    let o = Opts::parse(&args, "cduiz", "fsw")?;
+    let number = |c: char| -> Result<Option<usize>, String> {
+        o.value(c).map(|v| v.parse().map_err(|_| format!("invalid number '{}'", v))).transpose()
+    };
+    let (fields, chars, width) = (number('f')?.unwrap_or(0), number('s')?.unwrap_or(0), number('w')?);
+    // What two lines are compared by: past the fields and characters to skip.
+    let key = |line: &str| {
+        let mut rest = line;
+        for _ in 0..fields {
+            rest = rest.trim_start_matches([' ', '\t']);
+            rest = &rest[rest.find([' ', '\t']).unwrap_or(rest.len())..];
+        }
+        let part = rest.chars().skip(chars).take(width.unwrap_or(usize::MAX));
         if o.has('i') {
-            a.to_lowercase() == b.to_lowercase()
+            part.collect::<String>().to_lowercase()
         } else {
-            a == b
+            part.collect()
         }
     };
+    let end = if o.has('z') { '\0' } else { '\n' };
     let emit = |line: &str, n: usize| {
         if (o.has('d') && n < 2) || (o.has('u') && n > 1) {
             return;
         }
         if o.has('c') {
-            println!("{:>7} {}", n, line);
+            print!("{:>7} {}{}", n, line, end);
         } else {
-            println!("{}", line);
+            print!("{}{}", line, end);
         }
     };
     let input: Vec<String> = o.args.iter().take(1).cloned().collect();
     Ok(each_input("uniq", &input, |_, r| {
-        let mut prev: Option<(String, usize)> = None;
-        for l in lines(r) {
-            let l = l?;
+        let mut prev: Option<(String, String, usize)> = None;
+        for l in r.split(end as u8) {
+            let l = String::from_utf8_lossy(&l?).into_owned();
+            let k = key(&l);
             match &mut prev {
-                Some((p, n)) if same(p, &l) => *n += 1,
+                Some((_, seen, n)) if *seen == k => *n += 1,
                 _ => {
-                    if let Some((p, n)) = prev.replace((l, 1)) {
-                        emit(&p, n);
+                    if let Some((line, _, n)) = prev.replace((l, k, 1)) {
+                        emit(&line, n);
                     }
                 }
             }
         }
-        if let Some((p, n)) = prev {
-            emit(&p, n);
+        if let Some((line, _, n)) = prev {
+            emit(&line, n);
         }
         Ok(())
     }))
@@ -1365,7 +1384,10 @@ fn tr(args: &[String]) -> Res {
 }
 
 fn tee(args: &[String]) -> Res {
-    let o = Opts::parse(args, "ai", "")?;
+    let args = super::longopts::expand("tee", args);
+    // `-p` and `--output-error` choose what a closed pipe does: here writing goes on anyway.
+    let args: Vec<String> = args.into_iter().filter(|a| !a.starts_with("--output-error")).collect();
+    let o = Opts::parse(&args, "aip", "")?;
     let mut rc = 0;
     let mut files = Vec::new();
     for p in &o.args {
@@ -1441,6 +1463,10 @@ fn seq(args: &[String]) -> Res {
 }
 
 fn yes(args: &[String]) -> Res {
+    let args = match args.first() {
+        Some(a) if a == "--" => &args[1..],
+        _ => args,
+    };
     let line = if args.is_empty() {
         "y\n".to_string()
     } else {

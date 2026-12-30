@@ -557,6 +557,21 @@ def process_substitution():
         check('procsub: ' + script.split(';')[0].replace('\n', '\\n'), r.stdout == want, r.stdout[:500] + r.stderr[:500])
 
 
+def text_tools():
+    print('text tools')
+    d = folder('texttools')
+    for script, want in [
+        ('printf "1\n2\n3\n4\n" | head -n -2; printf "abcdef" | head -c -4', '1\n2\nab'),
+        ('printf "b 1\na 1\nc 2\n" | uniq -f1; printf "xa\nya\n" | uniq -s1', 'b 1\nc 2\nxa\n'),
+        ('basename -a /a/b /c/d; basename -s .txt /a/c.txt; dirname ""; dirname /a', 'b\nd\nc\n.\n/\n'),
+        ('echo abc | tee --append t >/dev/null; echo abc | tee -p t; echo -e "\\xZ"; yes -- -n | head -n 1', 'abc\n\\xZ\n-n\n'),
+        (': > l; echo l1 > l; cat l nosuch l 2>&1 | head -n 2 | cut -c1-3', 'l1\ncat\n'),
+    ]:
+        r = subprocess.run([BIN + '/sh', '-c', script], cwd=d, env={'PATH': BIN, 'HOME': d},
+                           capture_output=True, text=True, timeout=30)
+        check('text: ' + script.split(';')[0].replace('\n', '\\n')[:60], r.stdout == want, r.stdout + r.stderr)
+
+
 def publish_isos():
     """publish-release.sh puts the ISOs of the bundle's version beside it (dry run, in a copy)."""
     print('publish: ISOs')
@@ -608,6 +623,7 @@ if __name__ == '__main__':
         common_flags()
         admin()
         process_substitution()
+        text_tools()
         archives()
         user_services()
         open_door()

@@ -1182,6 +1182,8 @@ fn cat(args: &[String]) -> Res {
                     Box::new(h)
                 }
                 Err(e) => {
+                    // What was read so far comes before the complaint.
+                    let _ = out.flush();
                     eprintln!("cat: {}: {}", unicode::shown(f), emsg(&e));
                     rc = 1;
                     continue;

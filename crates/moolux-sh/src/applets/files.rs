@@ -875,36 +875,53 @@ fn readlink(args: &[String], always_canonical: bool) -> Res {
     Ok(rc)
 }
 
-fn basename(args: &[String]) -> Res {
-    let path = args.first().ok_or("missing operand")?;
+fn base_of(path: &str) -> &str {
     let trimmed = path.trim_end_matches('/');
-    let mut base = if trimmed.is_empty() {
-        "/"
-    } else {
-        trimmed.rsplit('/').next().unwrap_or(trimmed)
-    };
-    if let Some(suffix) = args.get(1) {
-        base = base
-            .strip_suffix(suffix.as_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or(base);
+    if trimmed.is_empty() {
+        return if path.is_empty() { "" } else { "/" };
     }
-    println!("{}", base);
+    trimmed.rsplit('/').next().unwrap_or(trimmed)
+}
+
+fn basename(args: &[String]) -> Res {
+    let args = super::longopts::expand("basename", args);
+    let o = Opts::parse(&args, "az", "s")?;
+    let many = o.has('a') || o.value('s').is_some();
+    let (names, suffix) = match (many, o.args.as_slice()) {
+        (_, []) => return Err("missing operand".into()),
+        (true, names) => (names, o.value('s').map(str::to_string)),
+        (false, [name]) => (std::slice::from_ref(name), None),
+        (false, [name, suffix]) => (std::slice::from_ref(name), Some(suffix.clone())),
+        (false, [_, _, extra, ..]) => return Err(format!("extra operand '{}'", extra)),
+    };
+    let end = if o.has('z') { '\0' } else { '\n' };
+    for name in names {
+        let base = base_of(name);
+        let base = suffix.as_deref().and_then(|s| base.strip_suffix(s)).filter(|s| !s.is_empty()).unwrap_or(base);
+        print!("{}{}", base, end);
+    }
     Ok(0)
 }
 
 fn dirname(args: &[String]) -> Res {
-    if args.is_empty() {
+    let args = super::longopts::expand("dirname", args);
+    let o = Opts::parse(&args, "z", "")?;
+    if o.args.is_empty() {
         return Err("missing operand".into());
     }
-    for path in args {
+    let end = if o.has('z') { '\0' } else { '\n' };
+    for path in &o.args {
         let t = path.trim_end_matches('/');
         let dir = match t.rfind('/') {
-            Some(i) => t[..i].trim_end_matches('/'),
-            None if t.is_empty() => "",
+            Some(i) => {
+                let above = t[..i].trim_end_matches('/');
+                if above.is_empty() { "/" } else { above }
+            }
+            // Nothing but slashes is the root; a plain name lives here.
+            None if t.is_empty() && !path.is_empty() => "/",
             None => ".",
         };
-        println!("{}", if dir.is_empty() { "/" } else { dir });
+        print!("{}{}", dir, end);
     }
     Ok(0)
 }

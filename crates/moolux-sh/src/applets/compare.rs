@@ -70,6 +70,14 @@ fn cmp(args: &[String]) -> i32 {
                     _ => return bad(format!("invalid --ignore-initial value '{}'", v)),
                 }
             }
+            s if s.starts_with("--ignore-initial=") => {
+                let v = &s[17..];
+                let (a, b) = v.split_once(':').unwrap_or((v, v));
+                match (size_arg(a), size_arg(b)) {
+                    (Some(x), Some(y)) => skips = [x, y],
+                    _ => return bad(format!("invalid --ignore-initial value '{}'", v)),
+                }
+            }
             "--" => {
                 files.extend(args[i + 1..].iter().cloned());
                 break;
@@ -213,12 +221,15 @@ fn comm(args: &[String]) -> i32 {
     let mut show = [true; 3];
     let mut delim = "\t".to_string();
     let mut total = false;
+    let mut end = b'\n';
     let mut files = Vec::new();
     for a in args {
         if let Some(d) = a.strip_prefix("--output-delimiter=") {
             delim = d.to_string();
         } else if a == "--total" {
             total = true;
+        } else if a == "-z" || a == "--zero-terminated" {
+            end = 0;
         } else if a == "--nocheck-order" || a == "--check-order" {
         } else if a.starts_with('-') && a.len() > 1 && a[1..].chars().all(|c| "123".contains(c)) {
             for c in a[1..].chars() {
@@ -245,10 +256,10 @@ fn comm(args: &[String]) -> i32 {
     let (Some(mut a), Some(mut b)) = (open(f1), open(f2)) else { return 1 };
     let read = |r: &mut dyn BufRead| -> Option<Vec<u8>> {
         let mut l = Vec::new();
-        match r.read_until(b'\n', &mut l) {
+        match r.read_until(end, &mut l) {
             Ok(0) | Err(_) => None,
             Ok(_) => {
-                if l.last() == Some(&b'\n') {
+                if l.last() == Some(&end) {
                     l.pop();
                 }
                 Some(l)
@@ -265,7 +276,7 @@ fn comm(args: &[String]) -> i32 {
         if show[col] {
             let _ = out.write_all(prefix(col).as_bytes());
             let _ = out.write_all(l);
-            let _ = out.write_all(b"\n");
+            let _ = out.write_all(&[end]);
         }
     };
     loop {
