@@ -387,6 +387,10 @@
   - Perbaiki `expand_pattern_str()` dan `expand_pattern()` (`shell.rs`) agar mem-parse quote tanpa IFS word splitting sehingga pola berisi newline (`${left%%"$newline"*}`, `${left#*"$newline"}`, `case`) tidak membuang `
 ` dan tidak memicu infinite loop 100% CPU.
   - *Verify:* `cargo test -p moolux-sh --target x86_64-unknown-linux-musl` (164/164 pass) dan uji script `rm-guard -f` langsung di NUC.
+- [x] **[Q-131] Tangani `EBUSY` Transien pada DRM Page Flip di `moolux-desk` (`crates/moolux-desk/src/output.rs`)**
+  - Di `is_flipping()`, lakukan non-blocking `poll(POLLIN, 0)` + `finish_flip()` sebelum melepaskan timeout 100 ms agar event `DRM_EVENT_FLIP_COMPLETE` yang sudah siap tidak tertinggal.
+  - Di `present()`, bedakan `EBUSY` transien (`classify_flip_error`, toleransi hingga `MAX_FLIP_BUSY = 8`): tunggu flip sebelumnya lewat `wait_flip()` dan retry sekali tanpa mematikan `self.flips = false` secara permanen pada error pertama.
+  - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (353/353 pass, termasuk `transient_ebusy_retries_before_disabling_page_flips`).
 - [ ] NUC checks (the NUC is reachable again since 2026-12-17, login as root has no password; browser items still need a hosted Chromium bundle) (wizard browser button, Wi-Fi form in English, RAM and boot time with the desktop).
   - 2026-12-19 (Claude, NUC 7.1.4, through `desk remote` + `tests/remote.py`'s viewer): wizard is English on every page (Wi-Fi page shows the current network), its "Get a full web browser" opens Software; root is not offered on the greeter beside accounts (`[Q-72]`); remote screen and its red bar work; RAM 601 MB at the greeter, 920 MB with Chrome + Files, back to 644 MB after logout; SSH up ~14 s after the kernel. The image is a frugal install now (`moolux frugal setup`, entry "MooLux OS" in MooLux 6.0's GRUB) and `moolux update apply` works there: slot b, trial boot (GRUB writes `grubenv` on that ext4), automatic confirm.
 

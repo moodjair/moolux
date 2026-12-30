@@ -91,6 +91,23 @@ impl PlanarBuffer for DmabufPlanar {
 
 /// Maximum time to wait for a pending DRM page flip before assuming the event was lost.
 const FLIP_TIMEOUT: Duration = Duration::from_millis(100);
+/// Consecutive transient `EBUSY` page-flip errors tolerated before disabling page flips.
+const MAX_FLIP_BUSY: u8 = 8;
+
+#[derive(Debug, PartialEq, Eq)]
+enum FlipErrorAction {
+    Retry,
+    Disable,
+}
+
+fn classify_flip_error(raw_errno: Option<i32>, busy_streak: &mut u8) -> FlipErrorAction {
+    if raw_errno == Some(libc::EBUSY) && *busy_streak < MAX_FLIP_BUSY {
+        *busy_streak += 1;
+        FlipErrorAction::Retry
+    } else {
+        FlipErrorAction::Disable
+    }
+}
 
 pub struct Output {
     card: Card,
@@ -100,6 +117,8 @@ pub struct Output {
     flipping: bool,
     /// When the in-flight page flip was submitted.
     flip_since: Option<Instant>,
+    /// Consecutive transient `EBUSY` responses from `page_flip`.
+    flip_busy: u8,
     /// False once the driver refused a flip: the shown buffer is then written directly.
     flips: bool,
     /// Force a full-screen upload on the next present (startup, modeset, DPMS wake, mirror).
@@ -215,7 +234,7 @@ impl Output {
         // Without a cursor plane the desktop draws the pointer itself.
         let pointer = card.create_dumb_buffer((CURSOR as u32, CURSOR as u32), DrmFourcc::Argb8888, 32).ok().map(|buffer| Pointer { buffer, image: Vec::new(), at: (i32::MIN, 0), shown: false });
         let overlay = overlay::find_overlay_plane(&card, crtc);
-        Ok(Output { card, screens, front: 0, flipping: false, flip_since: None, flips: true, full_next: true, warm: None, pointer, on: true, width: w as i32, height: h as i32, mode: (w as i32, h as i32), percent: 100, turn: 0, mirrors: Vec::new(), crtc, connector: con.handle(), modes: con.modes().to_vec(), gamma_hw: None, gamma_for: None, overlay, overlay_fb: None })
+        Ok(Output { card, screens, front: 0, flipping: false, flip_since: None, flip_busy: 0, flips: true, full_next: true, warm: None, pointer, on: true, width: w as i32, height: h as i32, mode: (w as i32, h as i32), percent: 100, turn: 0, mirrors: Vec::new(), crtc, connector: con.handle(), modes: con.modes().to_vec(), gamma_hw: None, gamma_for: None, overlay, overlay_fb: None })
     }
 
     fn screen(card: &Card, size: (u32, u32)) -> std::io::Result<Screen> {
@@ -432,8 +451,15 @@ impl Output {
     /// True while a non-blocking page flip is still pending completion.
     pub fn is_flipping(&mut self) -> bool {
         if self.flipping && self.flip_since.is_some_and(|t| t.elapsed() >= FLIP_TIMEOUT) {
-            self.flipping = false;
-            self.flip_since = None;
+            // Drain any already-queued flip event before assuming the flip timed out.
+            let mut fd = libc::pollfd { fd: self.card.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: one valid pollfd with non-blocking timeout 0.
+            if unsafe { libc::poll(&mut fd, 1, 0) } > 0 && (fd.revents & libc::POLLIN) != 0 {
+                self.finish_flip();
+            } else {
+                self.flipping = false;
+                self.flip_since = None;
+            }
         }
         self.flipping
     }
@@ -454,6 +480,7 @@ impl Output {
                 if matches!(ev, control::Event::PageFlip(_)) {
                     self.flipping = false;
                     self.flip_since = None;
+                    self.flip_busy = 0;
                 }
             }
         } else {
@@ -579,10 +606,35 @@ impl Output {
                     self.front = back;
                     self.flipping = true;
                     self.flip_since = Some(Instant::now());
+                    self.flip_busy = 0;
                     return;
                 }
                 Err(e) => {
-                    eprintln!("desk: no page flips on this screen ({}): drawing on the shown buffer", e);
+                    let disable_err = match classify_flip_error(e.raw_os_error(), &mut self.flip_busy) {
+                        FlipErrorAction::Retry => {
+                            // A previous flip is still in flight in the kernel; drain it and retry once.
+                            self.flipping = true;
+                            self.wait_flip();
+                            match self.card.page_flip(self.crtc, self.screens[back].fb, PageFlipFlags::EVENT, None) {
+                                Ok(()) => {
+                                    self.front = back;
+                                    self.flipping = true;
+                                    self.flip_since = Some(Instant::now());
+                                    self.flip_busy = 0;
+                                    return;
+                                }
+                                Err(e2) if e2.raw_os_error() == Some(libc::EBUSY) && self.flip_busy < MAX_FLIP_BUSY => {
+                                    self.flipping = true;
+                                    self.flip_since = Some(Instant::now());
+                                    self.full_next = true;
+                                    return;
+                                }
+                                Err(e2) => e2,
+                            }
+                        }
+                        FlipErrorAction::Disable => e,
+                    };
+                    eprintln!("desk: no page flips on this screen ({}): drawing on the shown buffer", disable_err);
                     self.flips = false;
                     self.screens[self.front].stale = Some(whole);
                 }
@@ -748,5 +800,18 @@ mod tests {
         assert_eq!((at(3, 2), at(10, 1), at(12, 2)), (0xAAAAAAAA, 0xAAAAAAAA, 0xAAAAAAAA));
         let both = joined(Some(area), Rect { x: 0, y: 5, w: 1, h: 1 });
         assert_eq!((both.x, both.y, both.w, both.h), (0, 1, 6, 5));
+    }
+
+    #[test]
+    fn transient_ebusy_retries_before_disabling_page_flips() {
+        let mut streak = 0;
+        for i in 1..=MAX_FLIP_BUSY {
+            assert_eq!(classify_flip_error(Some(libc::EBUSY), &mut streak), FlipErrorAction::Retry);
+            assert_eq!(streak, i);
+        }
+        assert_eq!(classify_flip_error(Some(libc::EBUSY), &mut streak), FlipErrorAction::Disable);
+        let mut other = 0;
+        assert_eq!(classify_flip_error(Some(libc::ENOTSUP), &mut other), FlipErrorAction::Disable);
+        assert_eq!(classify_flip_error(None, &mut other), FlipErrorAction::Disable);
     }
 }
