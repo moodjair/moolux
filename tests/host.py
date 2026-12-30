@@ -477,6 +477,27 @@ def subshell():
     a.kill()
 
 
+def process_list():
+    print('ps')
+
+    def sh(script):
+        r = subprocess.run([BIN + '/sh', '-c', script], env={'PATH': BIN, 'HOME': WORK},
+                           capture_output=True, text=True, timeout=30)
+        return r.returncode, r.stdout, r.stderr
+
+    rc, out, err = sh('ps aux --sort=-%mem | head -5')
+    check('ps aux --sort=-%mem lists the largest first',
+          rc == 0 and out.startswith('USER') and '%CPU' in out and len(out.splitlines()) == 5, out + err)
+    rc, out, err = sh('ps -eo pid,%mem --no-headers --sort=-%mem')
+    shares = [float(line.split()[1]) for line in out.splitlines()]
+    check('ps -o picks columns and --sort orders them',
+          rc == 0 and shares and shares == sorted(shares, reverse=True), out[:500] + err)
+    rc, out, err = sh('ps -o rss= -p $$; ps -o comm= -p $$')
+    check('ps -p with empty headers', rc == 0 and out.split()[0].isdigit() and out.split()[1] == 'sh', out + err)
+    rc, out, err = sh('ps --sort=nothing')
+    check('ps refuses an unknown sort key', rc != 0 and 'nothing' in err, out + err)
+
+
 def publish_isos():
     """publish-release.sh puts the ISOs of the bundle's version beside it (dry run, in a copy)."""
     print('publish: ISOs')
@@ -523,6 +544,7 @@ if __name__ == '__main__':
         setup()
         shell()
         history()
+        process_list()
         archives()
         user_services()
         open_door()

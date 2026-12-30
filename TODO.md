@@ -391,7 +391,7 @@
   - Di `is_flipping()`, lakukan non-blocking `poll(POLLIN, 0)` + `finish_flip()` sebelum melepaskan timeout 100 ms agar event `DRM_EVENT_FLIP_COMPLETE` yang sudah siap tidak tertinggal.
   - Di `present()`, bedakan `EBUSY` transien (`classify_flip_error`, toleransi hingga `MAX_FLIP_BUSY = 8`): tunggu flip sebelumnya lewat `wait_flip()` dan retry sekali tanpa mematikan `self.flips = false` secara permanen pada error pertama.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (353/353 pass, termasuk `transient_ebusy_retries_before_disabling_page_flips`).
-- [ ] **[Q-132] `ps --sort`, `-o`, `-p` dan Kolom `%CPU` agar Daftar Proses Teratas Bisa Ditampilkan (`crates/moolux-sh/src/applets/system.rs`)**
+- [x] **[Q-132] `ps --sort`, `-o`, `-p` dan Kolom `%CPU` agar Daftar Proses Teratas Bisa Ditampilkan (`crates/moolux-sh/src/applets/system.rs`)**
   - *Masalah:* asisten/skrip gagal menampilkan "proses teratas": `ps aux --sort=-%mem` ditolak (`unsupported option`) karena `ps()` (`system.rs:530`) hanya menerima huruf `aeflAuxw`.
   - Tambahkan `start` (field 22 `/proc/PID/stat`) ke `struct Proc`, hitung `%CPU` seperti procps (`ticks * 100 / (uptime_ticks - start)`), tambahkan kolom `%CPU` ke format `u` (`USER PID %CPU %MEM VSZ RSS STAT START TIME COMMAND`).
   - `--sort=KEY[,KEY]` / `--sort KEY` / `k KEY`, prefiks `-`/`+`: minimal `pid ppid %cpu pcpu %mem pmem rss vsz time etime start comm cmd args user uid`; kunci tak dikenal → error, exit ≠ 0.
@@ -400,6 +400,7 @@
   - Target: `ps aux --sort=-%mem | head`, `ps -eo pid,ppid,comm,%cpu,%mem --sort=-%cpu | head`, `ps -o rss= -p $$`, `ps -p 1 -o comm=` jalan, dan semua case `ps` di `gnu_gaps.py` yang bukan bergantung waktu lolos.
   - *Audit 2026-12-30:* `GAPS_OK=1 python3 tests/gnu_gaps.py` → 2240 kasus, 408 gap (`ps` 49, `tar` 48, `printf` 35, `diff` 28, `ulimit` 27, `awk` 26, `umask` 11, `tr` 11, `chmod` 11, `xargs` 10, `free` 9, `file` 9, `ls` 8, `kill` 8). Setelah selesai, catat angka gap baru di sini.
   - *Verify:* `cargo test -p moolux-sh --target x86_64-unknown-linux-musl`; semua case `ps` di `GAPS_OK=1 python3 tests/gnu_gaps.py target/x86_64-unknown-linux-musl/release/sh ps` yang tidak bergantung waktu lolos; test baru di `tests/host.py` (`ps aux --sort=-%mem | head -5`, `ps -eo pid,comm,%cpu --sort=-%cpu`, `ps -o rss= -p $$`, kunci salah → exit ≠ 0); `./tests/run.sh`.
+  - *Hasil 2026-12-30:* `applets/ps.rs` baru; gap `ps` 49 → 4 (`-o comm=` = `sh` vs `bash`, header `-l`/`-L`/`-T`); `cargo test -p moolux-sh` 167/167; `./tests/run.sh` 0 failure.
 - [ ] **[Q-133] Builtin Shell yang Hilang/Rusak: `umask`, `ulimit`, `times`, `type`, `hash`, `command` (`crates/moolux-sh/src/shell/`)**
   - *Masalah:* builtin POSIX yang dipakai banyak skrip instalasi tidak ada atau salah (lanjutan audit [Q-132]).
   - `umask` tanpa argumen **tidak mencetak apa-apa** (harus `0022`); dukung `-S`, `-p`, mode simbolik `u=rwx,g=rx,o=rx`, error untuk `9999`/`abc`, dan pastikan file baru (`touch`) mengikuti umask.

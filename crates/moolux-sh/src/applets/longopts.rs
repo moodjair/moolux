@@ -116,7 +116,6 @@ const TABLE: &[(&str, &str)] = &[
     ("zcat gunzip gzip", "stdout=c decompress=d keep=k force=f recursive=r verbose=v best=9 fast=1 test=t"),
     ("unzip zip", ""),
     ("mktemp", "directory=d dry-run=u quiet=q suffix=s: tmpdir=p: "),
-    ("ps", ""),
     ("kill", ""),
     ("pgrep pkill", ""),
     ("tsort", ""),

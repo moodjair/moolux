@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use rustix::fs::{open, statvfs, Mode, OFlags};
 use rustix::system::{reboot, uname, RebootCommand};
 
+use super::ps::processes;
 use super::Opts;
 use crate::cmds::format_bytes;
 
@@ -65,7 +66,7 @@ pub fn run(name: &str, args: &[String]) -> Option<Res> {
         }
         "reboot" => power(args, libc::SIGTERM, RebootCommand::Restart),
         "poweroff" | "halt" => power(args, libc::SIGUSR2, RebootCommand::PowerOff),
-        "ps" => ps(args),
+        "ps" => super::ps::run(args),
         "kill" => kill(args),
         "killall" => killall(args),
         "free" => free(args),
@@ -477,101 +478,6 @@ fn power(args: &[String], signal: i32, cmd: RebootCommand) -> Res {
     Ok(0)
 }
 
-struct Proc {
-    pid: i32,
-    ppid: i32,
-    comm: String,
-    state: char,
-    ticks: u64,
-    vsz_kb: u64,
-    rss_kb: u64,
-    cmdline: String,
-    uid: u32,
-}
-
-fn processes() -> Result<Vec<Proc>, String> {
-    use std::os::unix::fs::MetadataExt;
-    let mut out = Vec::new();
-    for e in fs::read_dir("/proc").map_err(|e| e.to_string())?.flatten() {
-        let Ok(pid) = e.file_name().to_string_lossy().parse::<i32>() else {
-            continue;
-        };
-        let Ok(stat) = fs::read_to_string(e.path().join("stat")) else {
-            continue;
-        };
-        let (Some(l), Some(r)) = (stat.find('('), stat.rfind(')')) else {
-            continue;
-        };
-        let f: Vec<&str> = stat[r + 1..].split_whitespace().collect();
-        let num = |i: usize| f.get(i).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-        let comm = stat[l + 1..r].to_string();
-        let raw = fs::read(e.path().join("cmdline")).unwrap_or_default();
-        let cmdline = String::from_utf8_lossy(&raw).replace('\0', " ").trim().to_string();
-        out.push(Proc {
-            pid,
-            ppid: num(1) as i32,
-            state: f.first().and_then(|s| s.chars().next()).unwrap_or('?'),
-            ticks: num(11) + num(12),
-            vsz_kb: num(20) / 1024,
-            rss_kb: num(21) * 4,
-            cmdline: if cmdline.is_empty() {
-                format!("[{}]", comm)
-            } else {
-                cmdline
-            },
-            comm,
-            uid: e.metadata().map(|m| m.uid()).unwrap_or(0),
-        });
-    }
-    out.sort_by_key(|p| p.pid);
-    Ok(out)
-}
-
-fn ps(args: &[String]) -> Res {
-    // Every process is always listed; the usual `aux` / `-ef` spellings pick the columns.
-    let flags: String = args.join("").replace('-', "");
-    if let Some(c) = flags.chars().find(|c| !"aeflAuxw".contains(*c)) {
-        return Err(format!("unsupported option '{}'", c));
-    }
-    let list = processes()?;
-    let time = |t: u64| format!("{}:{:02}", t / 6000, (t / 100) % 60);
-    if flags.contains('u') {
-        println!("USER         PID %MEM    VSZ   RSS STAT   TIME COMMAND");
-        let total = meminfo("MemTotal").max(1);
-        for p in list {
-            println!(
-                "{:<8} {:>7} {:>4.1} {:>6} {:>5} {:<4} {:>6} {}",
-                user_name(p.uid),
-                p.pid,
-                p.rss_kb as f64 * 100.0 / total as f64,
-                p.vsz_kb,
-                p.rss_kb,
-                p.state,
-                time(p.ticks),
-                p.cmdline
-            );
-        }
-    } else if flags.contains('f') {
-        println!("UID          PID    PPID     TIME CMD");
-        for p in list {
-            println!(
-                "{:<8} {:>7} {:>7} {:>8} {}",
-                user_name(p.uid),
-                p.pid,
-                p.ppid,
-                time(p.ticks),
-                p.cmdline
-            );
-        }
-    } else {
-        println!("    PID STAT   TIME COMMAND");
-        for p in list {
-            println!("{:>7} {:<4} {:>6} {}", p.pid, p.state, time(p.ticks), p.cmdline);
-        }
-    }
-    Ok(0)
-}
-
 const SIGNALS: &[(&str, i32)] = &[
     ("HUP", 1),
     ("INT", 2),
@@ -668,7 +574,7 @@ fn killall(args: &[String]) -> Res {
     Ok(rc)
 }
 
-fn meminfo(key: &str) -> u64 {
+pub(super) fn meminfo(key: &str) -> u64 {
     fs::read_to_string("/proc/meminfo")
         .unwrap_or_default()
         .lines()

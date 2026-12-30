@@ -261,8 +261,13 @@ shown on screen."),
     ("clear", "clear
 Clear the screen."),
     // ───────────── system ─────────────
-    ("ps", "ps [aux | -ef]
-List processes. 'ps aux' adds user, memory and state columns."),
+    ("ps", "ps [aux | -ef | -e] [-o FIELD,...] [-p PID] [-u USER] [-C NAME] [--sort=[-]KEY]
+List processes. 'aux' and '-ef' pick the usual columns; -o picks your own (pid ppid user
+comm args %cpu %mem rss vsz stat time etime start tty ni nlwp; FIELD= hides the header).
+--sort orders by those names, '-' meaning largest first. --no-headers, --ppid PID.
+Examples:
+  ps aux --sort=-%mem | head
+  ps -eo pid,comm,%cpu --sort=-%cpu | head"),
     ("kill", "kill [-SIGNAL] PID...   |   kill -l
 Send a signal (TERM by default; -9 or -KILL forces). kill -l lists the signals."),
     ("killall", "killall [-SIGNAL] NAME...

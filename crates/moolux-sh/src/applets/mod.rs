@@ -9,6 +9,7 @@ mod calc;
 mod compare;
 mod extras;
 mod procs;
+mod ps;
 mod fetch;
 pub mod files;
 mod logins;

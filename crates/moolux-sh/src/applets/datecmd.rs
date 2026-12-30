@@ -12,7 +12,7 @@ type Res = Result<i32, String>;
 const WEEKDAYS: [&str; 7] = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
-fn local_tm(secs: i64) -> libc::tm {
+pub(super) fn local_tm(secs: i64) -> libc::tm {
     load_zone();
     // SAFETY: localtime_r fills a zeroed struct.
     unsafe {
