@@ -60,7 +60,7 @@ pub(super) fn scan_balanced(c: &[char], mut i: usize, open: char, close: char) -
                     i += 1;
                 }
             }
-            '"' if open == '(' => {
+            '"' if open == '(' || open == '{' => {
                 i += 1;
                 while i < c.len() && c[i] != '"' {
                     if c[i] == '\\' {
@@ -319,6 +319,10 @@ pub(super) fn read_word(c: &[char], mut i: usize) -> Result<(Word, usize), Parse
                             break;
                         }
                         '$' if c.get(j + 1) == Some(&'(') => match scan_balanced(c, j + 1, '(', ')') {
+                            Some(e) => j = e,
+                            None => return Err(ParseErr::Incomplete),
+                        },
+                        '$' if c.get(j + 1) == Some(&'{') => match scan_balanced(c, j + 1, '{', '}') {
                             Some(e) => j = e,
                             None => return Err(ParseErr::Incomplete),
                         },

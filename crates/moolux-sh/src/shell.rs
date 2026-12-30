@@ -542,13 +542,86 @@ impl Shell {
     }
 
     fn expand_pattern_str(&mut self, text: &str) -> String {
-        // like expand_text_str but keeps glob metachars from the pattern text itself
-        let mut f = FieldBuilder::new();
-        self.expand_into(text, Kind::Unq, &mut f);
-        f.fields.last().map(|x| x.pat.clone()).unwrap_or_else(|| f.cur.pat.clone())
+        // Parse quotes inside parameter-expansion patterns without IFS splitting:
+        // quoted segments escape glob metachars, unquoted segments keep them.
+        let mut fb = FieldBuilder::new();
+        let c: Vec<char> = text.chars().collect();
+        let mut i = 0;
+        let mut unq = String::new();
+        while i < c.len() {
+            match c[i] {
+                '\'' => {
+                    if !unq.is_empty() {
+                        self.expand_into_mode(&unq, Kind::Unq, false, &mut fb);
+                        unq.clear();
+                    }
+                    let mut j = i + 1;
+                    while j < c.len() && c[j] != '\'' {
+                        j += 1;
+                    }
+                    let lit: String = c[i + 1..j].iter().collect();
+                    fb.push(&lit, true);
+                    i = if j < c.len() { j + 1 } else { j };
+                }
+                '"' => {
+                    if !unq.is_empty() {
+                        self.expand_into_mode(&unq, Kind::Unq, false, &mut fb);
+                        unq.clear();
+                    }
+                    let mut j = i + 1;
+                    while j < c.len() && c[j] != '"' {
+                        if c[j] == '\\' && j + 1 < c.len() {
+                            j += 2;
+                        } else if c[j] == '$' && c.get(j + 1) == Some(&'(') {
+                            j = scan_balanced(&c, j + 1, '(', ')').unwrap_or(c.len());
+                        } else if c[j] == '$' && c.get(j + 1) == Some(&'{') {
+                            j = scan_balanced(&c, j + 1, '{', '}').unwrap_or(c.len());
+                        } else {
+                            j += 1;
+                        }
+                    }
+                    let dq: String = c[i + 1..j].iter().collect();
+                    self.expand_into_mode(&dq, Kind::Dq, false, &mut fb);
+                    i = if j < c.len() { j + 1 } else { j };
+                }
+                '\\' if i + 1 < c.len() => {
+                    if !unq.is_empty() {
+                        self.expand_into_mode(&unq, Kind::Unq, false, &mut fb);
+                        unq.clear();
+                    }
+                    let ch = c[i + 1];
+                    if ch != '\n' {
+                        fb.push(&ch.to_string(), true);
+                    }
+                    i += 2;
+                }
+                '$' if c.get(i + 1) == Some(&'(') => {
+                    let end = scan_balanced(&c, i + 1, '(', ')').unwrap_or(c.len());
+                    unq.extend(&c[i..end]);
+                    i = end;
+                }
+                '$' if c.get(i + 1) == Some(&'{') => {
+                    let end = scan_balanced(&c, i + 1, '{', '}').unwrap_or(c.len());
+                    unq.extend(&c[i..end]);
+                    i = end;
+                }
+                ch => {
+                    unq.push(ch);
+                    i += 1;
+                }
+            }
+        }
+        if !unq.is_empty() {
+            self.expand_into_mode(&unq, Kind::Unq, false, &mut fb);
+        }
+        fb.cur.pat
     }
 
     fn expand_into(&mut self, text: &str, kind: Kind, fb: &mut FieldBuilder) {
+        self.expand_into_mode(text, kind, true, fb);
+    }
+
+    fn expand_into_mode(&mut self, text: &str, kind: Kind, split: bool, fb: &mut FieldBuilder) {
         let c: Vec<char> = text.chars().collect();
         let mut i = 0;
         let quoted = kind == Kind::Dq;
@@ -572,7 +645,7 @@ impl Shell {
                 if let Some(end) = c[i + 1..].iter().position(|&x| x == '`') {
                     let cmd: String = c[i + 1..i + 1 + end].iter().collect();
                     let out = self.command_subst(&cmd);
-                    fb.push_value(&out, quoted, &self.ifs());
+                    if split { fb.push_value(&out, quoted, &self.ifs()); } else { fb.push(&out, quoted); }
                     i += end + 2;
                     continue;
                 }
@@ -588,7 +661,7 @@ impl Shell {
                             fb.push(&v.to_string(), true);
                         } else {
                             let out = self.command_subst(&inner);
-                            fb.push_value(&out, quoted, &self.ifs());
+                            if split { fb.push_value(&out, quoted, &self.ifs()); } else { fb.push(&out, quoted); }
                         }
                         i = end;
                         continue;
@@ -601,7 +674,7 @@ impl Shell {
                             fb.push_positional(&self.positional.clone());
                         } else {
                             let v = self.expand_param(&inner);
-                            fb.push_value(&v, quoted, &self.ifs());
+                            if split { fb.push_value(&v, quoted, &self.ifs()); } else { fb.push(&v, quoted); }
                         }
                         i = end;
                         continue;
@@ -619,13 +692,13 @@ impl Shell {
                     }
                     let name: String = c[i + 1..j].iter().collect();
                     let v = self.get_var(&name);
-                    fb.push_value(&v, quoted, &self.ifs());
+                    if split { fb.push_value(&v, quoted, &self.ifs()); } else { fb.push(&v, quoted); }
                     i = j;
                     continue;
                 }
                 if n.is_ascii_digit() || matches!(n, '?' | '$' | '#' | '@' | '*' | '!' | '-') {
                     let v = self.get_var(&n.to_string());
-                    fb.push_value(&v, quoted, &self.ifs());
+                    if split { fb.push_value(&v, quoted, &self.ifs()); } else { fb.push(&v, quoted); }
                     i += 2;
                     continue;
                 }
@@ -726,13 +799,12 @@ impl Shell {
                 Kind::Sq => fb.push(&seg.text, true),
                 Kind::Dq => {
                     fb.started = true;
-                    self.expand_into(&seg.text, Kind::Dq, &mut fb);
+                    self.expand_into_mode(&seg.text, Kind::Dq, false, &mut fb);
                 }
-                Kind::Unq => self.expand_into(&seg.text, Kind::Unq, &mut fb),
+                Kind::Unq => self.expand_into_mode(&seg.text, Kind::Unq, false, &mut fb),
             }
         }
-        let fields = fb.into_fields();
-        fields.into_iter().next().map(|f| f.pat).unwrap_or_default()
+        fb.cur.pat
     }
 
     // ───────────── redirections & fds ─────────────
@@ -1943,5 +2015,37 @@ mod brace_tests {
         assert_eq!(brace_expand("{-9223372036854775808..9223372036854775807}").len(), 1);
         assert_eq!(brace_expand("a{1..3}"), vec!["a1", "a2", "a3"]);
         assert_eq!(brace_expand("{03..05}"), vec!["03", "04", "05"]);
+    }
+
+    #[test]
+    fn param_pattern_quotes_and_newlines_do_not_loop() {
+        let mut sh = super::Shell::new(false);
+        let script = r#"
+newline='
+'
+left="/data/home/moodjair${newline}/opt${newline}"
+out=""
+n=0
+while [ -n "$left" ]; do
+  n=$((n + 1))
+  [ "$n" -gt 10 ] && break
+  k="${left%%"$newline"*}"
+  left="${left#*"$newline"}"
+  out="${out}[$k]"
+done
+keep="${newline}/${newline}/data/home/moodjair${newline}"
+case "$keep" in
+  *"$newline/data/home/moodjair$newline"*) hit=yes;;
+  *) hit=no;;
+esac
+program="/data/home/moodjair/.claude/rm-guard/rm"
+own="/data/home/moodjair/.claude/rm-guard"
+stripped="${program#"$own"/}"
+"#;
+        sh.run_str(script);
+        assert_eq!(sh.get_var("n"), "2");
+        assert_eq!(sh.get_var("out"), "[/data/home/moodjair][/opt]");
+        assert_eq!(sh.get_var("hit"), "yes");
+        assert_eq!(sh.get_var("stripped"), "rm");
     }
 }

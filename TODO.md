@@ -382,6 +382,11 @@
   - Perluas parser `/etc/sudo.users` di `crates/moolux-users/src/lib.rs` agar mendukung token opsional `NOPASSWD` per-user (case-insensitive, mis. `moodjair NOPASSWD`) serta komentar `#`, sambil menjaga `set_admin_in` tetap membersihkan baris `NOPASSWD` saat hak admin dicabut.
   - Perbarui `crates/moolux-su/src/main.rs` agar mendukung flag `-n` (non-interactive) dan melewati prompt password untuk user `NOPASSWD` (dicatat di audit log sebagai `ok (nopasswd)`).
   - *Verify:* `cargo test -p moolux-users -p moolux-su --target x86_64-unknown-linux-musl` (27/27 pass) dan uji `su - moodjair -c 'sudo -n id'` di NUC.
+- [x] **[Q-130] Perbaiki Infinite Loop `rm-guard` Claude Code pada `moolux-sh` (`crates/moolux-sh/src/shell/lex.rs`, `shell.rs`)**
+  - Tangani nested `"..."` di dalam `${...}` pada `scan_balanced()` dan `read_word()` (`lex.rs`).
+  - Perbaiki `expand_pattern_str()` dan `expand_pattern()` (`shell.rs`) agar mem-parse quote tanpa IFS word splitting sehingga pola berisi newline (`${left%%"$newline"*}`, `${left#*"$newline"}`, `case`) tidak membuang `
+` dan tidak memicu infinite loop 100% CPU.
+  - *Verify:* `cargo test -p moolux-sh --target x86_64-unknown-linux-musl` (164/164 pass) dan uji script `rm-guard -f` langsung di NUC.
 - [ ] NUC checks (the NUC is reachable again since 2026-12-17, login as root has no password; browser items still need a hosted Chromium bundle) (wizard browser button, Wi-Fi form in English, RAM and boot time with the desktop).
   - 2026-12-19 (Claude, NUC 7.1.4, through `desk remote` + `tests/remote.py`'s viewer): wizard is English on every page (Wi-Fi page shows the current network), its "Get a full web browser" opens Software; root is not offered on the greeter beside accounts (`[Q-72]`); remote screen and its red bar work; RAM 601 MB at the greeter, 920 MB with Chrome + Files, back to 644 MB after logout; SSH up ~14 s after the kernel. The image is a frugal install now (`moolux frugal setup`, entry "MooLux OS" in MooLux 6.0's GRUB) and `moolux update apply` works there: slot b, trial boot (GRUB writes `grubenv` on that ext4), automatic confirm.
 
