@@ -8,7 +8,7 @@ use crate::unicode::{self, char_width, str_width};
 const BUILTINS: &[&str] = &[
     "alias", "bg", "break", "cd", "command", "continue", "eval", "exec", "exit", "export", "fg",
     "help", "history", "jobs", "local", "logout", "read", "return", "set", "shift", "source",
-    "time", "trap", "type", "unalias", "unset", "wait",
+    "time", "times", "trap", "type", "ulimit", "umask", "unalias", "unset", "wait",
 ];
 
 pub enum ReadOutcome {

@@ -8,6 +8,7 @@ mod expand;
 use expand::*;
 mod arith;
 use arith::*;
+mod builtins;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -133,10 +134,12 @@ pub struct Shell {
     exit_trap: Option<String>,
     depth: usize,
     rng: u64,
+    /// What `hash` was told to remember.
+    hashed: HashMap<String, String>,
 }
 
 const STATEFUL: &[&str] = &[
-    "cd", "export", "unset", "set", "shift", "alias", "unalias", "exit", "logout", "source", ".", "eval", "read", "return", "break", "continue", "history", "jobs", "wait", "fg", "bg", "type", "command", "local", "trap", "umask", "time", "exec", "help", ":", "readonly", "hash", "getopts",
+    "cd", "export", "unset", "set", "shift", "alias", "unalias", "exit", "logout", "source", ".", "eval", "read", "return", "break", "continue", "history", "jobs", "wait", "fg", "bg", "type", "command", "local", "trap", "umask", "ulimit", "times", "time", "exec", "help", ":", "readonly", "hash", "getopts",
 ];
 const PURE: &[&str] = &["echo", "pwd", "printf", "true", "false", "test", "["];
 
@@ -210,6 +213,7 @@ impl Shell {
             exit_trap: None,
             depth: 0,
             rng: seed,
+            hashed: HashMap::new(),
         }
     }
 
@@ -1104,7 +1108,9 @@ impl Shell {
                 let saved_exp = self.exported.clone();
                 let saved_pos = self.positional.clone();
                 let cwd = std::env::current_dir().ok();
+                let process = builtins::ProcessState::save();
                 let s = self.run_node(b);
+                process.restore();
                 if let Flow::Exit(_) = self.flow {
                     self.flow = Flow::None;
                 }
@@ -1520,7 +1526,11 @@ impl Shell {
 
     fn run_builtin(&mut self, name: &str, args: &[String]) -> i32 {
         match name {
-            ":" | "hash" | "umask" | "readonly" | "getopts" => 0,
+            ":" | "readonly" | "getopts" => 0,
+            "hash" => self.builtin_hash(args),
+            "umask" => self.builtin_umask(args),
+            "ulimit" => self.builtin_ulimit(args),
+            "times" => self.builtin_times(),
             "cd" => {
                 let target = match args.first().map(String::as_str) {
                     None => self.home(),
@@ -1780,48 +1790,8 @@ impl Shell {
                 }
                 0
             }
-            "type" | "command" => {
-                let mut names = args;
-                let mut verbose = name == "type";
-                if name == "command" {
-                    if args.first().map(String::as_str) == Some("-v") || args.first().map(String::as_str) == Some("-V") {
-                        verbose = true;
-                        names = &args[1..];
-                    } else if !args.is_empty() {
-                        // run command bypassing functions
-                        let argv: Vec<String> = args.to_vec();
-                        let p = Prepared { argv, envs: vec![], redirs: vec![] };
-                        let saved = self.funcs.remove(&p.argv[0]);
-                        let r = self.exec_prepared(&p, Fds::default());
-                        if let Some(f) = saved {
-                            self.funcs.insert(p.argv[0].clone(), f);
-                        }
-                        return r;
-                    }
-                }
-                let mut rc = 0;
-                for n in names {
-                    if let Some(a) = self.aliases.get(n) {
-                        println!("{} is aliased to `{}'", n, a);
-                    } else if self.funcs.contains_key(n) {
-                        println!("{} is a function", n);
-                    } else if STATEFUL.contains(&n.as_str()) {
-                        println!("{} is a shell builtin", n);
-                    } else if let Some(p) = self.find_in_path(n) {
-                        if verbose && name == "command" {
-                            println!("{}", p.display());
-                        } else {
-                            println!("{} is {}", n, p.display());
-                        }
-                    } else if applets::is_applet(n) {
-                        println!("{} is /bin/{}", n, n);
-                    } else {
-                        eprintln!("{}: {}: not found", name, n);
-                        rc = 1;
-                    }
-                }
-                rc
-            }
+            "type" => self.builtin_type(args),
+            "command" => self.builtin_command(args),
             "time" => {
                 if args.is_empty() {
                     return 0;

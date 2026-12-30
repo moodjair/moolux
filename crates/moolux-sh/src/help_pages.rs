@@ -521,6 +521,17 @@ The MooLux shell: pipes |, redirections > >> < 2>&1, && ||, ;, &, $VAR, $(cmd), 
 globs, if/for/while/case, functions, aliases. Tab completes, Up/Down history."),
     ("help man", "help [COMMAND]   |   man COMMAND
 Without COMMAND: the list of commands. With it: this short manual page."),
+    ("umask", "umask [-S] [-p] [MODE]
+Show or set the permissions new files do not get. MODE is octal (022) or symbolic
+(u=rwx,g=rx,o=rx). -S shows it in symbolic form."),
+    ("ulimit", "ulimit [-HS] [-a] [-cdefilmnpqrstuvx] [LIMIT]
+Show or set resource limits (-f file size if none is named). -a lists all, -n open files,
+-s stack; LIMIT may be 'unlimited'. -H hard limit, -S soft limit."),
+    ("times", "times
+CPU time used by the shell and by the programs it ran."),
+    ("type command hash", "type [-afptP] NAME...   |   command [-vV] NAME...   |   hash [-r] [-t] NAME...
+Say what a name is (alias, keyword, function, builtin or file). 'command NAME' runs the
+program or builtin even when a function has the same name."),
     ("cd", "cd [DIR | -]
 Change directory; no DIR goes home, - goes back."),
     ("export", "export NAME=VALUE...

@@ -498,6 +498,19 @@ def process_list():
     check('ps refuses an unknown sort key', rc != 0 and 'nothing' in err, out + err)
 
 
+def builtins():
+    print('builtins')
+    d = folder('builtins')
+    script = ('umask; umask 077; umask; : > private; (umask 0); umask; ulimit -n 100; ulimit -n;'
+              ' (ulimit -S -n 50); ulimit -n; type echo; type -t if; command -v cd; times | wc -l')
+    r = subprocess.run([BIN + '/sh', '-c', 'umask 022; ' + script], cwd=d, env={'PATH': BIN, 'HOME': d},
+                       capture_output=True, text=True, timeout=30)
+    check('umask, ulimit, type, command and times', r.stdout.split('\n') ==
+          ['0022', '0077', '0077', '100', '100', 'echo is a shell builtin', 'keyword', 'cd', '2', ''],
+          r.stdout + r.stderr)
+    check('a new file follows the umask', os.stat(d + '/private').st_mode & 0o777 == 0o600)
+
+
 def publish_isos():
     """publish-release.sh puts the ISOs of the bundle's version beside it (dry run, in a copy)."""
     print('publish: ISOs')
@@ -545,6 +558,7 @@ if __name__ == '__main__':
         shell()
         history()
         process_list()
+        builtins()
         archives()
         user_services()
         open_door()
