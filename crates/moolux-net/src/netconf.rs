@@ -253,8 +253,13 @@ fn start_keeper(iface: &str, lease: &dhcp::DhcpLease) {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .process_group(0);
-    if let Err(e) = command.spawn() {
-        eprintln!("[dhcp] {}: the lease will not be renewed: {}", iface, e);
+    match command.spawn() {
+        // Written here as well as by the keeper itself: a renew right after this one has
+        // to find it, also before it got as far as writing the file.
+        Ok(child) => {
+            let _ = fs::write(keeper_pid_file(iface), child.id().to_string());
+        }
+        Err(e) => eprintln!("[dhcp] {}: the lease will not be renewed: {}", iface, e),
     }
 }
 
