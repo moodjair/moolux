@@ -4,6 +4,7 @@ pub(crate) mod archive;
 mod devices;
 mod disks;
 // Script commands: awk, expr, bc, mktemp, timeout, nohup, pgrep, pkill, watch, cmp, comm, file.
+mod admin;
 mod awk;
 mod calc;
 mod compare;
@@ -70,6 +71,10 @@ pub const APPLETS: &[&str] = &[
     "sha224sum", "sha384sum", "base32", "dd", "chgrp",     "shuf", "stty", "tty", "nice", "renice", "install", "lsof",
     "column", "expand", "unexpand", "printenv", "mkfifo", "mknod", "truncate", "fallocate", "tsort",
     "factor", "numfmt", "logname", "hostid",
+    // Administration (admin.rs).
+    "sysctl", "mkswap", "swapon", "swapoff", "fsck", "e2fsck", "fsck.ext4", "mkfs", "mkfs.ext4", "mkfs.vfat",
+    "iptables", "ip6tables", "nft", "iw", "at", "crontab", "fdisk", "sfdisk", "wipefs", "blockdev", "partprobe",
+    "losetup", "cal", "ethtool",
 ];
 
 pub fn is_applet(name: &str) -> bool {
@@ -199,6 +204,7 @@ pub fn run(name: &str, args: &[String]) -> Option<i32> {
         .or_else(|| gnu2::run(name, args))
         .or_else(|| (name == "date").then(|| datecmd::run(args)))
         .or_else(|| sums::run(name, args))
+        .or_else(|| admin::run(name, args))
         .or_else(|| textutils::run(name, args))
         .or_else(|| sysutils::run(name, args))
         .or_else(|| files::run(name, args))

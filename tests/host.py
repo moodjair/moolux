@@ -532,6 +532,15 @@ def common_flags():
         check('flags: ' + script.split(';')[0].replace('\n', '\\n')[:60], r.stdout == want, r.stdout + r.stderr)
 
 
+def admin():
+    print('admin')
+    r = subprocess.run([BIN + '/sh', '-c', 'sysctl -n kernel.ostype; sysctl -a 2>/dev/null | grep -c "^kernel.ostype = Linux";'
+                        ' cal 2 2026 | head -3 | tail -1; mkfs.ext4 /dev/null || echo rc=$?'],
+                       env={'PATH': BIN, 'HOME': WORK}, capture_output=True, text=True, timeout=30)
+    check('sysctl, cal and the pointer to moolux disk', r.stdout == 'Linux\n1\n 1  2  3  4  5  6  7\nrc=1\n'
+          and 'moolux disk format' in r.stderr, r.stdout + r.stderr)
+
+
 def publish_isos():
     """publish-release.sh puts the ISOs of the bundle's version beside it (dry run, in a copy)."""
     print('publish: ISOs')
@@ -581,6 +590,7 @@ if __name__ == '__main__':
         process_list()
         builtins()
         common_flags()
+        admin()
         archives()
         user_services()
         open_door()

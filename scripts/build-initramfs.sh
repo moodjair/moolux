@@ -171,6 +171,7 @@ ln -sf sshd "$ROOTFS_DIR/bin/passwd"
 ln -sf sshd "$ROOTFS_DIR/bin/login"
 ln -sf sshd "$ROOTFS_DIR/bin/adduser"
 ln -sf sshd "$ROOTFS_DIR/bin/deluser"
+for applet in useradd userdel chpasswd; do ln -sf sshd "$ROOTFS_DIR/bin/$applet"; done
 ln -sf sshd "$ROOTFS_DIR/bin/groupadd"
 ln -sf sshd "$ROOTFS_DIR/bin/groupdel"
 ln -sf sshd "$ROOTFS_DIR/bin/gpasswd"

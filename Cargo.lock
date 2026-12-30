@@ -1806,6 +1806,7 @@ dependencies = [
  "libc",
  "lzma-rust2",
  "md5",
+ "moolux-health",
  "moolux-picture",
  "moolux-users",
  "rustix 0.38.44",

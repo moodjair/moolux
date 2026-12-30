@@ -532,6 +532,24 @@ CPU time used by the shell and by the programs it ran."),
     ("type command hash", "type [-afptP] NAME...   |   command [-vV] NAME...   |   hash [-r] [-t] NAME...
 Say what a name is (alias, keyword, function, builtin or file). 'command NAME' runs the
 program or builtin even when a function has the same name."),
+    ("sysctl", "sysctl [-anq] KEY...   |   sysctl [-w] KEY=VALUE...   |   sysctl -p [FILE]
+Read or set kernel settings (/proc/sys). -a lists all, -p loads /etc/sysctl.conf.
+Example:
+  sysctl -w net.ipv4.ip_forward=1"),
+    ("mkswap swapon swapoff", "mkswap [-L LABEL] DEVICE   |   swapon [-p N] DEVICE   |   swapoff -a|DEVICE
+Swap areas by hand. To keep swap across boots use: moolux swap"),
+    ("fsck e2fsck fsck.ext4", "fsck [DEVICE]
+Shows what the ext4 superblock says (moolux fsck). Nothing is repaired."),
+    ("fdisk sfdisk wipefs blockdev partprobe losetup", "fdisk -l [DISK]   |   wipefs DEVICE   |   blockdev --getsize64 DEVICE
+partprobe [DISK]   |   losetup [-a]
+Look at disks. To erase and format one: moolux disk format DEVICE ext4|fat32 --yes"),
+    ("cal", "cal [[MONTH] YEAR]
+A calendar: this month, a whole year, or one month."),
+    ("ethtool", "ethtool INTERFACE
+Speed, duplex and whether there is a link."),
+    ("mkfs mkfs.ext4 mkfs.vfat iptables ip6tables nft iw at crontab", "These are not part of MooLux; running one says what to use instead:
+mkfs: moolux disk format   iptables, nft: netctl firewall   iw: wifi
+crontab, at: service add ... --cron / --at   (crontab -l shows the timers)"),
     ("cd", "cd [DIR | -]
 Change directory; no DIR goes home, - goes back."),
     ("export", "export NAME=VALUE...

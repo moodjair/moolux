@@ -17,6 +17,7 @@ bzip2 = "0.6"
 ruzstd = "0.9"
 moolux-picture = { path = "../moolux-picture" }
 moolux-users = { path = "../moolux-users" }
+moolux-health = { path = "../moolux-health" }
 tar = { workspace = true }
 libc = { workspace = true }
 rustix = { workspace = true, features = ["event", "fs", "mount", "process", "pty", "stdio", "system", "termios", "thread", "time"] }

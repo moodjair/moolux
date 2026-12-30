@@ -38,6 +38,83 @@ pub fn run_deluser(args: &[String]) -> i32 {
     }
 }
 
+/// `useradd [-m] [-s SHELL] [-G GROUP,...] NAME` as other systems spell `adduser`.
+pub fn run_useradd(args: &[String]) -> i32 {
+    let (mut extra, mut name) = (Vec::new(), None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            // There is always a home directory and one shell.
+            "-m" | "--create-home" => {}
+            "-s" | "--shell" => {
+                it.next();
+            }
+            "-G" | "--groups" => extra.extend(it.next().into_iter().flat_map(|l| l.split(',')).map(String::from)),
+            s if s.starts_with('-') || name.is_some() => {
+                eprintln!("usage: useradd [-m] [-G GROUP,...] NAME   (see also: adduser)");
+                return 1;
+            }
+            _ => name = Some(a),
+        }
+    }
+    let Some(name) = name else {
+        eprintln!("usage: useradd [-m] [-G GROUP,...] NAME");
+        return 1;
+    };
+    let made = add(name);
+    let mut code = done("useradd", made.map(|u| format!("{} created (uid {}); set a password with: passwd {}", u.name, u.uid, u.name)));
+    if code == 0 {
+        for group in extra.iter().filter(|g| !g.is_empty()) {
+            code |= done("useradd", groups::set_member(group, name, true).map(|()| format!("{} added to {}", name, group)));
+        }
+    }
+    code
+}
+
+/// `userdel [-r] NAME`.
+pub fn run_userdel(args: &[String]) -> i32 {
+    let purge = args.iter().any(|a| a == "-r" || a == "--remove");
+    let names: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
+    let [name] = names[..] else {
+        eprintln!("usage: userdel [-r] NAME");
+        return 1;
+    };
+    done("userdel", remove(name, purge).map(|()| format!("{} removed", name)))
+}
+
+/// `chpasswd`: `NAME:PASSWORD` lines on standard input.
+pub fn run_chpasswd(args: &[String]) -> i32 {
+    if !args.is_empty() {
+        eprintln!("usage: chpasswd < lines of NAME:PASSWORD");
+        return 1;
+    }
+    // SAFETY: plain getter.
+    if unsafe { libc::getuid() } != 0 {
+        eprintln!("chpasswd: only root can set passwords");
+        return 1;
+    }
+    let mut code = 0;
+    for line in std::io::stdin().lines() {
+        let Ok(line) = line else { return 1 };
+        if line.is_empty() {
+            continue;
+        }
+        let result = match line.split_once(':') {
+            Some((name, password)) if moolux_users::all().iter().any(|u| u.name == name) => {
+                moolux_users::set_password(name, password).map_err(|e| format!("{}: {}", name, e))
+            }
+            Some((name, _)) => Err(format!("no such user: {}", name)),
+            // The line may hold a password: it is not repeated.
+            None => Err("a line is not NAME:PASSWORD".into()),
+        };
+        if let Err(e) = result {
+            eprintln!("chpasswd: {}", e);
+            code = 1;
+        }
+    }
+    code
+}
+
 // --- groups ------------------------------------------------------------------------------
 
 fn done(program: &str, result: Result<String, String>) -> i32 {

@@ -544,6 +544,16 @@ def server():
         out = vm.run('moolux swap')
         check('moolux swap shows zram and its compression',
               '/dev/zram0' in out and 'zram:' in out and 'settings: zram 50%' in out, out)
+        # The administration commands other Linux systems have (Q-135).
+        out = vm.run('sysctl -w vm.swappiness=90; sysctl -n vm.swappiness; sysctl -q vm.swappiness=100')
+        check('sysctl -w changes a kernel setting', out.split() == ['vm.swappiness', '=', '90', '90'], out)
+        out = vm.run('head -c 4194304 /dev/zero > /data/sw; chmod 600 /data/sw; mkswap /data/sw; swapon /data/sw; '
+                     'grep -c /data/sw /proc/swaps; swapoff /data/sw; grep -c /data/sw /proc/swaps; rm /data/sw', 60)
+        check('mkswap, swapon and swapoff', out.split()[-2:] == ['1', '0'], out)
+        out = vm.run('fdisk -l; blockdev --getsize64 /dev/vda')
+        check('fdisk -l and blockdev read the disk', 'Disk /dev/vda' in out and out.split()[-1] == '134217728', out)
+        out = vm.run('iptables -L; echo rc=$?')
+        check('iptables says what to use instead', 'netctl firewall' in out and 'rc=1' in out, out)
         out = vm.run('free')
         check('free shows the swap', re.search(r'Swap:\s+[1-9]', out) is not None, out)
         out = vm.run('cat /proc/sys/vm/swappiness')
@@ -612,6 +622,10 @@ def server():
         vm.run('service remove idg', 30)
         out = vm.run("su budi -c 'sudo id' 2>&1; cat /var/log/sudo.log; ls -l /var/log/sudo.log | cut -c1-10")
         check('sudo writes an audit line, also for a refusal', 'not an administrator' in out and 'budi(1000) denied (not an administrator): id' in out and '-rw-------' in out, out)
+        # After the accounts above: a user id is never handed out twice.
+        out = vm.run('useradd -m tamu > /dev/null; echo tamu:rahasia-123 | chpasswd; grep -c ^tamu: /etc/passwd; '
+                     'userdel -r tamu > /dev/null; grep -c ^tamu: /etc/passwd')
+        check('useradd, chpasswd and userdel', out.split() == ['1', '0'], out)
         vm.run("service add menit --cron '*/15 * * * *' -- true", 30)
         out = vm.run('service timers')
         check('service timers lists schedules and runs',
