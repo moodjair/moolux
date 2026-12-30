@@ -391,13 +391,40 @@
   - Di `is_flipping()`, lakukan non-blocking `poll(POLLIN, 0)` + `finish_flip()` sebelum melepaskan timeout 100 ms agar event `DRM_EVENT_FLIP_COMPLETE` yang sudah siap tidak tertinggal.
   - Di `present()`, bedakan `EBUSY` transien (`classify_flip_error`, toleransi hingga `MAX_FLIP_BUSY = 8`): tunggu flip sebelumnya lewat `wait_flip()` dan retry sekali tanpa mematikan `self.flips = false` secara permanen pada error pertama.
   - *Verify:* `cargo test -p moolux-desk --target x86_64-unknown-linux-musl` (353/353 pass, termasuk `transient_ebusy_retries_before_disabling_page_flips`).
-- [ ] **[Q-132] `ps --sort`, `-o` dan Kolom `%CPU` agar Daftar Proses Teratas Bisa Ditampilkan (`crates/moolux-sh/src/applets/system.rs`)**
-  - *Masalah:* asisten/skrip yang menjalankan `ps aux --sort=-%mem | head` atau `ps -eo pid,comm,%cpu,%mem --sort=-%cpu` gagal (`unsupported option`): `ps()` (`system.rs:530`) hanya menerima huruf `aeflAuxw`, tidak ada `--sort`, `-o`/`o`, maupun `%CPU`.
-  - Tambahkan `start` (field 22 `/proc/PID/stat`) ke `struct Proc` lalu hitung `%CPU` seperti procps (`ticks * 100 / (uptime_ticks - start)`); tambahkan kolom `%CPU` ke format `u` (`USER PID %CPU %MEM VSZ RSS STAT TIME COMMAND`).
-  - `--sort=KEY[,KEY]` / `--sort KEY` dengan prefiks `-` (turun) atau `+`: minimal `pid ppid %cpu pcpu %mem pmem rss vsz time comm cmd user uid`; kunci tak dikenal → error jelas.
-  - `-o`/`o FIELD[,FIELD]` (dan `-eo`) dengan field yang sama plus `stat args`; header mengikuti nama field (`%CPU`, `PID`, ...), `FIELD=` mengosongkan header.
-  - Pisahkan argumen dengan benar: long option (`--sort`, `--no-headers`) tidak boleh ikut ke `flags.replace('-', "")`. Update `longopts.rs` (`("ps", ...)`) dan `help_pages.rs`.
-  - *Verify:* unit test parser/sort di `moolux-sh`, `cargo test -p moolux-sh --target x86_64-unknown-linux-musl`, plus test di `tests/host.py` (`ps aux --sort=-%mem | head -5`, `ps -eo pid,comm,%cpu --sort=-%cpu`, kunci salah → exit ≠ 0) dan `./tests/run.sh`.
+- [ ] **[Q-132] Paritas Command Dasar Linux: `ps --sort/-o/-p`, Builtin `umask`/`ulimit`, Flag Umum yang Hilang, dan Command Admin yang Belum Ada (`crates/moolux-sh/`)**
+  - *Latar belakang:* asisten/skrip gagal menampilkan "proses teratas" karena `ps aux --sort=-%mem` ditolak (`unsupported option`). Audit 2026-12-30 dengan `GAPS_OK=1 python3 tests/gnu_gaps.py` (sh terbaru, musl release): **2240 kasus, 408 gap**. Terbanyak: `ps` 49, `tar` 48, `printf` 35, `diff` 28, `ulimit` 27, `awk` 26, `umask` 11, `tr` 11, `chmod` 11, `xargs` 10, `free` 9, `file` 9, `ls` 8, `kill` 8. Kerjakan per sub-item (commit terpisah boleh); centang sub-item yang selesai dan catat angka gap baru di sini. Banyak gap `tar`/`diff` hanya beda format/urutan output: utamakan perilaku yang dipakai skrip, bukan kosmetik.
+  - [ ] **(a) `ps` — prioritas utama** (`system.rs:530`, hanya menerima huruf `aeflAuxw`):
+    - Tambahkan `start` (field 22 `/proc/PID/stat`) ke `struct Proc`, hitung `%CPU` seperti procps (`ticks * 100 / (uptime_ticks - start)`), tambahkan kolom `%CPU` ke format `u` (`USER PID %CPU %MEM VSZ RSS STAT START TIME COMMAND`).
+    - `--sort=KEY[,KEY]` / `--sort KEY` / `k KEY`, prefiks `-`/`+`: minimal `pid ppid %cpu pcpu %mem pmem rss vsz time etime start comm cmd args user uid`; kunci tak dikenal → error, exit ≠ 0.
+    - `-o`/`o FIELD[,FIELD]` (dan `-eo`, `-o FIELD=` tanpa header), `-p PID[,PID]`, `-u USER`, `-C NAME`, `--pid`, `--ppid`, `--no-headers`, `-H`/`--forest` (opsional), `etime`/`etimes`/`nlwp`/`tty`/`ni`/`pri`.
+    - Parser: long option tidak boleh ikut ke `flags.replace('-', "")`; update `longopts.rs` (`("ps", ...)`) dan `help_pages.rs`.
+    - Target: `ps aux --sort=-%mem | head`, `ps -eo pid,ppid,comm,%cpu,%mem --sort=-%cpu | head`, `ps -o rss= -p $$`, `ps -p 1 -o comm=` jalan, dan semua case `ps` di `gnu_gaps.py` yang bukan bergantung waktu lolos.
+  - [ ] **(b) Builtin shell yang hilang/rusak** (POSIX, dipakai banyak skrip instalasi):
+    - `umask` tanpa argumen **tidak mencetak apa-apa** (harus `0022`); dukung `-S`, `-p`, mode simbolik `u=rwx,g=rx,o=rx`, error untuk `9999`/`abc`, dan pastikan file baru (`touch`) mengikuti umask.
+    - `ulimit` → `sh: ulimit: not found` (rc 127). Implementasikan via `getrlimit`/`setrlimit` (`rustix`/`libc`): `-a -H -S -n -s -c -f -t -v -u -l -m -d -p -q -e -r -i -x`, `unlimited`, error untuk opsi/angka salah.
+    - `times` (rc 127) — `times(2)`/`getrusage`.
+    - `type` → `echo is a shell builtin` untuk builtin, `-t` (`builtin`/`keyword`/`file`/`alias`/`function`), `-a`, rc 1 untuk nama tak dikenal; `hash` dan `command -v/-V` sesuai bash.
+  - [ ] **(c) Flag umum yang sering dipakai skrip** (urut dari dampak terbesar):
+    - `kill -l` (format satu baris seperti bash), `kill -l 9` → `KILL`, `kill -l TERM` → `15`, `kill -L`, error untuk `abc`/`-NOSUCH`; `kill -n SIG`.
+    - `printf`: `%d` untuk `0x10`/`010`/`'a`, error + rc 1 untuk `abc`/`1.5`, `%u` 64-bit, `%ld %lld %hd`, `%(%Y)T`, `printf -- ...`.
+    - `tr`: `-s '\n'`, `'\0'`, `-t`, long option `--delete --squeeze-repeats --complement --truncate-set1`, escape `a\-c`, `[y*]`, pesan error bila operand kurang.
+    - `xargs -0`/`--null`, `-0 -n1`, `-0 -I{}`, `--replace`, `-r -0`, `-o`, `-p`, `--show-limits`.
+    - `chmod`: bit sticky/setuid (`1777`), `-v`, `-c`, `--reference`, `--recursive`, `=rw`, `--`, rc ≠ 0 untuk file/mode tidak valid. `chown --reference`, `user.`, `--from`, `-L`, grup tak dikenal → error.
+    - `free -b -t -w --wide --si -l -s N -c N --human`.
+    - `cut --complement`, `--output-delimiter`, `-z`, `-n`. `realpath -s -m -e -q --relative-to --relative-base`. `readlink`/`basename`/`dirname` sisa gap.
+    - `ls -C -x --full-time --indicator-style --file-type`, error + rc 2 untuk opsi tak dikenal. `sleep`/`timeout`: validasi argumen (`abc`, `-1`, `1x`), `timeout -v`, `-f`, rc 127 untuk command tak ada.
+    - `tar`: `--strip-components`, `-a/--auto-compress` (pilih dari ekstensi), `-j`/`-J`/`--zstd` saat create, urutan listing seperti GNU tar (direktori sebelum isi).
+    - `file -i/--mime -b -s -N -E -f`, baca dari `-`. `diff -y/-W/--suppress-common-lines`, `-p`/`--show-c-function`, `--color`, `-u0`; `cp -a` + `diff -r/-N` + `patch -p1 -d` end-to-end.
+    - `awk`: `**`, `-7%3`, `func`, `srand()`, angka hex/oktal, `RS` regex, `length()` UTF-8, `cmd | getline`, `-f lib.awk -e`.
+  - [ ] **(d) Command admin yang belum ada di rootfs** (cek `build/rootfs/bin` 2026-12-30). Untuk tiap command: implementasikan sebagai applet *atau* buat alias tipis ke fitur MooLux yang sudah ada, dengan pesan jelas yang menunjuk ke command MooLux (jangan diam-diam gagal):
+    - `sysctl` (`-a`, `-w k=v`, `-p /etc/sysctl.conf`, baca `/proc/sys`) — sering dipakai panduan router/server.
+    - `useradd`/`userdel`/`usermod`/`groupadd`/`chpasswd` → bungkus `adduser`/`moolux-users` yang sudah ada.
+    - `mkswap`/`swapon`/`swapoff` → `moolux swap` / `moolux-health`; `fsck`/`e2fsck` → `moolux fsck`; `mkfs`/`mkfs.ext4`/`mkfs.vfat` (cek `applets/disks.rs`, kode `mkfs.ext4` ada tapi tidak ada di rootfs).
+    - `fdisk -l`/`sfdisk`/`wipefs`/`blockdev --getsize64`/`partprobe`/`losetup` (minimal mode baca/list dulu).
+    - `cal`, `ethtool` (minimal `ethtool IFACE` speed/link via ioctl `SIOCETHTOOL`), `iw dev`/`iw dev X link` → arahkan ke `wifi`.
+    - `iptables`/`nft` → pesan yang mengarah ke `netctl firewall` (JANGAN tambahkan iptables C). `crontab -l/-e` dan `at` → `svc` schedule (`moolux-svc/src/schedule.rs`).
+    - Tiap applet baru: tambahkan ke `APPLETS` dan symlink loop `scripts/build-initramfs.sh` (lihat CLAUDE.md).
+  - *Verify:* `cargo test -p moolux-sh --target x86_64-unknown-linux-musl`; `GAPS_OK=1 python3 tests/gnu_gaps.py` (catat angka gap, target < 150 setelah (a)–(c)); test baru di `tests/host.py` untuk `ps --sort`/`-o`/`-p`, `umask`, `ulimit`, `kill -l`, `xargs -0`, `sysctl`; command admin baru di `tests/qemu.py`; lalu `./tests/run.sh`.
 - [ ] NUC checks (the NUC is reachable again since 2026-12-17, login as root has no password; browser items still need a hosted Chromium bundle) (wizard browser button, Wi-Fi form in English, RAM and boot time with the desktop).
   - 2026-12-19 (Claude, NUC 7.1.4, through `desk remote` + `tests/remote.py`'s viewer): wizard is English on every page (Wi-Fi page shows the current network), its "Get a full web browser" opens Software; root is not offered on the greeter beside accounts (`[Q-72]`); remote screen and its red bar work; RAM 601 MB at the greeter, 920 MB with Chrome + Files, back to 644 MB after logout; SSH up ~14 s after the kernel. The image is a frugal install now (`moolux frugal setup`, entry "MooLux OS" in MooLux 6.0's GRUB) and `moolux update apply` works there: slot b, trial boot (GRUB writes `grubenv` on that ext4), automatic confirm.
 
