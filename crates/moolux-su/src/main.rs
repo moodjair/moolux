@@ -1,6 +1,6 @@
 //! The one program that is setuid root:
 //!   `su [USER] [-c COMMAND]`  become another account, with *its* password
-//!   `sudo [-S] COMMAND...`    run one command as root, with *your own* password (admins)
+//!   `sudo [-S] [-n] COMMAND...` run one command as root (admins; optional `NOPASSWD` in /etc/sudo.users)
 //!   `mypasswd [-S]`           change your own password
 //! Nothing from the caller's environment is trusted.
 
@@ -112,21 +112,41 @@ fn run() -> Result<(), String> {
     }
     match name {
         "sudo" => {
+            let mut stdin = stdin;
+            let mut non_interactive = false;
+            while let Some(first) = args.first().and_then(|a| a.to_str()) {
+                match first {
+                    "-S" => {
+                        stdin = true;
+                        args.remove(0);
+                    }
+                    "-n" => {
+                        non_interactive = true;
+                        args.remove(0);
+                    }
+                    _ => break,
+                }
+            }
             if args.is_empty() || args[0].as_encoded_bytes().starts_with(b"-") {
-                return Err("usage: sudo [-S] COMMAND...".into());
+                return Err("usage: sudo [-S] [-n] COMMAND...".into());
             }
             let line: String = args.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ");
             if !users::is_admin(&me.name) {
                 audit::record(&me.name, uid, &line, "denied (not an administrator)");
                 return Err(format!("{} is not an administrator (root: adduser --admin, or add the name to /etc/sudo.users)", me.name));
             }
-            if uid != 0 {
+            let nopasswd = uid == 0 || users::sudo_nopasswd(&me.name);
+            if !nopasswd {
+                if non_interactive {
+                    audit::record(&me.name, uid, &line, "denied (password required)");
+                    return Err("sudo: a password is required".into());
+                }
                 if let Err(e) = check(uid, &me.name, &format!("[sudo] password for {}: ", me.name), stdin) {
                     audit::record(&me.name, uid, &line, &format!("denied ({})", e));
                     return Err(e);
                 }
             }
-            audit::record(&me.name, uid, &line, "ok");
+            audit::record(&me.name, uid, &line, if uid != 0 && nopasswd { "ok (nopasswd)" } else { "ok" });
             let root = users::lookup("root").ok_or("no root account")?;
             let mut command = Command::new(&args[0]);
             command.args(&args[1..]);

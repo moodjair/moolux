@@ -355,21 +355,48 @@ pub fn remove(name: &str, purge: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Accounts that may use `sudo`, one name per line.
+/// Accounts that may use `sudo`, one name per line (optional `NOPASSWD` token after the name).
 const ADMINS: &str = "/etc/sudo.users";
 pub const MIN_PASSWORD: usize = 8;
 
+fn admin_line_user(line: &str) -> Option<(&str, bool)> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let mut parts = trimmed.split_whitespace();
+    let user = parts.next()?;
+    let nopasswd = parts.any(|p| p.eq_ignore_ascii_case("nopasswd"));
+    Some((user, nopasswd))
+}
+
+pub fn is_admin_in(path: &Path, name: &str) -> bool {
+    name == "root" || fs::read_to_string(path).unwrap_or_default().lines().any(|l| admin_line_user(l).is_some_and(|(u, _)| u == name))
+}
+
 pub fn is_admin(name: &str) -> bool {
-    name == "root" || fs::read_to_string(ADMINS).unwrap_or_default().lines().any(|l| l.trim() == name)
+    is_admin_in(Path::new(ADMINS), name)
+}
+
+pub fn sudo_nopasswd_in(path: &Path, name: &str) -> bool {
+    name == "root" || fs::read_to_string(path).unwrap_or_default().lines().any(|l| admin_line_user(l).is_some_and(|(u, np)| u == name && np))
+}
+
+pub fn sudo_nopasswd(name: &str) -> bool {
+    sudo_nopasswd_in(Path::new(ADMINS), name)
 }
 
 fn set_admin_in(files: &Files, name: &str, admin: bool) -> Result<(), String> {
     let text = read_or_empty(&files.admins)?;
-    let mut names: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && *l != name).collect();
+    let mut lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && admin_line_user(l).map(|(u, _)| u) != Some(name))
+        .collect();
     if admin {
-        names.push(name);
+        lines.push(name);
     }
-    write_public(&files.admins, &names.iter().map(|n| format!("{}\n", n)).collect::<String>())
+    write_public(&files.admins, &lines.iter().map(|n| format!("{}\n", n)).collect::<String>())
 }
 
 pub fn set_admin(name: &str, admin: bool) -> Result<(), String> {
@@ -628,5 +655,29 @@ nobody:x:65534:
         assert!(!check_stored(None, "rahasia-123"));
         assert!(!check_stored(Some(""), ""));
         assert!(check_stored(Some(&hash("rahasia-123").unwrap()), "rahasia-123"));
+    }
+
+    #[test]
+    fn sudo_nopasswd_and_admin_parsing() {
+        let (dir, files) = scratch("sudo-nopasswd");
+        fs::write(&files.admins, "# admins\nmoodjair NOPASSWD\nana nopasswd\nbudi\n").unwrap();
+        assert!(is_admin_in(&files.admins, "root"));
+        assert!(is_admin_in(&files.admins, "moodjair"));
+        assert!(is_admin_in(&files.admins, "ana"));
+        assert!(is_admin_in(&files.admins, "budi"));
+        assert!(!is_admin_in(&files.admins, "guest"));
+
+        assert!(sudo_nopasswd_in(&files.admins, "root"));
+        assert!(sudo_nopasswd_in(&files.admins, "moodjair"));
+        assert!(sudo_nopasswd_in(&files.admins, "ana"));
+        assert!(!sudo_nopasswd_in(&files.admins, "budi"));
+        assert!(!sudo_nopasswd_in(&files.admins, "guest"));
+
+        set_admin_in(&files, "moodjair", false).unwrap();
+        assert!(!is_admin_in(&files.admins, "moodjair"));
+        assert!(!sudo_nopasswd_in(&files.admins, "moodjair"));
+        assert!(sudo_nopasswd_in(&files.admins, "ana"));
+        assert!(is_admin_in(&files.admins, "budi"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
