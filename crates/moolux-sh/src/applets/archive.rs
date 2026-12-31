@@ -325,6 +325,8 @@ fn parse_tar(args: &[String]) -> Result<TarArgs, String> {
                 "touch" => t.touch = true,
                 "files-from" => files_from.push(v.unwrap()),
                 "null" => null = true,
+                // Ignoring these would make an archive other than the one asked for.
+                "transform" | "mode" | "exclude-vcs" => return Err(format!("option --{} is not supported", canon)),
                 "no-recursion" => t.no_recursion = true,
                 "recursion" => t.no_recursion = false,
                 "remove-files" => t.remove_files = true,

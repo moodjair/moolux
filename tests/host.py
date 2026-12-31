@@ -585,6 +585,8 @@ def tar_options():
         ('cp -r a b; : > b/keep; tar --exclude=keep --remove-files -cf r.tar b 2>/dev/null; ls b; tar -tf r.tar | head -n 1',
          'keep\nb/\n'),
         ('mkdir c; echo 2 > c/g; tar --remove-files -cf r2.tar c; ls c 2>/dev/null || echo gone; tar -xOf r2.tar', 'gone\n2\n'),
+        ('echo 4 > m; tar --transform=s,m,n, -cf x.tar m 2>/dev/null; echo $?; tar --mode=600 -cf x.tar m 2>/dev/null; '
+         'echo $?; tar --exclude-vcs -cf x.tar m 2>/dev/null; echo $?; ls x.tar 2>/dev/null || echo none', '1\n1\n1\nnone\n'),
         ('echo 3 > k; tar --remove-files -cf /dev/full k 2>/dev/null; echo rc=$?; cat k', 'rc=1\n3\n'),
     ]:
         r = subprocess.run([BIN + '/sh', '-c', script], cwd=d, env={'PATH': BIN, 'HOME': d},
