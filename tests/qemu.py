@@ -622,6 +622,8 @@ def server():
         vm.run('service remove idg', 30)
         out = vm.run("su budi -c 'sudo id' 2>&1; cat /var/log/sudo.log; ls -l /var/log/sudo.log | cut -c1-10")
         check('sudo writes an audit line, also for a refusal', 'not an administrator' in out and 'budi(1000) denied (not an administrator): id' in out and '-rw-------' in out, out)
+        out = vm.run('crontab -l')
+        check('crontab -l shows the timers', 'SCHEDULE' in out and 'tick' in out, out)
         # After the accounts above: a user id is never handed out twice.
         out = vm.run('useradd -m tamu > /dev/null; echo tamu:rahasia-123 | chpasswd; grep -c ^tamu: /etc/passwd; '
                      'userdel -r tamu > /dev/null; grep -c ^tamu: /etc/passwd')

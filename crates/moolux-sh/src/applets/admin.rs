@@ -225,7 +225,8 @@ fn fsck(args: &[String]) -> Res {
 
 fn crontab(args: &[String]) -> Res {
     if args.iter().any(|a| a == "-l") {
-        let status = Command::new("/bin/svc").arg("timers").status().map_err(|e| format!("/bin/svc: {}", e))?;
+        // As `service`: under the name `svc` the same program knows no `timers`.
+        let status = Command::new("/bin/service").arg("timers").status().map_err(|e| format!("/bin/service: {}", e))?;
         return Ok(status.code().unwrap_or(1));
     }
     Ok(instead("crontab", "service add NAME --cron 'M H DOM MON DOW' -- COMMAND (list: service timers)"))
