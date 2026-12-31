@@ -215,7 +215,9 @@ Archives. -c create, -x extract, -t list, -z gzip, -v name each file, -f the arc
 file (- for standard input/output), -C change to DIR first. tar xzf also works.
 Examples:
   tar czf site.tar.gz /data/www
-  tar xzf site.tar.gz -C /tmp"),
+  tar xzf site.tar.gz -C /tmp
+Creating: --no-recursion, --remove-files, --null -T LIST,
+--owner=N, --group=N, --mtime=DATE. Extracting: --one-top-level[=DIR]."),
     ("gzip gunzip zcat", "gzip [-dcfk1-9] [FILE...]   |   gunzip FILE.gz   |   zcat FILE.gz
 Compress (FILE -> FILE.gz) or decompress. -d decompress, -c to standard output,
 -k keep the original, -1 fast ... -9 small."),

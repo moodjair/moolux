@@ -159,6 +159,14 @@ struct TarArgs {
     dir: Option<String>,
     excludes: Vec<String>,
     paths: Vec<(Option<String>, String)>,
+    no_recursion: bool,
+    remove_files: bool,
+    /// `--owner`/`--group`: the id and name stored instead of the file's own.
+    owner: Option<(u64, String)>,
+    group: Option<(u64, String)>,
+    mtime: Option<u64>,
+    /// `--one-top-level[=DIR]`: extract everything below one folder.
+    top: Option<Option<String>>,
 }
 
 fn tar_long(name: &str) -> Option<(&'static str, bool)> {
@@ -174,7 +182,7 @@ fn tar_long(name: &str) -> Option<(&'static str, bool)> {
         ("use-compress-program", true), ("blocking-factor", true), ("format", true), ("delete", false), ("diff", false),
         ("compare", false), ("transform", true), ("owner", true), ("group", true), ("mode", true), ("mtime", true),
         ("sort", true), ("exclude-vcs", false), ("anchored", false), ("no-anchored", false), ("same-order", false),
-        ("occurrence", false), ("checkpoint", false), ("remove-files", false), ("posix", false), ("force-local", false),
+        ("occurrence", false), ("checkpoint", false), ("remove-files", false), ("one-top-level", false), ("recursion", false), ("posix", false), ("force-local", false),
     ];
     let exact = L.iter().find(|x| x.0 == name);
     if let Some(x) = exact {
@@ -188,8 +196,10 @@ fn parse_tar(args: &[String]) -> Result<TarArgs, String> {
     let mut t = TarArgs {
         create: false, extract: false, list: false, append: false, codec: None, auto: false, verbose: false, preserve: false,
         same_owner: false, keep_old: false, to_stdout: false, dereference: false, one_fs: false, touch: false, strip: 0,
-        file: None, dir: None, excludes: Vec::new(), paths: Vec::new(),
+        file: None, dir: None, excludes: Vec::new(), paths: Vec::new(), no_recursion: false, remove_files: false,
+        owner: None, group: None, mtime: None, top: None,
     };
+    let mut null = false;
     let mut cur_dir: Option<String> = None;
     let mut files_from: Vec<String> = Vec::new();
     let mut i = 0;
@@ -314,6 +324,14 @@ fn parse_tar(args: &[String]) -> Result<TarArgs, String> {
                 "one-file-system" => t.one_fs = true,
                 "touch" => t.touch = true,
                 "files-from" => files_from.push(v.unwrap()),
+                "null" => null = true,
+                "no-recursion" => t.no_recursion = true,
+                "recursion" => t.no_recursion = false,
+                "remove-files" => t.remove_files = true,
+                "owner" => t.owner = Some(account(&v.unwrap(), &super::sysutils::passwd_entries(), "owner")?),
+                "group" => t.group = Some(account(&v.unwrap(), &super::sysutils::group_entries(), "group")?),
+                "mtime" => t.mtime = Some(fixed_time(&v.unwrap())?),
+                "one-top-level" => t.top = Some(inline.clone()),
                 "use-compress-program" => {
                     t.codec = Some(match v.unwrap().split_whitespace().next().unwrap_or("") {
                         "zstd" => Codec::Zstd,
@@ -331,12 +349,37 @@ fn parse_tar(args: &[String]) -> Result<TarArgs, String> {
     }
     for f in files_from {
         let text = if f == "-" { io::read_to_string(io::stdin()).unwrap_or_default() } else { fs::read_to_string(&f).map_err(|e| format!("{}: {}", f, emsg(&e)))? };
-        t.paths.extend(text.lines().filter(|l| !l.is_empty()).map(|l| (cur_dir.clone(), l.to_string())));
+        let names = text.split(if null { '\0' } else { '\n' });
+        t.paths.extend(names.filter(|l| !l.is_empty()).map(|l| (cur_dir.clone(), l.to_string())));
     }
     if [t.create, t.extract, t.list, t.append].iter().filter(|b| **b).count() != 1 {
         return Err("You must specify one of the '-Acdtrux', '--delete' or '--test-label' options\nTry 'tar --help' for more information.".into());
     }
     Ok(t)
+}
+
+/// `NAME`, `ID` or `NAME:ID`, looked up in passwd or group lines split on ':'.
+fn account(spec: &str, entries: &[Vec<String>], what: &str) -> Result<(u64, String), String> {
+    let bad = || format!("{}: invalid {}", spec, what);
+    if let Some((name, id)) = spec.split_once(':') {
+        return Ok((id.parse().map_err(|_| bad())?, name.to_string()));
+    }
+    if let Ok(id) = spec.parse::<u64>() {
+        let name = entries.iter().find(|f| f.len() > 2 && f[2] == spec).map(|f| f[0].clone());
+        return Ok((id, name.or_else(|| (id == 0).then(|| "root".into())).unwrap_or_default()));
+    }
+    let id = entries.iter().find(|f| f.len() > 2 && f[0] == spec).and_then(|f| f[2].parse().ok());
+    let id = id.or((spec == "root").then_some(0)).ok_or_else(bad)?;
+    Ok((id, spec.to_string()))
+}
+
+/// The `--mtime` value: a date, `@seconds`, or a file whose time is taken.
+fn fixed_time(spec: &str) -> Result<u64, String> {
+    if spec.starts_with(['/', '.']) {
+        return fs::metadata(spec).map(|m| m.mtime().max(0) as u64).map_err(|e| format!("{}: {}", spec, emsg(&e)));
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    super::datecmd::parse(spec, now).map(|t| t.max(0) as u64).map_err(|_| format!("invalid date '{}'", spec))
 }
 
 /// GNU --exclude: a pattern may match the whole name, or any trailing part after a '/', or any leading directory.
@@ -447,6 +490,8 @@ fn tar(args: &[String]) -> Res {
         let mut b = ::tar::Builder::new(sink);
         b.follow_symlinks(t.dereference);
         let mut rc = 0;
+        // What `--remove-files` deletes once the archive is safely written.
+        let added = std::cell::RefCell::new(Vec::new());
         for (dir, p) in &t.paths {
             if let Some(d) = dir {
                 if let Some(o) = &orig_cwd {
@@ -462,7 +507,11 @@ fn tar(args: &[String]) -> Res {
                 rc = 2;
                 continue;
             }
-            let ctx = AddCtx { excludes: &t.excludes, verbose: t.verbose, own, one_fs: t.one_fs, deref: t.dereference };
+            let ctx = AddCtx {
+                excludes: &t.excludes, verbose: t.verbose, own, one_fs: t.one_fs, deref: t.dereference,
+                recurse: !t.no_recursion, owner: t.owner.as_ref(), group: t.group.as_ref(), mtime: t.mtime,
+                added: t.remove_files.then_some(&added),
+            };
             let dev = fs::metadata(p).map(|m| m.dev()).unwrap_or(0);
             if let Err(e) = add_tree(&mut b, Path::new(p), Path::new(stored), &ctx, dev, &to_out) {
                 eprintln!("tar: {}: {}", p, emsg(&e));
@@ -471,6 +520,15 @@ fn tar(args: &[String]) -> Res {
         }
         let inner = b.into_inner().map_err(|e| format!("{}", e))?;
         inner.done().map_err(|e| format!("{}", e))?;
+        // Contents were added after their folder, so go backwards; a folder that still
+        // holds something (excluded, or not readable) stays.
+        for (path, is_dir) in added.into_inner().into_iter().rev() {
+            let gone = if is_dir { fs::remove_dir(&path) } else { fs::remove_file(&path) };
+            if let Err(e) = gone {
+                eprintln!("tar: {}: Cannot remove: {}", path.display(), emsg(&e));
+                rc = 2;
+            }
+        }
         return Ok(rc);
     }
     // The compression is told by the first bytes, whatever the name or the options say.
@@ -504,7 +562,19 @@ fn tar(args: &[String]) -> Res {
         drain(archive)?;
         return Ok(0);
     }
-    let dest = PathBuf::from(t.dir.clone().unwrap_or_else(|| ".".into()));
+    let mut dest = PathBuf::from(t.dir.clone().unwrap_or_else(|| ".".into()));
+    let top = t.top.as_ref().map(|named| {
+        named.clone().unwrap_or_else(|| {
+            let base = name.rsplit('/').next().unwrap_or(&name);
+            base.find(".tar").or_else(|| base.rfind('.')).map_or(base, |i| &base[..i]).to_string()
+        })
+    });
+    if let Some(top) = &top {
+        if top.is_empty() || top == "-" || top.contains('/') || top == ".." {
+            return Err("--one-top-level needs a folder name".into());
+        }
+        dest.push(top);
+    }
     if !t.to_stdout {
         fs::create_dir_all(&dest).map_err(|e| format!("{}: Cannot open: {}", dest.display(), emsg(&e)))?;
     }
@@ -535,7 +605,12 @@ fn tar(args: &[String]) -> Res {
         if comps.len() <= t.strip {
             continue;
         }
-        let rel: PathBuf = comps[t.strip..].iter().collect();
+        let mut kept = &comps[t.strip..];
+        // Already below the top folder: not put there twice.
+        if top.as_deref().is_some_and(|top| kept.first() == Some(&top)) {
+            kept = &kept[1..];
+        }
+        let rel: PathBuf = kept.iter().collect();
         if comps.contains(&"..") {
             eprintln!("tar: {}: Member name contains '..'", path);
             rc = 2;
@@ -645,6 +720,60 @@ struct AddCtx<'a> {
     own: Option<(u64, u64)>,
     one_fs: bool,
     deref: bool,
+    recurse: bool,
+    owner: Option<&'a (u64, String)>,
+    group: Option<&'a (u64, String)>,
+    mtime: Option<u64>,
+    added: Option<&'a std::cell::RefCell<Vec<(PathBuf, bool)>>>,
+}
+
+impl AddCtx<'_> {
+    fn added(&self, disk: &Path, is_dir: bool) -> io::Result<()> {
+        if let Some(list) = self.added {
+            // Absolute, as a later `-C` changes where relative names point.
+            list.borrow_mut().push((std::path::absolute(disk)?, is_dir));
+        }
+        Ok(())
+    }
+
+    /// The header for `meta` with what `--owner`, `--group` and `--mtime` replace.
+    fn header(&self, meta: &fs::Metadata) -> ::tar::Header {
+        let mut h = ::tar::Header::new_gnu();
+        h.set_metadata(meta);
+        let own = Some((meta.uid() as u64, super::user_name(meta.uid()))).filter(|(id, n)| *n != id.to_string());
+        let group = Some((meta.gid() as u64, super::sysutils::group_name(meta.gid()))).filter(|(id, n)| *n != id.to_string());
+        if let Some((id, name)) = self.owner.cloned().or(own) {
+            h.set_uid(id);
+            let _ = h.set_username(&name);
+        }
+        if let Some((id, name)) = self.group.cloned().or(group) {
+            h.set_gid(id);
+            let _ = h.set_groupname(&name);
+        }
+        if let Some(t) = self.mtime {
+            h.set_mtime(t);
+        }
+        h
+    }
+}
+
+/// Store one entry under `name` exactly as given (the tar crate would drop a leading
+/// "./"), with the long-name records GNU tar uses when it does not fit the header.
+fn store<W: Write>(tar: &mut ::tar::Builder<W>, mut h: ::tar::Header, name: &str, link: Option<PathBuf>, data: impl Read) -> io::Result<()> {
+    if name.len() < 100 && link.as_ref().is_none_or(|l| l.as_os_str().len() < 100) {
+        let old = h.as_old_mut();
+        old.name = [0; 100];
+        old.name[..name.len()].copy_from_slice(name.as_bytes());
+        if let Some(l) = link {
+            h.set_link_name(l)?;
+        }
+        h.set_cksum();
+        return tar.append(&h, data);
+    }
+    match link {
+        Some(l) => tar.append_link(&mut h, name, l),
+        None => tar.append_data(&mut h, name, data),
+    }
 }
 
 /// Add `disk` and everything below it as `stored`; links are not followed unless asked.
@@ -658,48 +787,40 @@ fn add_tree<W: Write>(tar: &mut ::tar::Builder<W>, disk: &Path, stored: &Path, c
     if excluded(cx.excludes, &sname) {
         return Ok(());
     }
+    let kind = meta.file_type();
+    let replaced = cx.owner.is_some() || cx.group.is_some() || cx.mtime.is_some();
     if !meta.is_dir() {
         if cx.verbose {
             say(&sname);
         }
-        if sname.starts_with("./") && sname.len() < 100 && (meta.is_file() || meta.file_type().is_symlink()) {
-            // The tar crate drops the leading "./"; GNU tar keeps it.
-            let mut h = ::tar::Header::new_gnu();
-            h.set_metadata(&meta);
-            let old = h.as_old_mut();
-            old.name = [0; 100];
-            old.name[..sname.len()].copy_from_slice(sname.as_bytes());
-            if meta.file_type().is_symlink() {
-                h.set_link_name(fs::read_link(disk)?)?;
-                h.set_cksum();
-                return tar.append(&h, io::empty());
+        let dotted = sname.starts_with("./") && sname.len() < 100;
+        if kind.is_symlink() && (replaced || dotted) {
+            store(tar, cx.header(&meta), &sname, Some(fs::read_link(disk)?), io::empty())?;
+        } else if meta.is_file() && (replaced || dotted) {
+            store(tar, cx.header(&meta), &sname, None, fs::File::open(disk)?)?;
+        } else if replaced {
+            // A pipe or a device: nothing to read, only the numbers.
+            use std::os::unix::fs::FileTypeExt;
+            let mut h = cx.header(&meta);
+            if kind.is_block_device() || kind.is_char_device() {
+                h.set_device_major(libc::major(meta.rdev()))?;
+                h.set_device_minor(libc::minor(meta.rdev()))?;
             }
-            h.set_cksum();
-            return tar.append(&h, fs::File::open(disk)?);
+            store(tar, h, &sname, None, io::empty())?;
+        } else {
+            tar.append_path_with_name(disk, stored)?;
         }
-        return tar.append_path_with_name(disk, stored);
+        return cx.added(disk, false);
     }
     if cx.verbose {
         say(&format!("{}/", sname.trim_end_matches('/')));
     }
     // Directories are stored with a trailing slash, as GNU tar does.
-    let mut h = ::tar::Header::new_gnu();
-    h.set_metadata(&meta);
     let slashed = format!("{}/", sname.trim_end_matches('/'));
-    if slashed.len() < 100 {
-        let old = h.as_old_mut();
-        old.name = [0; 100];
-        old.name[..slashed.len()].copy_from_slice(slashed.as_bytes());
-        if let Some(n) = Some(super::user_name(meta.uid())).filter(|n| *n != meta.uid().to_string()) {
-            let _ = h.set_username(&n);
-        }
-        if let Some(g) = Some(super::sysutils::group_name(meta.gid())).filter(|n| *n != meta.gid().to_string()) {
-            let _ = h.set_groupname(&g);
-        }
-        h.set_cksum();
-        tar.append(&h, io::empty())?;
-    } else {
-        tar.append_dir(stored, disk)?;
+    store(tar, cx.header(&meta), &slashed, None, io::empty())?;
+    cx.added(disk, true)?;
+    if !cx.recurse {
+        return Ok(());
     }
     if cx.one_fs && meta.dev() != dev {
         return Ok(());

@@ -572,6 +572,26 @@ def text_tools():
         check('text: ' + script.split(';')[0].replace('\n', '\\n')[:60], r.stdout == want, r.stdout + r.stderr)
 
 
+def tar_options():
+    print('tar options')
+    d = folder('taropts')
+    for script, want in [
+        ('mkdir -p a/s; echo 1 > a/s/f; tar --no-recursion -cf n.tar a; tar -tf n.tar', 'a/\n'),
+        ('ln -s f a/s/l; tar --owner=0 --group=0 --mtime=@0 -cf o.tar a; TZ=UTC0 tar -tvf o.tar | '
+         'awk \'{print $2, $4}\' | sort -u', 'root/root 1970-01-01\n'),
+        ('mkdir o; tar -xf o.tar -C o; cat o/a/s/f; readlink o/a/s/l', '1\nf\n'),
+        ('printf "a/s/f\\0" > list; tar --null -T list -cf l.tar; tar -tf l.tar', 'a/s/f\n'),
+        ('tar -xf o.tar --one-top-level; tar -xf o.tar --one-top-level=top; cat o/a/s/f top/a/s/f', '1\n1\n'),
+        ('cp -r a b; : > b/keep; tar --exclude=keep --remove-files -cf r.tar b 2>/dev/null; ls b; tar -tf r.tar | head -n 1',
+         'keep\nb/\n'),
+        ('mkdir c; echo 2 > c/g; tar --remove-files -cf r2.tar c; ls c 2>/dev/null || echo gone; tar -xOf r2.tar', 'gone\n2\n'),
+        ('echo 3 > k; tar --remove-files -cf /dev/full k 2>/dev/null; echo rc=$?; cat k', 'rc=1\n3\n'),
+    ]:
+        r = subprocess.run([BIN + '/sh', '-c', script], cwd=d, env={'PATH': BIN, 'HOME': d},
+                           capture_output=True, text=True, timeout=30)
+        check('tar: ' + script.split(';')[0][:60], r.stdout == want, r.stdout + r.stderr)
+
+
 def publish_isos():
     """publish-release.sh puts the ISOs of the bundle's version beside it (dry run, in a copy)."""
     print('publish: ISOs')
@@ -624,6 +644,7 @@ if __name__ == '__main__':
         admin()
         process_substitution()
         text_tools()
+        tar_options()
         archives()
         user_services()
         open_door()
