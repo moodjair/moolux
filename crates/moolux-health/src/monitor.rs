@@ -118,13 +118,17 @@ fn hottest(base: &Path) -> Option<u64> {
     best
 }
 
-/// ext4's own error count plus the I/O errors that SCSI/SATA/USB disks count.
+/// ext4's own error count plus the I/O errors that SCSI/SATA/USB disks count. Not those of
+/// removable media: an empty card reader slot counts one for every look at it.
 fn disk_errors(base: &Path) -> u64 {
     let mut total = 0;
     for e in fs::read_dir(base.join("sys/fs/ext4")).into_iter().flatten().flatten() {
         total += fs::read_to_string(e.path().join("errors_count")).ok().and_then(|t| t.trim().parse::<u64>().ok()).unwrap_or(0);
     }
     for e in fs::read_dir(base.join("sys/block")).into_iter().flatten().flatten() {
+        if fs::read_to_string(e.path().join("removable")).is_ok_and(|t| t.trim() == "1") {
+            continue;
+        }
         let text = fs::read_to_string(e.path().join("device/ioerr_cnt")).unwrap_or_default();
         total += u64::from_str_radix(text.trim().trim_start_matches("0x"), 16).unwrap_or(0);
     }
@@ -347,7 +351,7 @@ mod tests {
     fn reads_the_files_it_knows() {
         let base = std::env::temp_dir().join(format!("monitor-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
-        for d in ["proc", "etc", "sys/class/thermal/thermal_zone0", "sys/class/thermal/thermal_zone1", "sys/class/hwmon/hwmon0", "sys/class/net/wlan0/wireless", "sys/fs/ext4/nvme0n1p5", "sys/block/sda/device"] {
+        for d in ["proc", "etc", "sys/class/thermal/thermal_zone0", "sys/class/thermal/thermal_zone1", "sys/class/hwmon/hwmon0", "sys/class/net/wlan0/wireless", "sys/fs/ext4/nvme0n1p5", "sys/block/sda/device", "sys/block/sdc/device"] {
             fs::create_dir_all(base.join(d)).unwrap();
         }
         fs::write(base.join("proc/meminfo"), "MemTotal:  8000000 kB\nMemFree: 1 kB\nMemAvailable: 2000000 kB\nSwapTotal: 100 kB\nSwapFree: 50 kB\n").unwrap();
@@ -357,6 +361,10 @@ mod tests {
         fs::write(base.join("etc/wifi.conf"), "# saved\nnetwork Home psk x\n").unwrap();
         fs::write(base.join("sys/fs/ext4/nvme0n1p5/errors_count"), "2\n").unwrap();
         fs::write(base.join("sys/block/sda/device/ioerr_cnt"), "0x3\n").unwrap();
+        fs::write(base.join("sys/block/sda/removable"), "0\n").unwrap();
+        // An empty card reader slot.
+        fs::write(base.join("sys/block/sdc/device/ioerr_cnt"), "0xbb4e\n").unwrap();
+        fs::write(base.join("sys/block/sdc/removable"), "1\n").unwrap();
         let s = Sample::read(&base, false);
         assert_eq!((s.mem_total_kb, s.mem_available_kb, s.swap_free_kb), (8_000_000, 2_000_000, 50));
         assert_eq!(s.hottest, Some(71));
