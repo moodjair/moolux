@@ -25,6 +25,7 @@ mod history;
 mod kdedeco;
 mod leave;
 mod menu;
+mod motion;
 mod osk;
 mod cliphist;
 mod cursors;
@@ -331,6 +332,7 @@ struct State {
     /// What the screen shows as a whole, and the picture fading away after it changed.
     scene: u64,
     fade: Option<(Vec<u32>, Instant)>,
+    motion: motion::Motions,
     /// A program asked for and not on screen yet: its name, since when, and how many
     /// windows there were.
     starting: Option<(String, Instant, usize)>,
@@ -426,13 +428,12 @@ impl State {
     }
 
     /// What changes of make the whole look different at once: a menu or popup coming or
-    /// going, windows appearing or put away, another workspace.
+    /// going, the login screen. Windows and workspaces move by themselves (`motion`).
     fn scene_key(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        (self.menu, self.popup.map(|p| std::mem::discriminant(&p)), self.ext.desks.current).hash(&mut h);
+        (self.menu, self.popup.map(|p| std::mem::discriminant(&p))).hash(&mut h);
         (self.greeting(), self.screen_locked).hash(&mut h);
-        self.windows.iter().filter(|w| !w.minimized).count().hash(&mut h);
         h.finish()
     }
 
@@ -549,7 +550,7 @@ impl State {
         let wait = if self.menu { wait.min(ui::BLINK.as_millis() as i32) } else { wait };
         let wait = self.tip_wait().map_or(wait, |t| t.min(wait));
         let wait = if self.leave_waits() { wait.min(100) } else { wait };
-        let wait = if self.fade.is_some() { wait.min(16) } else if self.starting.is_some() { wait.min(120) } else { wait };
+        let wait = if self.fade.is_some() || self.motion.active() { wait.min(16) } else if self.starting.is_some() { wait.min(120) } else { wait };
         let wait = if self.recording.is_some() { wait.min(100) } else { wait };
         let wait = self.resize_wait().map_or(wait, |t| t.min(wait));
         let wait = if self.menu_fading() || self.popup_fading() { wait.min(16) } else { wait };
@@ -901,6 +902,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         wheel_rest: 0,
         scene: 0,
         fade: None,
+        motion: motion::Motions::default(),
         starting: None,
         awake: false,
         lid_closed: false,
@@ -1194,9 +1196,13 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         let scene = state.scene_key();
         if scene != state.scene {
             state.scene = scene;
-            // Windows opening or put away, another workspace, a menu or popup: the screen
-            // fades into the new picture, unless the user switched animations off.
+            // A menu or popup, the login screen: the screen fades into the new picture,
+            // unless the user switched animations off.
             state.fade = (output.is_on() && state.animations_on()).then(|| (back.clone(), Instant::now()));
+            state.dirty = true;
+        }
+        state.watch_motion(&back, output.is_on());
+        if state.motion.tick() || state.motion.active() {
             state.dirty = true;
         }
         state.record_tick(&back);
@@ -1233,6 +1239,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
                 && state.osd.is_none()
                 && state.notes.is_empty()
                 && state.fade.is_none()
+                && !state.motion.active()
                 && state.starting.is_none()
                 && state.shot.is_none()
                 && !remote.connected()
@@ -1248,6 +1255,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
                         })
                 });
             if !overlay_ok {
+                let began = Instant::now();
                 let mut canvas = Canvas { px: &mut back, w: screen.0, h: screen.1 };
                 state.draw(&mut canvas);
                 if let Some(area) = state.shot.take() {
@@ -1268,6 +1276,10 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
                     }
                 }
                 output.present(&back, damage, state.warm);
+                if state.motion.active() && state.motion.took(began.elapsed()) {
+                    // Left out from here on: the next frame shows the end.
+                    pending_full = true;
+                }
                 drew = true;
             }
             state.send_frames();

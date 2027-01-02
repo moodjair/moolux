@@ -55,7 +55,7 @@ impl State {
             c.text(lx + 1, y + 50, label, 0x000000);
             c.text(lx, y + 49, label, 0xffffff);
         }
-        for win in self.windows.iter().skip(cover.unwrap_or(0)).filter(|w| !w.minimized && w.desk == self.ext.desks.current) {
+        for win in self.windows.iter().skip(cover.unwrap_or(0)).filter(|w| w.desk == self.ext.desks.current && (!w.minimized || self.motion.leaving(&w.surface.id()))) {
             let (iw, ih) = Self::size_of(&win.surface);
             if iw == 0 {
                 continue;
@@ -65,54 +65,19 @@ impl State {
                 tint(c, self.snap_area(side), ui::ACCENT, 80);
             }
             let active = self.focus.as_ref() == Some(&win.surface);
-            let (x, y) = (win.x, win.y - TITLE_H);
-            c.shadow(x, y, iw, ih + TITLE_H, if active { 14 } else { 8 });
-            let bar = if active { 0x2b2b2b } else { 0x353535 };
-            c.round(x - 1, y - 1, iw + 2, ih + TITLE_H + 2, 9, if active { 0x5a5a5a } else { ui::BORDER });
-            c.round(x, y, iw, TITLE_H + 8, 8, bar);
-            c.fill(x, y + TITLE_H - 1, iw, 1, 0x232323);
-            let buttons = if win.fixed { 2 } else { 3 };
-            let room = ((iw - 2 * buttons * TITLE_H - 16) / glyph_w()).max(0) as usize;
-            let title = ui::clip(&win.title, room);
-            let tx = x + (iw - crate::canvas::text_width(&title)) / 2;
-            c.text(tx, y + 5, &title, if active { 0xdadada } else { 0x8a8a8a });
-            // Close, maximize, minimize from the right; round, as in Mint-Y.
-            let cell = |k: i32| (x + iw - (k + 1) * TITLE_H + TITLE_H / 2, y + TITLE_H / 2);
-            let under = |k: i32| {
-                let (cx, cy) = cell(k);
-                (self.pointer.0 - cx).abs() < TITLE_H / 2 && (self.pointer.1 - cy).abs() < TITLE_H / 2
-            };
-            let (cx, cy) = cell(0);
-            let pressed = self.left_down;
-            let close = if under(0) && pressed { 0x9c3b3b } else if under(0) { ui::WARN } else if active { ui::ACCENT } else { 0x5a5a5a };
-            c.circle(cx, cy, 8, close);
-            for d in -3..=3 {
-                c.fill(cx + d, cy + d, 2, 2, 0x2b2b2b);
-                c.fill(cx + d, cy - d - 1, 2, 2, 0x2b2b2b);
-            }
-            let others: &[(i32, bool)] = if win.fixed { &[(1, false)] } else { &[(1, true), (2, false)] };
-            for &(k, maximize) in others {
-                let (cx, cy) = cell(k);
-                let back = if pressed { 0x222222 } else { 0x4a4a4a };
-                if under(k) {
-                    c.circle(cx, cy, 9, back);
-                }
-                let mark = if active { 0xc8c8c8 } else { 0x7a7a7a };
-                if maximize {
-                    c.fill(cx - 4, cy - 4, 9, 9, mark);
-                    c.fill(cx - 3, cy - 2, 7, 6, if under(k) { back } else { bar });
-                } else {
-                    c.fill(cx - 4, cy + 2, 9, 2, mark);
-                }
-            }
-            self.draw_window(c, &win.surface, win.x, win.y);
-            if !win.fixed && win.restore.is_none() {
-                for k in 0..3 {
-                    c.fill(win.x + iw - 4 - k * 4, win.y + ih - 3, 2, 2, 0x7a7a7a);
-                    c.fill(win.x + iw - 3, win.y + ih - 4 - k * 4, 2, 2, 0x7a7a7a);
+            let shadow = if active { 14 } else { 8 };
+            let frame = ui::Rect { x: win.x, y: win.y - TITLE_H, w: iw, h: ih + TITLE_H };
+            match self.motion.of(&win.surface.id(), frame) {
+                Some(now) => super::motion::moving(c, frame, now, shadow, |c| self.draw_framed(c, win, active)),
+                None => {
+                    c.shadow(frame.x, frame.y, frame.w, frame.h, shadow);
+                    self.draw_framed(c, win, active);
                 }
             }
         }
+        self.motion.draw_gone(c);
+        let moving = (self.top_inset(), if self.is_modern() { self.screen.1 } else { self.bar_top() });
+        self.motion.draw_slide(c, moving);
         self.draw_popups(c);
         let (bar, modern) = (self.bar_top(), self.is_modern());
         let top = bar + PANEL_PAD;
@@ -285,6 +250,57 @@ impl State {
         self.draw_drag(c);
         self.draw_remote(c);
         self.draw_software_pointer(c);
+    }
+
+    /// A window at its place, with its border and title bar (the shadow is under it already).
+    fn draw_framed(&self, c: &mut Canvas, win: &Window, active: bool) {
+        let (iw, ih) = Self::size_of(&win.surface);
+        let (x, y) = (win.x, win.y - TITLE_H);
+        let bar = if active { 0x2b2b2b } else { 0x353535 };
+        c.round(x - 1, y - 1, iw + 2, ih + TITLE_H + 2, 9, if active { 0x5a5a5a } else { ui::BORDER });
+        c.round(x, y, iw, TITLE_H + 8, 8, bar);
+        c.fill(x, y + TITLE_H - 1, iw, 1, 0x232323);
+        let buttons = if win.fixed { 2 } else { 3 };
+        let room = ((iw - 2 * buttons * TITLE_H - 16) / glyph_w()).max(0) as usize;
+        let title = ui::clip(&win.title, room);
+        let tx = x + (iw - crate::canvas::text_width(&title)) / 2;
+        c.text(tx, y + 5, &title, if active { 0xdadada } else { 0x8a8a8a });
+        // Close, maximize, minimize from the right; round, as in Mint-Y.
+        let cell = |k: i32| (x + iw - (k + 1) * TITLE_H + TITLE_H / 2, y + TITLE_H / 2);
+        let under = |k: i32| {
+            let (cx, cy) = cell(k);
+            (self.pointer.0 - cx).abs() < TITLE_H / 2 && (self.pointer.1 - cy).abs() < TITLE_H / 2
+        };
+        let (cx, cy) = cell(0);
+        let pressed = self.left_down;
+        let close = if under(0) && pressed { 0x9c3b3b } else if under(0) { ui::WARN } else if active { ui::ACCENT } else { 0x5a5a5a };
+        c.circle(cx, cy, 8, close);
+        for d in -3..=3 {
+            c.fill(cx + d, cy + d, 2, 2, 0x2b2b2b);
+            c.fill(cx + d, cy - d - 1, 2, 2, 0x2b2b2b);
+        }
+        let others: &[(i32, bool)] = if win.fixed { &[(1, false)] } else { &[(1, true), (2, false)] };
+        for &(k, maximize) in others {
+            let (cx, cy) = cell(k);
+            let back = if pressed { 0x222222 } else { 0x4a4a4a };
+            if under(k) {
+                c.circle(cx, cy, 9, back);
+            }
+            let mark = if active { 0xc8c8c8 } else { 0x7a7a7a };
+            if maximize {
+                c.fill(cx - 4, cy - 4, 9, 9, mark);
+                c.fill(cx - 3, cy - 2, 7, 6, if under(k) { back } else { bar });
+            } else {
+                c.fill(cx - 4, cy + 2, 9, 2, mark);
+            }
+        }
+        self.draw_window(c, &win.surface, win.x, win.y);
+        if !win.fixed && win.restore.is_none() {
+            for k in 0..3 {
+                c.fill(win.x + iw - 4 - k * 4, win.y + ih - 3, 2, 2, 0x7a7a7a);
+                c.fill(win.x + iw - 3, win.y + ih - 4 - k * 4, 2, 2, 0x7a7a7a);
+            }
+        }
     }
 
     pub(super) fn draw_popup(&self, c: &mut Canvas, p: Popup) {
@@ -661,7 +677,7 @@ impl State {
 
     /// The topmost window that hides everything below the panel, by its place in the list.
     pub(super) fn cover(&self) -> Option<usize> {
-        if self.drag.is_some() || self.resize.is_some() || self.ext.desks.switching.is_some() || self.ext.quick.overview {
+        if self.motion.active() || self.drag.is_some() || self.resize.is_some() || self.ext.desks.switching.is_some() || self.ext.quick.overview {
             return None;
         }
         let bottom = if self.is_modern() { self.screen.1 } else { self.bar_top() };
