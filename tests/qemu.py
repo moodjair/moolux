@@ -1664,15 +1664,26 @@ def wireless():
                      ' sleep 30; wifi status', 90)
         check('reconnects after being thrown off', 'connected to Rumah Uji' in out, out)
         # Connected and addressed, but the router is gone (nobody has 192.168.77.1): the
-        # daemon notices, and after three minutes connects again.
+        # daemon notices, and after three quarters of a minute connects again.
         vm.run('netctl add wlan0 192.168.77.2/24; route add default gw 192.168.77.1 dev wlan0 metric 1')
-        out = vm.run('sleep 45; wifi status', 90)
+        out = vm.run('sleep 25; wifi status', 90)
         check('a silent router is noticed', 'router does not answer' in out, out)
-        out = vm.run('sleep 190; grep -c "connecting again" /var/log/wifi.log; wifi status', 260)
+        out = vm.run('sleep 50; grep -c "connecting again" /var/log/wifi.log; wifi status', 260)
         check('and the connection is made again', out.split()[0].isdigit() and int(out.split()[0]) >= 1
               and 'connected to Rumah Uji' in out, out)
         vm.run('route del default gw 192.168.77.1 dev wlan0')
         vm.run('wifi forget "Rumah Uji"')
+
+        # The same where the network has two access points: the next try goes to the other.
+        out = access_point('twins')
+        out += connect('"Rumah Kembar"', wifi.PASSWORD, r'connected to Rumah Kembar on')
+        vm.run('route add default gw 192.168.77.1 dev wlan0 metric 1')
+        out += vm.run('sleep 75; grep "access point 02" /var/log/wifi.log | tail -2 | cut -d" " -f4; wifi status', 120)
+        tried = re.findall(r'02:00:00:00:01:0\d', out)
+        check('a silent access point is left for the other one of the network', len(tried) == 2 and tried[0] != tried[1]
+              and 'connected to Rumah Kembar' in out, out + station_log()[-1500:])
+        vm.run('route del default gw 192.168.77.1 dev wlan0')
+        vm.run('wifi forget "Rumah Kembar"')
 
         access_point('pmf')
         out = connect('"Rumah PMF"', wifi.PASSWORD, r'connected to Rumah PMF on')

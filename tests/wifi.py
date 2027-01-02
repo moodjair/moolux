@@ -74,6 +74,11 @@ def access_points():
         # A short group key lifetime, so that a rekey happens during the test.
         'psk': common + 'ssid=Rumah Uji\n' + wpa2 + 'wpa_key_mgmt=WPA-PSK\nwpa_group_rekey=20\n'
                'wpa_passphrase=%s\n' % PASSWORD,
+        # Two access points of one network, as in an office.
+        'twins': common + 'bssid=02:00:00:00:01:00\nssid=Rumah Kembar\n' + wpa2 + 'wpa_key_mgmt=WPA-PSK\n'
+                 'wpa_passphrase=%s\n' % PASSWORD +
+                 'bss=wlan1_1\nbssid=02:00:00:00:01:01\nssid=Rumah Kembar\n' + wpa2 + 'wpa_key_mgmt=WPA-PSK\n'
+                 'wpa_passphrase=%s\n' % PASSWORD,
         'pmf': common + 'ssid=Rumah PMF\n' + wpa2 + 'wpa_key_mgmt=WPA-PSK-SHA256\nieee80211w=2\n'
                'wpa_passphrase=%s\n' % PASSWORD,
         # WPA3-Personal only, with the hunt-and-peck password element every access point accepts.

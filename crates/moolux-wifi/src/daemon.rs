@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use crate::nl80211::{self, Wireless};
+use crate::patience::Past;
 use crate::station;
 
 pub const STATUS: &str = "/run/wifi.status";
@@ -52,10 +53,9 @@ fn status(text: &str) {
     println!("[wifi +{}s] {}", up, text);
 }
 
-/// How long a connection may go without the router answering (or without an address)
-/// before the daemon starts again, trying the other saved networks first.
-const SILENT_LIMIT: Duration = Duration::from_secs(180);
+/// How often the router is asked; more often until it has answered, and when it does not.
 const CHECK_EVERY: Duration = Duration::from_secs(15);
+const CHECK_SOON: Duration = Duration::from_secs(5);
 
 fn held() -> bool {
     fs::read_to_string(HOLD)
@@ -89,26 +89,35 @@ fn dhcp(interface: &str) -> Option<Child> {
         .ok()
 }
 
-/// One attempt: connect to the first saved network in range and stay until it drops.
-/// Returns how long to wait before the next attempt.
-/// `avoid` names a network that connected but carried nothing: others come first next time.
-fn session(config: &Config, wifi: &mut Wireless, avoid: &mut Option<String>) -> Result<Duration, String> {
-    let found = wifi.scan(config.profiles.first().map(|p| p.ssid.as_str()))?;
-    let in_range: Vec<_> = config
-        .profiles
+/// One attempt: connect to the best access point of the saved networks and stay until it
+/// drops. Returns how long to wait before the next attempt. `past` knows which access points
+/// failed lately: others come first.
+fn session(config: &Config, wifi: &mut Wireless, past: &mut Past) -> Result<Duration, String> {
+    let found = wifi.scan_all(config.profiles.first().map(|p| p.ssid.as_str()))?;
+    let in_range: Vec<_> = found
         .iter()
-        .filter_map(|p| {
-            let n = found.iter().find(|n| n.ssid == p.ssid && station::suits(p, n.security))?;
-            Some((p, n))
+        .filter_map(|n| {
+            let place = config.profiles.iter().position(|p| n.ssid == p.ssid && station::suits(p, n.security))?;
+            Some((place, n))
         })
         .collect();
-    let chosen = in_range.iter().find(|(p, _)| Some(&p.ssid) != avoid.as_ref()).or(in_range.first()).copied();
-    let Some((profile, network)) = chosen else {
+    let offers: Vec<_> = in_range.iter().map(|(place, n)| (*place, n.signal, n.bssid)).collect();
+    let Some((place, network)) = past.choose(&offers).map(|i| in_range[i]) else {
         status("no saved network in range");
         return Ok(Duration::from_secs(5));
     };
+    let profile = &config.profiles[place];
     status(&format!("connecting to {}", network.ssid));
-    let mut link = station::connect(wifi, network, profile).map_err(|f| format!("{}: {}", network.ssid, f.message))?;
+    // For finding out later which of several was the trouble.
+    let same = in_range.iter().filter(|(_, n)| n.ssid == network.ssid).count();
+    println!("[wifi] access point {} ({} dBm, {} MHz), {} of this network in range", ap_name(&network.bssid), network.signal, network.frequency, same);
+    let mut link = station::connect(wifi, network, profile).map_err(|f| {
+        // Another access point will not know a wrong password better.
+        if !is_rejected(&f.message) && !station::stale(&f.message) {
+            past.failed(network.bssid);
+        }
+        format!("{}: {}", network.ssid, f.message)
+    })?;
     let connected = format!("connected to {} on {}", network.ssid, wifi.name);
     write_signal(&wifi.name, network.signal);
     let mut client = dhcp(&wifi.name);
@@ -120,11 +129,12 @@ fn session(config: &Config, wifi: &mut Wireless, avoid: &mut Option<String>) -> 
     let mut heard = Instant::now();
     let mut checked = Instant::now();
     let mut silent = false;
+    let mut proven = false;
     let mut asked = Vec::new();
     while !reload_requested() {
         // Connected is not enough: the router must answer (it may have dropped us silently,
         // or the network may give no address).
-        if checked.elapsed() >= CHECK_EVERY {
+        if checked.elapsed() >= if silent || !proven { CHECK_SOON } else { CHECK_EVERY } {
             checked = Instant::now();
             if let Some(dbm) = wifi.station_signal() {
                 write_signal(&wifi.name, dbm);
@@ -141,17 +151,18 @@ fn session(config: &Config, wifi: &mut Wireless, avoid: &mut Option<String>) -> 
                     silent = false;
                 }
                 heard = Instant::now();
-                *avoid = None;
+                // Nobody to ask (no default route) is no proof, but no silence either.
+                proven |= !asked.is_empty();
+                past.works(linked.elapsed());
             } else if has_address && !silent {
                 status(&format!("{}, but the router does not answer", connected));
                 silent = true;
             }
-            if heard.elapsed() >= SILENT_LIMIT && linked.elapsed() >= SILENT_LIMIT {
+            let limit = past.limit(has_address);
+            if heard.elapsed() >= limit {
                 let why = if has_address { "the router does not answer" } else { "no IP address" };
-                status(&format!("{} on {} for {} s; connecting again", why, network.ssid, SILENT_LIMIT.as_secs()));
-                if in_range.len() > 1 {
-                    *avoid = Some(network.ssid.clone());
-                }
+                status(&format!("{} on {} for {} s; connecting again", why, network.ssid, limit.as_secs()));
+                past.gave_up(link.bssid);
                 next = Duration::from_secs(1);
                 break;
             }
@@ -191,7 +202,7 @@ fn session(config: &Config, wifi: &mut Wireless, avoid: &mut Option<String>) -> 
 pub fn run() -> Result<(), String> {
     let mut last_error = String::new();
     let mut repeats = 0u32;
-    let mut avoid = None;
+    let mut past = Past::default();
     // Leave the network before going down: an access point that still thinks we are there
     // can turn the next boot away for minutes.
     // SAFETY: the handler only stores to an atomic.
@@ -206,7 +217,7 @@ pub fn run() -> Result<(), String> {
         // A reload is someone's choice (`wifi prefer`, a new login): the first network
         // must then be tried even if it was silent before.
         if fs::remove_file(RELOAD).is_ok() {
-            avoid = None;
+            past = Past::default();
         }
         // A broken file is reported, not fatal: init would only start us again.
         let config = match Config::load() {
@@ -235,7 +246,7 @@ pub fn run() -> Result<(), String> {
             if let Some(c) = &config.country {
                 wifi.set_country(c);
             }
-            session(&config, &mut wifi, &mut avoid)
+            session(&config, &mut wifi, &mut past)
         });
         match result {
             Ok(wait) => {
@@ -253,6 +264,10 @@ pub fn run() -> Result<(), String> {
             }
         }
     }
+}
+
+fn ap_name(bssid: &[u8; 6]) -> String {
+    bssid.map(|b| format!("{:02x}", b)).join(":")
 }
 
 /// True only for genuine authentication rejections — not AP timeouts whose hint mentions password.

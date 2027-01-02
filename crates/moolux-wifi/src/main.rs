@@ -8,6 +8,7 @@ mod devices;
 mod eap;
 mod ie;
 mod netlink;
+mod patience;
 mod nl80211;
 mod portal;
 mod sae;

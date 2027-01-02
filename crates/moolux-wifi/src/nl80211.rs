@@ -170,6 +170,14 @@ impl Wireless {
 
     /// Scan and return the networks seen, strongest first, one entry per name.
     pub fn scan(&mut self, hidden: Option<&str>) -> Result<Vec<Network>, String> {
+        let mut found = self.scan_all(hidden)?;
+        let mut seen = std::collections::HashSet::new();
+        found.retain(|n| seen.insert(n.ssid.clone()));
+        Ok(found)
+    }
+
+    /// The same with every access point, also where several serve one network.
+    pub fn scan_all(&mut self, hidden: Option<&str>) -> Result<Vec<Network>, String> {
         // An empty SSID asks everyone; a name also finds that hidden network.
         let mut names = vec![attr(1, b"")];
         if let Some(h) = hidden {
@@ -199,8 +207,6 @@ impl Wireless {
             .map_err(|e| format!("scan results: {}", e))?;
         let mut found: Vec<Network> = replies.iter().filter_map(|r| parse_bss(find(r, BSS)?)).collect();
         found.sort_by_key(|n| -n.signal);
-        let mut seen = std::collections::HashSet::new();
-        found.retain(|n| seen.insert(n.ssid.clone()));
         Ok(found)
     }
 
