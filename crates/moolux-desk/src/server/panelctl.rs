@@ -143,7 +143,8 @@ impl State {
                     self.launch(&["new-folder"]);
                     self.notify("New folder made in your home".into());
                 }
-                2 | 3 => self.launch(&["settings", "Screen"]),
+                2 => self.launch(&["settings", "Appearance"]),
+                3 => self.launch(&["settings", "Screen"]),
                 _ => {
                     (self.link, self.signal) = panel::link();
                     self.battery = panel::battery();

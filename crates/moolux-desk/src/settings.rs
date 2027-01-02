@@ -87,7 +87,7 @@ pub fn startup_toggled(value: &str, name: &str) -> String {
     list.join(",")
 }
 
-const PAGES: [&str; 20] = ["About", "Time", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Print & Scan", "Update", "Backup", "Power", "Battery", "Remote", "Web", "Touchpad", "Startup", "Shortcuts", "Web Apps", "App Access"];
+const PAGES: [&str; 21] = ["About", "Time", "Appearance", "Screen", "Network", "Bluetooth", "Sound", "Users", "Timers", "Print & Scan", "Update", "Backup", "Power", "Battery", "Remote", "Web", "Touchpad", "Startup", "Shortcuts", "Web Apps", "App Access"];
 /// For everybody; each user's own choice is in `~/.desk.conf`.
 pub const CONFIG: &str = "/etc/desk.conf";
 pub const BACKGROUNDS: [(&str, u32); 5] = [("Mint", 0x1f2b24), ("Blue", 0x1d2b3a), ("Purple", 0x2c2140), ("Grey", 0x2a2a2a), ("Red", 0x3a1d22)];
@@ -365,6 +365,8 @@ enum Widget {
     Field(usize, bool),
     /// The brightness slider, at this percentage.
     Slider(u32),
+    /// A theme as a small picture, by its name and label; whether it is the chosen one.
+    Theme(&'static str, &'static str, bool),
 }
 
 /// Where the brightness and night light controls are, right of the desktop colours.
@@ -459,7 +461,41 @@ fn progress_lines(line: &str) -> Vec<String> {
 }
 
 fn side(i: usize) -> Rect {
-    Rect { x: 8, y: 4 + i as i32 * 23, w: SIDE - 16, h: 21 }
+    Rect { x: 8, y: 4 + i as i32 * 22, w: SIDE - 16, h: 20 }
+}
+
+/// A theme to choose: a little desktop window in its colours, and its name under it.
+fn draw_theme(c: &mut Canvas, r: Rect, name: &str, label: &str, on: bool) {
+    ui::spot(r, ui::Cursor::Hand);
+    c.round(r.x, r.y, r.w, r.h - 20, 6, if on { ui::ACCENT } else { ui::BORDER });
+    let accent = read_setting("accent").unwrap_or_default();
+    // "Auto" is half of each.
+    let parts = if name == "auto" { vec![("light", 0, r.w / 2), ("dark", r.w / 2, r.w)] } else { vec![(name, 0, r.w)] };
+    for (theme, from, to) in parts {
+        crate::theme::as_is(|| {
+            let mut fill = |x: i32, y: i32, w: i32, h: i32, colour: u32| {
+                let (x0, x1) = (x.max(from), (x + w).min(to));
+                if x0 < x1 {
+                    c.fill(r.x + x0, r.y + y, x1 - x0, h, crate::theme::preview(theme, &accent, colour));
+                }
+            };
+            let h = r.h - 24;
+            fill(2, 2, r.w - 4, h, ui::BACK);
+            fill(2, 2, r.w - 4, 11, 0x2b2b2b);
+            fill(r.w - 12, 5, 5, 5, ui::ACCENT);
+            fill(2, 13, 26, h - 11, ui::BAR);
+            for k in 0..3 {
+                fill(6, 19 + k * 9, 18, 4, if k == 0 { ui::ACCENT } else { ui::BUTTON });
+            }
+            fill(36, 19, 52, 3, ui::TEXT);
+            fill(36, 26, 40, 3, ui::DIM);
+            fill(36, 34, r.w - 46, 8, ui::FIELD);
+            fill(36, 47, 28, 9, ui::ACCENT);
+            fill(68, 47, 28, 9, ui::BUTTON);
+        });
+    }
+    let text = if on { format!("{} *", label) } else { label.to_string() };
+    c.text(r.x + (r.w - crate::canvas::text_width(&text)) / 2, r.y + r.h - 17, &text, if on { ui::TEXT } else { ui::DIM });
 }
 
 fn output(program: &str, args: &[&str]) -> String {
@@ -615,8 +651,11 @@ impl Settings {
                 let config = fs::read_to_string(format!("{}/.desk.conf", std::env::var("HOME").unwrap_or_default())).unwrap_or_default();
                 let value = |key: &str| config.lines().find_map(|l| l.strip_prefix(key).map(str::to_string)).unwrap_or_default();
                 self.night = Some(light::Schedule::parse(&value("nightlight=")));
-                self.layout = value("layout=");
                 self.strength = value("nightlight-strength=").trim().parse().unwrap_or(light::STRENGTH);
+                Vec::new()
+            }
+            "Appearance" => {
+                self.layout = read_setting("layout").unwrap_or_default();
                 Vec::new()
             }
             "Print & Scan" => {
@@ -757,38 +796,71 @@ impl Settings {
                     }
                 }
             }
+            "Appearance" => {
+                let look = |key: &str| read_setting(key).unwrap_or_default();
+                let (theme, accent, daylight) = (look("theme"), look("accent"), look("daylight"));
+                let pick = |on: bool| if on { ui::ACCENT } else { ui::BUTTON };
+                for (i, (name, label)) in crate::theme::THEMES.into_iter().enumerate() {
+                    let on = theme == name || i == 0 && !crate::theme::THEMES.iter().any(|t| t.0 == theme);
+                    let r = Rect { x: LEFT + (i % 4) as i32 * 126, y: 12 + (i / 4) as i32 * 92, w: 118, h: 86 };
+                    out.push((r, Widget::Theme(name, label, on)));
+                }
+                let chosen = if accent.is_empty() { crate::theme::own_accent(&theme) } else { &accent };
+                text(&mut out, 204, "Accent".into());
+                for (i, (name, main, _)) in crate::theme::ACCENTS.into_iter().enumerate() {
+                    let mut label = name[..1].to_uppercase();
+                    label.push_str(&name[1..]);
+                    label.push_str(if chosen == name { " *" } else { "" });
+                    // One step off: the palette's own accent would be shown as the chosen one.
+                    button(&mut out, LEFT + i as i32 * 76, 224, 72, &label, Do::Accent(name), main ^ 1);
+                }
+                let auto = accent == "auto" || accent.starts_with("auto:");
+                button(&mut out, LEFT + 380, 224, 116, "From wallpaper", Do::Accent("auto"), pick(auto));
+                text(&mut out, 256, "Auto is light during".into());
+                for (i, (label, ..)) in crate::theme::DAYS.into_iter().enumerate() {
+                    let on = daylight == label || daylight.is_empty() && i == 1;
+                    button(&mut out, LEFT + i as i32 * 126, 276, 118, label, Do::Daylight(label), pick(on));
+                }
+                text(&mut out, 308, "Desktop background".into());
+                let names = std::iter::once(wallpaper::BUILT_IN).chain(BACKGROUNDS.iter().map(|b| b.0));
+                let mut next = 0;
+                for name in names {
+                    button(&mut out, LEFT + (next % 4) * 126, 328 + (next / 4) * 28, 118, name, Do::Background(name), ui::BUTTON);
+                    next += 1;
+                }
+                button(&mut out, LEFT + (next % 4) * 126, 328 + (next / 4) * 28, 118, "Picture...", Do::PickPicture, ui::BUTTON);
+                text(&mut out, 390, "Layout".into());
+                let modern = self.layout == "modern";
+                for (i, (label, name, on)) in [("Classic", "classic", !modern), ("Modern", "modern", modern)].into_iter().enumerate() {
+                    button(&mut out, LEFT + i as i32 * 126, 410, 118, label, Do::Layout(name), pick(on));
+                }
+                out.push((Rect { x: LEFT + 252, y: 390, w: 244, h: GLYPH_H }, Widget::Text("Animations".into())));
+                let still = look("animations").trim() == "off";
+                for (i, (label, value, on)) in [("On", "on", !still), ("Off", "off", still)].into_iter().enumerate() {
+                    button(&mut out, LEFT + 252 + i as i32 * 126, 410, 118, label, Do::Pad("animations", value), pick(on));
+                }
+            }
             "Screen" => {
-                text(&mut out, 190, "Lock the screen when left alone for".into());
+                text(&mut out, 16, "Lock the screen when left alone for".into());
                 for (i, (label, minutes)) in [("never", 0), ("5 min", 5), ("10 min", 10), ("30 min", 30)].into_iter().enumerate() {
-                    button(&mut out, LEFT + i as i32 * 76, 212, 70, label, Do::LockAfter(minutes), ui::BUTTON);
+                    button(&mut out, LEFT + i as i32 * 66, 38, 62, label, Do::LockAfter(minutes), ui::BUTTON);
                 }
-                text(&mut out, 244, "Turned".into());
+                text(&mut out, 78, "Turned".into());
                 for (i, (label, n)) in [("0°", 0), ("90°", 90), ("180°", 180), ("270°", 270)].into_iter().enumerate() {
-                    button(&mut out, LEFT + 60 + i as i32 * 56, 240, 52, label, Do::Rotate(n), ui::BUTTON);
+                    button(&mut out, LEFT + i as i32 * 66, 98, 62, label, Do::Rotate(n), ui::BUTTON);
                 }
-                text(&mut out, 272, "Keyboard".into());
-                for (i, name) in crate::keys::LAYOUTS.into_iter().enumerate() {
-                    button(&mut out, LEFT + i as i32 * 96, 292, 90, name, Do::Keyboard(name), ui::BUTTON);
-                }
-                text(&mut out, 328, "Size of everything (large sizes need room)".into());
+                text(&mut out, 190, "Size of everything (large sizes need room)".into());
                 for (i, (label, n)) in [("100%", 100), ("125%", 125), ("150%", 150), ("175%", 175), ("200%", 200)].into_iter().enumerate() {
-                    button(&mut out, LEFT + i as i32 * 60, 348, 56, label, Do::Scale(n), ui::BUTTON);
+                    button(&mut out, LEFT + i as i32 * 66, 210, 62, label, Do::Scale(n), ui::BUTTON);
                 }
-                text(&mut out, 384, "Resolution".into());
+                text(&mut out, 250, "Resolution".into());
                 let modes = fs::read_to_string("/run/desk/modes").unwrap_or_default();
                 for (i, size) in modes.lines().take(8).enumerate() {
-                    button(&mut out, LEFT + (i % 4) as i32 * 126, 404 + (i / 4) as i32 * 28, 118, size, Do::Mode(size.into()), ui::BUTTON);
+                    button(&mut out, LEFT + (i % 4) as i32 * 126, 270 + (i / 4) as i32 * 28, 118, size, Do::Mode(size.into()), ui::BUTTON);
                 }
-                text(&mut out, 16, "Desktop background".into());
-                let names = std::iter::once(wallpaper::BUILT_IN).chain(BACKGROUNDS.iter().map(|b| b.0));
-                for (i, name) in names.enumerate() {
-                    let (x, y) = (LEFT + (i % 2) as i32 * 133, 40 + (i / 2) as i32 * 28);
-                    button(&mut out, x, y, 127, name, Do::Background(name), ui::BUTTON);
-                }
-                button(&mut out, LEFT, 124, 260, "Picture...", Do::PickPicture, ui::BUTTON);
-                let modern = self.layout == "modern";
-                for (i, (label, name, on)) in [("Classic layout", "classic", !modern), ("Modern layout", "modern", modern)].into_iter().enumerate() {
-                    button(&mut out, LEFT + i as i32 * 133, 156, 127, label, Do::Layout(name), if on { ui::ACCENT } else { ui::BUTTON });
+                text(&mut out, 342, "Keyboard".into());
+                for (i, name) in crate::keys::LAYOUTS.into_iter().enumerate() {
+                    button(&mut out, LEFT + i as i32 * 96, 362, 90, name, Do::Keyboard(name), ui::BUTTON);
                 }
                 // Only a screen with a backlight (a laptop's, mostly) can be dimmed.
                 let at = |x: i32, y: i32, w: i32| Rect { x, y, w, h: GLYPH_H };
@@ -797,41 +869,17 @@ impl Settings {
                     out.push((Rect { x: LIGHT_X, y: 36, w: LIGHT_W, h: 28 }, Widget::Slider(percent)));
                 }
                 let pick = |on: bool| if on { ui::ACCENT } else { ui::BUTTON };
-                out.push((at(LIGHT_X, 72, LIGHT_W), Widget::Text("Night light (warmer colours)".into())));
+                out.push((at(LIGHT_X, 78, LIGHT_W), Widget::Text("Night light (warmer colours)".into())));
                 let night = self.night.unwrap_or(light::Schedule::Off);
                 let schedules = [("Off", light::Schedule::Off, 50), ("Always", light::Schedule::Always, 66), ("At night", light::Schedule::Evening, LIGHT_W - 128)];
                 let mut x = LIGHT_X;
                 for (label, schedule, w) in schedules {
-                    button(&mut out, x, 92, w, label, Do::Night(schedule), pick(night == schedule));
+                    button(&mut out, x, 98, w, label, Do::Night(schedule), pick(night == schedule));
                     x += w + 6;
                 }
-                out.push((at(LIGHT_X, 126, LIGHT_W), Widget::Text("Strength".into())));
+                out.push((at(LIGHT_X, 132, LIGHT_W), Widget::Text("Strength".into())));
                 for (i, (label, strength)) in STRENGTHS.into_iter().enumerate() {
-                    button(&mut out, LIGHT_X + i as i32 * 74, 146, 68, label, Do::Strength(strength), pick(self.strength == strength));
-                }
-                let look = |key: &str| read_setting(key).unwrap_or_default();
-                let (theme, accent, daylight) = (look("theme"), look("accent"), look("daylight"));
-                // Further right than the night light: the rows on the left reach past it.
-                let x0 = LIGHT_X + 34;
-                out.push((at(x0, 180, 180), Widget::Text("Theme".into())));
-                for (i, (name, label)) in crate::theme::THEMES.into_iter().enumerate() {
-                    let on = theme == name || theme.is_empty() && name == "dark";
-                    button(&mut out, x0 + (i % 2) as i32 * 94, 200 + (i / 2) as i32 * 28, 88, label, Do::Theme(name), pick(on));
-                }
-                out.push((at(x0, 260, 180), Widget::Text("Accent".into())));
-                let auto = accent == "auto" || accent.starts_with("auto:");
-                button(&mut out, x0 + 88, 255, 94, if auto { "Wallpaper*" } else { "Wallpaper" }, Do::Accent("auto"), pick(auto));
-                for (i, (name, main, _)) in crate::theme::ACCENTS.into_iter().enumerate() {
-                    let on = accent == name || accent.is_empty() && i == 0;
-                    let mut label = name[..1].to_uppercase();
-                    label.push_str(if on { "*" } else { "" });
-                    // One step off: the palette's own accent would be shown as the chosen one.
-                    button(&mut out, x0 + i as i32 * 37, 280, 33, &label, Do::Accent(name), main ^ 1);
-                }
-                out.push((at(x0, 312, 180), Widget::Text("Day is".into())));
-                for (i, (label, ..)) in crate::theme::DAYS.into_iter().enumerate() {
-                    let on = daylight == label || daylight.is_empty() && i == 1;
-                    button(&mut out, x0, 332 + i as i32 * 24, 120, label, Do::Daylight(label), pick(on));
+                    button(&mut out, LIGHT_X + i as i32 * 74, 152, 68, label, Do::Strength(strength), pick(self.strength == strength));
                 }
             }
             "Network" => {
@@ -1833,6 +1881,7 @@ impl App for Settings {
                         }
                     }
                 }
+                Widget::Theme(name, label, on) => draw_theme(c, r, name, label, on),
                 Widget::Slider(percent) => {
                     // As the panel's volume: a track, the part up to the level, a knob.
                     let (tx, tw, ty) = (r.x + 10, r.w - 20, r.y + r.h / 2 - 3);
@@ -1888,6 +1937,7 @@ impl App for Settings {
         }
         let hit = self.widgets().into_iter().find(|(r, w)| r.has(x, y) && !matches!(w, Widget::Text(_)));
         match hit {
+            Some((_, Widget::Theme(name, ..))) => self.act(Do::Theme(name)),
             Some((r, Widget::Slider(_))) => {
                 self.sliding = true;
                 self.slide_to(r, x);
@@ -2053,6 +2103,27 @@ mod tests {
         assert_ne!(first, second, "an earlier scan is never overwritten");
         assert!(scan_file(dir, "jpg").ends_with(".jpg"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_a_page_shows_stays_on_it_and_apart() {
+        use super::*;
+        for page in ["Appearance", "Screen"] {
+            let mut s = Settings::new(Some(page));
+            s.brightness = Some(50);
+            let all = s.widgets();
+            assert!(all.len() > 15, "{}", page);
+            for (i, (a, _)) in all.iter().enumerate() {
+                assert!(a.x >= LEFT && a.x + a.w <= W && a.y + a.h <= H - 28, "{} {}: {:?}", page, i, (a.x, a.y, a.w, a.h));
+                for (b, w) in &all[i + 1..] {
+                    let apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+                    // A label's room is the whole row; only what is to be clicked counts.
+                    let label = matches!(w, Widget::Text(_)) || matches!(all[i].1, Widget::Text(_));
+                    assert!(apart || label, "{}: {:?} on {:?}", page, (a.x, a.y), (b.x, b.y));
+                }
+            }
+        }
+        assert!(side(PAGES.len() - 1).y + 20 <= H);
     }
 
     #[test]

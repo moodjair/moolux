@@ -288,7 +288,7 @@ def desktop():
         key('alt-f4')
 
         type_text('desk settings &\n', 4)  # window 3, its content at (156, 144)
-        click(220, 296)                    # Users
+        click(220, 312)                    # Users
         click(556, 252, 0.5)
         type_text('siti')
         click(556, 282, 0.5)
@@ -298,7 +298,7 @@ def desktop():
         screen('users')
         click(696, 312, 6)                 # Add user
         expect(vm, 'settings: add a user', 'grep -c ^siti: /etc/passwd; ls /etc/ssh', 'password.siti')
-        click(220, 319)                    # Timers
+        click(220, 334)                    # Timers
         click(556, 404, 0.5)
         type_text('gui')
         click(556, 434, 0.5)
@@ -508,6 +508,12 @@ def desktop():
         check('the light theme turns the bar pale', min(light) > 180, '%s' % (light,))
         type_text('desk settings Screen &\n', 5)
         screen('light-settings')
+        key('alt-f4')
+        type_text('sed -i s/light/nord/ .desk.conf\n', 10)
+        nord = top_bar('nord')
+        check('the Nord theme tints the greys blue', nord[2] > nord[0] + 6, '%s' % (nord,))
+        type_text('desk settings Appearance &\n', 5)
+        screen('appearance')
         key('alt-f4')
         type_text('rm .desk.conf\n', 10)
         check('and the classic layout comes back', not dark_bar(top_bar('classic')), '%s' % (top_bar('classic'),))

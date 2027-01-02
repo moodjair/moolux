@@ -53,6 +53,7 @@ Kernel boots (bzImage + initramfs)
 | `moolux-su` | `su`, `sudo` | Privilege escalation with seccomp BPF `TIOCSTI`/`TIOCLINUX` hardening (`x86_64` & `aarch64`-ready). |
 | `moolux-ntp` | `ntp` | SNTP time synchronization. |
 | `moolux-ui` | Library | The desktop toolkit: canvas and fonts, widgets, theme, translations, the Wayland window (`app`). `moolux-desk` re-exports it. |
+| `moolux-share` | Library | The small HTTP server behind `moolux share` and the Share on Wi-Fi window: a secret in the address, streamed transfers. |
 | `moolux-vault` | Library | Passphrase encryption of small secrets (Argon2id, ChaCha20-Poly1305). |
 | `moolux-fetch` | Library | Pure-Rust HTTPS/TLS (`rustls`) downloader. |
 | `moolux-health` | Library | zram swap & system health checks. |
@@ -99,7 +100,7 @@ Kernel boots (bzImage + initramfs)
 - **Compositor** (`server.rs` and `server/*`): a Wayland server over DRM/KMS dumb buffers (software compositing; `linux-dmabuf` buffers from clients are copied). `State` holds windows, popups, the panel and the Classic/Modern layouts. Features that grow it live in `server/` modules (`workspace`, `clocktools`, `updatenote`, `privacy`, `keyleds`...), each with an `impl State` block and its field in `Ext` (`server/proto.rs`).
 - **Applications** implement the `App` trait of `app.rs` (size, draw, key, click, ...) and are drawn by `Canvas` into shared-memory buffers; `app::run` is their event loop. Windows that can be resized keep their size in `.desk.conf` (`winsize.rs`).
 - **IPC**: each session has `desk.sock`; `ipc.rs` lets any program ask the desktop to open a window, show a notification, or power off.
-- **Theme and scaling**: the interface is drawn with the dark palette's colours; `theme::map` turns each into the chosen theme's colour (Dark, Light, Auto, Contrast) and accent. Text is a proportional TTF rasterised at 100/125/150/200 % (`canvas.rs`), a bitmap monospace for terminal and editor. Settings are plain `key=value` lines in `~/.desk.conf` (user) and `/etc/desk.conf` (system).
+- **Theme and scaling**: the interface is drawn with the dark palette's colours; `theme::map` turns each into the chosen theme's colour (Dark, Light, Auto, Contrast, Nord, Slate, Kopi) and accent. Text is a proportional TTF rasterised at 100/125/150/200 % (`canvas.rs`), a bitmap monospace for terminal and editor. Settings are plain `key=value` lines in `~/.desk.conf` (user) and `/etc/desk.conf` (system).
 - **Input**: `input.rs` reads evdev; `input/touchpad.rs` turns raw touchpad reports into pointer, tap, scroll and three-finger swipe events.
 
 ## 7. Applications and Packages (three tiers)

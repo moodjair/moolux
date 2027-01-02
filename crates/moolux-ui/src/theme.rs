@@ -6,7 +6,9 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 
-pub const THEMES: [(&str, &str); 4] = [("dark", "Dark"), ("light", "Light"), ("auto", "Auto"), ("contrast", "Contrast")];
+pub const THEMES: [(&str, &str); 7] = [
+    ("dark", "Dark"), ("light", "Light"), ("auto", "Auto"), ("contrast", "Contrast"), ("nord", "Nord"), ("slate", "Slate"), ("kopi", "Kopi"),
+];
 pub const ACCENTS: [(&str, u32, u32); 5] = [("mint", 0x35a854, 0x41584d), ("blue", 0x4f86c6, 0x3d678f), ("purple", 0x8a68b8, 0x6a5090), ("teal", 0x3f9c96, 0x2f7570), ("amber", 0xc08a30, 0x8f6726)];
 /// The hours that count as day, for "auto" and the evening night light.
 pub const DAYS: [(&str, u32, u32); 3] = [("06:00-18:00", 6, 18), ("07:00-19:00", 7, 19), ("08:00-20:00", 8, 20)];
@@ -14,6 +16,22 @@ pub const DAYS: [(&str, u32, u32); 3] = [("06:00-18:00", 6, 18), ("07:00-19:00",
 const DARK: u8 = 0;
 const LIGHT: u8 = 1;
 const CONTRAST: u8 = 2;
+const NORD: u8 = 3;
+const SLATE: u8 = 4;
+const KOPI: u8 = 5;
+
+/// The greys of the dark palette, darkest first, and what a tinted theme has in their place;
+/// greys in between get a colour in between, so that none is left out.
+type Ladder = [(u32, u32); 8];
+const NORD_GREYS: Ladder = [
+    (0x00, 0x14171d), (0x1e, 0x1f242d), (0x2a, 0x272c36), (0x38, 0x343b49), (0x47, 0x434c5e), (0x6a, 0x5f6b82), (0x9d, 0xb0b9ca), (0xff, 0xf4f6fa),
+];
+const SLATE_GREYS: Ladder = [
+    (0x00, 0x05080f), (0x1e, 0x0f172a), (0x2a, 0x162033), (0x38, 0x1e293b), (0x47, 0x334155), (0x6a, 0x566479), (0x9d, 0xa3b1c4), (0xff, 0xf8fafc),
+];
+const KOPI_GREYS: Ladder = [
+    (0x00, 0x0e0a07), (0x1e, 0x1a130e), (0x2a, 0x241b14), (0x38, 0x32271e), (0x47, 0x47382c), (0x6a, 0x6f5b49), (0x9d, 0xbba893), (0xff, 0xfff7ea),
+];
 
 static THEME: AtomicU8 = AtomicU8::new(DARK);
 static ACCENT: AtomicU8 = AtomicU8::new(0);
@@ -33,15 +51,43 @@ pub fn day(value: &str) -> (u32, u32) {
     (from * 60, to * 60)
 }
 
+fn number(theme: &str) -> u8 {
+    match theme {
+        "light" => LIGHT,
+        "contrast" => CONTRAST,
+        "nord" => NORD,
+        "slate" => SLATE,
+        "kopi" => KOPI,
+        _ => DARK,
+    }
+}
+
+/// The accent a theme comes with, for whoever has not chosen one.
+pub fn own_accent(theme: &str) -> &'static str {
+    match theme {
+        "nord" => "blue",
+        "slate" => "teal",
+        "kopi" => "amber",
+        _ => "mint",
+    }
+}
+
+/// `colour` as `theme` shows it with the accent in use, whatever theme is on: for the small
+/// pictures to choose from. `accent`: the setting, empty for the theme's own.
+pub fn preview(theme: &str, accent: &str, colour: u32) -> u32 {
+    let accent = if accent.is_empty() { own_accent(theme) } else { accent };
+    let known = ACCENTS.iter().position(|a| a.0 == accent).map(|i| i as u8);
+    themed(colour, number(theme), known.unwrap_or(ACCENT.load(Ordering::Relaxed)))
+}
+
 /// Take the settings `theme=`, `accent=` and `daylight=` at `minute` of the day. True when
 /// the look changed.
 pub fn apply(theme: &str, accent: &str, daylight: &str, minute: Option<u32>) -> bool {
     let (from, to) = day(daylight);
+    let accent = if accent.is_empty() { own_accent(theme) } else { accent };
     let theme = match theme {
-        "light" => LIGHT,
-        "contrast" => CONTRAST,
         "auto" if minute.is_some_and(|m| m >= from && m < to) => LIGHT,
-        _ => DARK,
+        _ => number(theme),
     };
     let custom = accent.strip_prefix("auto:").filter(|h| h.len() == 6).and_then(|h| u32::from_str_radix(h, 16).ok());
     let accent = match custom {
@@ -177,12 +223,25 @@ fn is_grey(c: u32) -> bool {
     r.abs_diff(g) < 6 && g.abs_diff(b) < 6
 }
 
+/// The colour a ladder has for the grey `v`.
+fn on_ladder(ladder: &Ladder, v: u32) -> u32 {
+    let k = ladder.iter().position(|s| s.0 >= v).unwrap_or(ladder.len() - 1).max(1);
+    let ((v0, a), (v1, b)) = (ladder[k - 1], ladder[k]);
+    let part = |shift: u32| {
+        let (a, b) = ((a >> shift & 255) as i32, (b >> shift & 255) as i32);
+        (a + (b - a) * (v.clamp(v0, v1) - v0) as i32 / (v1 - v0) as i32) as u32
+    };
+    part(16) << 16 | part(8) << 8 | part(0)
+}
+
 fn themed(colour: u32, theme: u8, accent: u8) -> u32 {
     match colour {
         0x6f8f57 => return accent_colours(accent).0,
-        // The dark text of the light theme needs a lighter chosen row than the dark one's.
-        0x5f7550 if theme == LIGHT => return toward_white(accent_colours(accent).1, 55),
-        0x5f7550 => return accent_colours(accent).1,
+        // The chosen row, the button of the window in use, and what lies under a choice. The
+        // dark text of the light theme needs them lighter than the dark ones do.
+        0x5f7550 | 0x41584d | 0x4a5a40 | 0x3d4a35 if theme == LIGHT => return toward_white(accent_colours(accent).1, 55),
+        0x5f7550 | 0x41584d => return accent_colours(accent).1,
+        0x4a5a40 | 0x3d4a35 if accent != 0 => return as_light_as(accent_colours(accent).1, SELECT_LIGHT * 0.6),
         _ => {}
     }
     match theme {
@@ -225,6 +284,9 @@ fn themed(colour: u32, theme: u8, accent: u8) -> u32 {
             0xd8c27e => 0xffff66,
             c => c,
         },
+        NORD if is_grey(colour) => on_ladder(&NORD_GREYS, colour & 0xff),
+        SLATE if is_grey(colour) => on_ladder(&SLATE_GREYS, colour & 0xff),
+        KOPI if is_grey(colour) => on_ladder(&KOPI_GREYS, colour & 0xff),
         _ => colour,
     }
 }
@@ -283,6 +345,45 @@ mod tests {
         }
         // A grey that is nobody's colour turns over.
         assert!(themed(0x333333, LIGHT, 0) > 0xc0c0c0);
+    }
+
+    #[test]
+    fn the_tinted_themes_read_well_with_every_accent() {
+        for theme in [NORD, SLATE, KOPI] {
+            for accent in 0..ACCENTS.len() as u8 {
+                let m = |c| themed(c, theme, accent);
+                for back in [0x383838, 0x2a2a2a, 0x2f2f2f, 0x474747] {
+                    assert!(contrast(m(0xdadada), m(back)) >= 4.5, "{theme}: text on {back:06x}: {}", contrast(m(0xdadada), m(back)));
+                    assert!(contrast(m(0x9d9d9d), m(back)) >= 3.0, "{theme}: dim on {back:06x}: {}", contrast(m(0x9d9d9d), m(back)));
+                }
+                for back in [0x5f7550, 0x41584d, 0x4a5a40, 0x3d4a35] {
+                    assert!(contrast(m(0xdadada), m(back)) >= 3.0, "{theme}: on {back:06x} with {accent}: {}", contrast(m(0xdadada), m(back)));
+                }
+                for back in [0x6f8f57, 0xd25454] {
+                    // The accents are the same in every theme: no worse on them than in Dark.
+                    let (here, dark) = (contrast(m(0xdadada), m(back)), contrast(0xdadada, themed(back, DARK, accent)));
+                    assert!(here >= dark, "{theme}: on {back:06x} with {accent}: {here} {dark}");
+                }
+                assert!(contrast(m(0x383838), m(0x1e1e1e)) >= 1.15 && contrast(m(0x383838), m(0x474747)) >= 1.15);
+            }
+            // Darker stays darker all the way, and no grey is left as it was.
+            for v in 0..255u32 {
+                let (a, b) = (themed(v * 0x010101, theme, 0), themed((v + 1) * 0x010101, theme, 0));
+                assert!(luminance(a) <= luminance(b), "{theme}: {v:02x}");
+            }
+        }
+        assert_eq!(themed(0x383838, NORD, 0), 0x343b49);
+        assert_eq!(themed(0x123456, NORD, 0), 0x123456, "only greys change");
+    }
+
+    #[test]
+    fn themes_by_name() {
+        for (name, _) in THEMES {
+            assert!(ACCENTS.iter().any(|a| a.0 == own_accent(name)), "{name}");
+        }
+        assert_eq!((number("nord"), number("no such theme"), number("")), (NORD, DARK, DARK));
+        assert_eq!(preview("light", "blue", 0x6f8f57), 0x4f86c6);
+        assert_eq!(preview("kopi", "", 0x6f8f57), 0xc08a30, "its own accent when none was chosen");
     }
 
     #[test]

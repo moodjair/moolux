@@ -82,7 +82,13 @@ pub struct Motions {
     running: Vec<Running>,
     slide: Option<Slide>,
     late: u8,
+    /// Frames of the movement under way: how many, all their time, the longest.
+    frames: (u32, Duration, Duration),
 }
+
+/// While this file exists, what each movement took is added to the one after it.
+const TRACE: &str = "/run/desk-trace-motion";
+const TRACED: &str = "/run/desk-motion.log";
 
 fn done(since: Instant, lasts: Duration) -> f32 {
     since.elapsed().as_secs_f32() / lasts.as_secs_f32()
@@ -184,14 +190,31 @@ impl Motions {
         let before = self.running.len() + self.slide.is_some() as usize;
         self.running.retain(|r| done(r.since, r.kind.lasts()) < 1.0);
         self.slide = self.slide.take().filter(|s| done(s.since, SLIDE) < 1.0);
-        before != self.running.len() + self.slide.is_some() as usize
+        let ended = before != self.running.len() + self.slide.is_some() as usize;
+        if ended && !self.active() {
+            self.report("done");
+        }
+        ended
+    }
+
+    fn report(&mut self, how: &str) {
+        let (n, all, longest) = std::mem::take(&mut self.frames);
+        if n > 0 && std::fs::metadata(TRACE).is_ok() {
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(TRACED) {
+                use std::io::Write;
+                let ms = |d: Duration| d.as_secs_f32() * 1000.0;
+                let _ = writeln!(f, "{}: {} frames, {:.1} ms on average, {:.1} ms at most", how, n, ms(all / n), ms(longest));
+            }
+        }
     }
 
     /// How long the last frame of a movement took to draw and show.
     pub fn took(&mut self, time: Duration) -> bool {
+        self.frames = (self.frames.0 + 1, self.frames.1 + time, self.frames.2.max(time));
         self.late = if time > SLOW { self.late + 1 } else { 0 };
         let stop = self.late >= LATE;
         if stop {
+            self.report("cut short");
             self.finish();
         }
         stop
