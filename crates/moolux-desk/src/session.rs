@@ -402,7 +402,7 @@ impl Greeter {
             let w = crate::canvas::text_width(&text) + 20;
             let badge = Rect { x: b.x + (b.w - w) / 2, y: enter.y + 56, w, h: GLYPH_H + 4 };
             c.round(badge.x, badge.y, badge.w, badge.h, 8, ui::WARN);
-            c.text(badge.x + 10, badge.y + 2, text, 0xffffff);
+            ui::text_on(c, badge.x + 10, badge.y + 2, text, ui::WARN);
         }
         ui::button(c, enter, if self.lock { "Unlock" } else { "Log in" }, ui::ACCENT);
         c.text(b.x + 24, enter.y + 40, &ui::clip(&self.message, ((b.w - 48) / glyph_w()) as usize), 0xe88a8a);

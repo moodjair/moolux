@@ -108,6 +108,26 @@ fn luminance(c: u32) -> f64 {
     0.2126 * f(c >> 16) + 0.7152 * f(c >> 8) + 0.0722 * f(c)
 }
 
+/// How well one colour reads on another: 1 (not at all) to 21; 4.5 is good for text.
+fn contrast(a: u32, b: u32) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The colour for a label on `back` (one of the palette's), ready to be drawn [`as_is`]: the
+/// theme's own text colour where that reads well, else black or white, whichever is better.
+pub fn label_on(back: u32) -> u32 {
+    label_for(map(back), map(crate::ui::TEXT))
+}
+
+fn label_for(back: u32, text: u32) -> u32 {
+    if contrast(text, back) >= 4.5 {
+        return text;
+    }
+    let (black, white) = (0x000000, 0xffffff);
+    if contrast(black, back) > contrast(white, back) { black } else { white }
+}
+
 /// The same hue, made as light as `target` (towards black or towards white).
 fn as_light_as(colour: u32, target: f64) -> u32 {
     let mix = |to: u32, t: u32| {
@@ -295,17 +315,19 @@ fn themed(colour: u32, theme: u8, accent: u8) -> u32 {
 mod tests {
     use super::*;
 
-    /// How much lighter one colour is than another, 1 to 21 (the usual measure of contrast).
-    fn contrast(a: u32, b: u32) -> f64 {
-        let lum = |c: u32| {
-            let f = |v: u32| {
-                let v = v as f64 / 255.0;
-                if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-            };
-            0.2126 * f(c >> 16 & 255) + 0.7152 * f(c >> 8 & 255) + 0.0722 * f(c & 255)
-        };
-        let (a, b) = (lum(a), lum(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    #[test]
+    fn labels_on_buttons_read_well_everywhere() {
+        for theme in [DARK, LIGHT, CONTRAST, NORD, SLATE, KOPI] {
+            for accent in 0..ACCENTS.len() as u8 {
+                for back in [0x6f8f57, 0xd25454, 0x474747] {
+                    let (back, text) = (themed(back, theme, accent), themed(0xdadada, theme, accent));
+                    let c = contrast(label_for(back, text), back);
+                    assert!(c >= 4.5, "theme {theme} accent {accent}: {c:.2} on {back:06x}");
+                }
+            }
+        }
+        // Where the theme's own colour is good it stays.
+        assert_eq!(label_for(0x474747, 0xdadada), 0xdadada);
     }
 
     #[test]

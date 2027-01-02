@@ -412,11 +412,53 @@ impl Payload {
     pub fn write_slot(&self, root: &Path, slot: &str) -> Result<(), String> {
         let dir = root.join(slot);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        // Not the version of what was there before, should this be cut off half way.
+        let _ = fs::remove_file(dir.join(SLOT_RELEASE));
+        fs::write(dir.join(UNPROVEN), "").map_err(|e| e.to_string())?;
         for (name, body) in [("vmlinuz", &self.kernel), ("initrd", &self.initrd)] {
             body.put(&dir.join(name))?;
         }
+        if let Some(r) = &self.release {
+            let _ = fs::write(dir.join(SLOT_RELEASE), release_text(r));
+        }
         Ok(())
     }
+}
+
+/// Beside the kernel of a slot: which build it is.
+const SLOT_RELEASE: &str = "release";
+/// In a slot whose version has never been confirmed: not yet tried, or tried and failed.
+const UNPROVEN: &str = "unproven";
+/// What `moolux rollback` would return to, for the desktop (which may not look itself):
+/// `slot version serial`. Gone while the other slot holds something newer to be tried.
+const PREVIOUS: &str = "/run/moolux/previous";
+
+fn release_text(r: &Release) -> String {
+    format!("version={}\nserial={}\n", r.version, r.serial)
+}
+
+fn slot_release(root: &Path, slot: &str) -> Option<Release> {
+    Release::parse(&fs::read_to_string(root.join(slot).join(SLOT_RELEASE)).ok()?)
+}
+
+/// At boot: write down what the running slot is (older versions did not), and what the
+/// other one has to go back to.
+fn note_releases(s: &State) {
+    let root = s.root.as_path();
+    if let Some(r) = Release::running() {
+        if slot_release(root, s.booted).as_ref() != Some(&r) {
+            let _ = fs::write(root.join(s.booted).join(SLOT_RELEASE), release_text(&r));
+        }
+    }
+    let before = other(s.booted);
+    let slot = root.join(before);
+    if s.trial.is_some() || slot.join(UNPROVEN).exists() || !slot.join("vmlinuz").exists() {
+        let _ = fs::remove_file(PREVIOUS);
+        return;
+    }
+    let what = slot_release(root, before).map_or_else(|| "? 0".into(), |r| format!("{} {}", r.version, r.serial));
+    let _ = fs::create_dir_all("/run/moolux");
+    let _ = fs::write(PREVIOUS, format!("{} {}\n", before, what));
 }
 
 fn is_esp(sector: &[u8]) -> bool {
@@ -706,6 +748,14 @@ pub fn status() -> Result<(), String> {
     if let Some(t) = &s.trial {
         println!("next boot    : slot {} (new version, on trial)", t);
     }
+    let rest = other(s.booted);
+    let what = match slot_release(&s.root, rest) {
+        Some(r) if s.root.join(rest).join(UNPROVEN).exists() => format!("{}, never confirmed", r.show()),
+        Some(r) => r.show(),
+        None if s.root.join(rest).join("vmlinuz").exists() => "version not recorded".into(),
+        None => "empty".into(),
+    };
+    println!("other slot   : {}, {}", rest, what);
     Ok(())
 }
 
@@ -720,6 +770,7 @@ pub fn stage(payload: &Payload) -> Result<&'static str, String> {
     let target = other(s.booted);
     let root = s.root.as_path();
     write_env(root, s.booted, None)?;
+    let _ = fs::remove_file(PREVIOUS);
     payload.write_slot(root, target)?;
     write_env(root, s.booted, Some(target))?;
     Ok(target)
@@ -788,15 +839,25 @@ pub fn update(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn rollback() -> Result<(), String> {
+/// `moolux rollback`: the slot that is not running boots from now on. While a new version is
+/// on trial that is the one before it, too. `--force`: also into a version that has never
+/// been confirmed.
+pub fn rollback(args: &[String]) -> Result<(), String> {
     let s = state()?;
-    let target = other(&s.default);
+    let target = other(s.booted);
     let root = s.root.as_path();
+    if s.trial.as_deref() == Some(target) {
+        return Err(format!("slot {} holds a new version that has not run yet, not an earlier one", target));
+    }
+    if root.join(target).join(UNPROVEN).exists() && !args.iter().any(|a| a == "--force") {
+        return Err(format!("the version in slot {} was tried and did not work, or never ran; add --force to boot it anyway", target));
+    }
     if !root.join(target).join("vmlinuz").exists() {
         return Err(format!("slot {} is empty", target));
     }
     write_env(root, target, None)?;
-    println!("moolux: slot {} will boot from now on; run: reboot", target);
+    let what = slot_release(root, target).map_or_else(String::new, |r| format!(" ({})", r.show()));
+    println!("moolux: slot {}{} will boot from now on; run: reboot", target, what);
     Ok(())
 }
 
@@ -837,7 +898,10 @@ pub fn confirm() -> Result<(), String> {
         return Ok(());
     };
     let s = state()?;
+    note_releases(&s);
     if s.default == booted {
+        // The first version of an installation has no trial, and one chosen by hand neither.
+        let _ = fs::remove_file(s.root.join(booted).join(UNPROVEN));
         return Ok(());
     }
     drop(s);
@@ -862,6 +926,7 @@ pub fn confirm() -> Result<(), String> {
             let s = state()?;
             let root = s.root.as_path();
             write_env(root, booted, None)?;
+            let _ = fs::remove_file(root.join(booted).join(UNPROVEN));
             let _ = sync_menu(root, booted);
             say(&format!("[update] slot {} works and is now the default", booted));
             return Ok(());

@@ -444,12 +444,22 @@ impl Scrollbar {
 }
 
 pub fn button(c: &mut Canvas, r: Rect, label: &str, colour: u32) {
-    let colour = shaded(r, colour);
+    // By the colour at rest: a label does not change as the pointer passes over it.
+    let text = crate::theme::label_on(colour);
     spot(r, Cursor::Hand);
     c.round(r.x, r.y, r.w, r.h, 4, BORDER);
-    c.round(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 3, colour);
+    // The theme's colour is what gets lighter under the pointer, not the palette's: that one
+    // would no longer be known as the accent.
+    let colour = shaded(r, crate::theme::map(colour));
+    crate::theme::as_is(|| c.round(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 3, colour));
     let width = crate::canvas::text_width(label);
-    c.text(r.x + (r.w - width) / 2, r.y + (r.h - GLYPH_H) / 2, label, TEXT);
+    crate::theme::as_is(|| c.text(r.x + (r.w - width) / 2, r.y + (r.h - GLYPH_H) / 2, label, text));
+}
+
+/// Text on a patch of `back`, one of the palette's colours, readable whatever the accent.
+pub fn text_on(c: &mut Canvas, x: i32, y: i32, text: &str, back: u32) {
+    let colour = crate::theme::label_on(back);
+    crate::theme::as_is(|| c.text(x, y, text, colour));
 }
 
 /// Buttons side by side from (x, y), each as wide as its label needs.

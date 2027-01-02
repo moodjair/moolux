@@ -335,8 +335,13 @@ impl State {
                         c.round(cx + 3, cy - 3, cell_w - 6, cell_h - 4, 4, ui::ACCENT);
                     }
                     let text = day.to_string();
-                    let colour = if today { 0xffffff } else if k % 7 >= 5 { 0xd0a0a0 } else { ui::TEXT };
-                    c.text(cx + (cell_w - crate::canvas::text_width(&text)) / 2, cy + 2, &text, colour);
+                    let colour = if k % 7 >= 5 { 0xd0a0a0 } else { ui::TEXT };
+                    let tx = cx + (cell_w - crate::canvas::text_width(&text)) / 2;
+                    if today {
+                        ui::text_on(c, tx, cy + 2, &text, ui::ACCENT);
+                    } else {
+                        c.text(tx, cy + 2, &text, colour);
+                    }
                 }
                 self.draw_clock_tools(c, r);
             }

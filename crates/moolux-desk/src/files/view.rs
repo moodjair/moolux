@@ -119,7 +119,12 @@ impl App for Files {
                         c.fill(r.x + 2, r.y + 1, r.w - 4, r.h - 2, ui::ACCENT);
                     }
                     icon(c, r.x + 6, r.y + 3, e.kind, 1);
-                    c.text(r.x + 32, r.y + 4, &ui::clip(&name, ((r.w - 38) / gw) as usize), ui::TEXT);
+                    let name = ui::clip(&name, ((r.w - 38) / gw) as usize);
+                    if chosen {
+                        ui::text_on(c, r.x + 32, r.y + 4, &name, ui::ACCENT);
+                    } else {
+                        c.text(r.x + 32, r.y + 4, &name, ui::TEXT);
+                    }
                 }
                 View::Icons => {
                     let u = self.zoom;
@@ -142,8 +147,10 @@ impl App for Files {
                         let ly = ty + k as i32 * GLYPH_H;
                         if chosen {
                             c.fill(lx - 3, ly - 1, lw + 6, GLYPH_H + 2, ui::ACCENT);
+                            ui::text_on(c, lx, ly, line, ui::ACCENT);
+                        } else {
+                            c.text(lx, ly, line, ui::TEXT);
                         }
-                        c.text(lx, ly, line, ui::TEXT);
                     }
                 }
             }

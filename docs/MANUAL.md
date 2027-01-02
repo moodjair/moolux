@@ -248,7 +248,7 @@ Update from your own machine:
 ssh root@server moolux update - --reboot < build/moolux-cli-0.8.0-vm.update.tar
 ```
 
-The new version goes into the unused slot and is tried **once**. It becomes the default only after SSH and the network have worked for a few seconds; otherwise the machine returns to the previous version by itself (unloadable kernel, panic, or unreachable after 3 minutes). `moolux status` shows the slots and `moolux rollback` switches back by hand.
+The new version goes into the unused slot and is tried **once**. It becomes the default only after SSH and the network have worked for a few seconds; otherwise the machine returns to the previous version by itself (unloadable kernel, panic, or unreachable after 3 minutes). `moolux status` shows the slots and `moolux rollback` switches back by hand. To go back yourself: Settings → Update → "Go back to ...", or `moolux rollback` and restart; files and settings stay, and the newer version stays in its slot. A version that failed its trial is not offered (`--force` boots it anyway).
 
 Limits: a system that freezes completely before `/init` runs still needs a power cycle (no hardware watchdog). Secure Boot must be off. The bootloader itself is not updated by `moolux update`. Tested in QEMU only.
 

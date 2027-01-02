@@ -61,7 +61,7 @@ const USAGE: &str = "usage:
   moolux fsck [DEVICE]                  read-only health check of an ext4 superblock
   moolux diag [--stdout] [FILE]         a report for a bug, without passwords or full addresses
   moolux status
-  moolux rollback                       boot the other slot from now on
+  moolux rollback [--force]             boot the version before this one from now on
   moolux health                         would an update be kept like this (SSH, address, router)";
 
 fn main() {
@@ -122,7 +122,7 @@ fn main() {
         Some("frugal") => frugal::run(rest),
         Some("usb-data") => usb::run(rest),
         Some("live-usb") => usb::live_usb(rest),
-        Some("rollback") => slots::rollback(),
+        Some("rollback") => slots::rollback(rest),
         // What decides whether an update is kept, checked now.
         Some("health") => slots::health(),
         // Run by init at boot.

@@ -207,6 +207,8 @@ enum Do {
     UpdateCheck,
     UpdateInstall,
     UpdateRestart,
+    /// Restart into the version in the other slot.
+    GoBack,
     Backup,
     Restore,
     AutoWhen(&'static str),
@@ -462,6 +464,23 @@ fn progress_lines(line: &str) -> Vec<String> {
 
 fn side(i: usize) -> Rect {
     Rect { x: 8, y: 4 + i as i32 * 22, w: SIDE - 16, h: 20 }
+}
+
+/// The version in the other slot, which `moolux rollback` returns to: its slot, and a name
+/// with the day it was built, as two builds may have the same version.
+fn previous() -> Option<(String, String)> {
+    name_previous(&fs::read_to_string("/run/moolux/previous").ok()?)
+}
+
+fn name_previous(line: &str) -> Option<(String, String)> {
+    let mut words = line.split_whitespace();
+    let (slot, version, serial) = (words.next()?, words.next()?, words.next()?);
+    let part = |from: usize, to: usize| serial.get(from..to);
+    let name = match (part(0, 4), part(4, 6), part(6, 8), part(8, 10), part(10, 12)) {
+        (Some(y), Some(m), Some(d), Some(h), Some(min)) if version != "?" => format!("{} of {}-{}-{} {}:{} UTC", version, y, m, d, h, min),
+        _ => "the version before".into(),
+    };
+    Some((slot.into(), name))
 }
 
 /// A theme to choose: a little desktop window in its colours, and its name under it.
@@ -1087,9 +1106,12 @@ impl Settings {
                 text(&mut out, 248, "Or install a signed file or web address:".into());
                 out.push((Rect { x: LEFT, y: 268, w: W - LEFT - 16, h: 24 }, Widget::Field(SOURCE, false)));
                 button(&mut out, LEFT, 300, 200, "Install and restart", Do::Update, ui::BUTTON);
-                text(&mut out, 336, "Only images signed with this system's key, and".into());
-                text(&mut out, 354, "never older ones. If the new version does not".into());
-                text(&mut out, 372, "start, the old one comes back by itself.".into());
+                text(&mut out, 332, "Only images signed with this system's key, never older ones. If the".into());
+                text(&mut out, 350, "new version does not start, the old one comes back by itself.".into());
+                if let Some((_, name)) = previous() {
+                    let armed = self.armed.as_deref() == Some("go-back");
+                    button(&mut out, LEFT, 376, 340, &format!("Go back to {}", name), Do::GoBack, colour(armed));
+                }
             }
             "Backup" => {
                 text(&mut out, 8, "Automatic backup: accounts, settings, homes, browser profiles.".into());
@@ -1235,7 +1257,7 @@ impl Settings {
 
     fn act(&mut self, what: Do) {
         let mine = self.fields[MINE].clone();
-        if !matches!(what, Do::DeleteUser | Do::Power(_) | Do::Restore | Do::AutoRestore | Do::AutoMakeKey | Do::AutoTrust | Do::UpdateRestart | Do::TimerRemove | Do::RemovePrinter) {
+        if !matches!(what, Do::DeleteUser | Do::Power(_) | Do::Restore | Do::AutoRestore | Do::AutoMakeKey | Do::AutoTrust | Do::UpdateRestart | Do::GoBack | Do::TimerRemove | Do::RemovePrinter) {
             self.armed = None;
         }
         match what {
@@ -1568,6 +1590,20 @@ impl Settings {
                     self.message = "press again to restart into the new version".into();
                 } else if let Err(e) = ipc::power("restart") {
                     self.message = e;
+                }
+            }
+            Do::GoBack => {
+                if mine.is_empty() && !admin::am_root() {
+                    self.message = "type your password below first".into();
+                } else if self.armed.as_deref() != Some("go-back") {
+                    self.armed = Some("go-back".into());
+                    self.message = "press again to restart into it; your files and settings stay".into();
+                } else {
+                    self.armed = None;
+                    match as_root(&mine, &["/bin/moolux", "rollback"], "").and_then(|_| ipc::power("restart")) {
+                        Ok(()) => self.message = "restarting...".into(),
+                        Err(e) => self.message = e,
+                    }
                 }
             }
             Do::Update => self.in_terminal("update", SOURCE),
@@ -2103,6 +2139,14 @@ mod tests {
         assert_ne!(first, second, "an earlier scan is never overwritten");
         assert!(scan_file(dir, "jpg").ends_with(".jpg"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_version_to_go_back_to() {
+        use super::name_previous;
+        assert_eq!(name_previous("b 7.1.18 20261230035809\n"), Some(("b".into(), "7.1.18 of 2026-12-30 03:58 UTC".into())));
+        assert_eq!(name_previous("a ? 0\n"), Some(("a".into(), "the version before".into())));
+        assert_eq!(name_previous(""), None);
     }
 
     #[test]

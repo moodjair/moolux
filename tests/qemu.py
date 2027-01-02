@@ -1060,7 +1060,11 @@ def frugal():
                 continue
             status, seen = status_when('running slot : b', evidence)
             check(label + ': tried, and the old version is back', evidence in seen and 'running slot : b' in status and 'versi-dua' in status, status + seen[-3000:])
-        r = ssh('moolux rollback && moolux status')
+        # Slot a now holds the version that could not start: nothing to go back to.
+        r = ssh('moolux rollback; cat /run/moolux/previous; moolux status')
+        check('a version that failed its trial is not offered', 'did not work' in r.stderr and 'default slot : b' in r.stdout
+              and 'No such file' in r.stderr, r.stdout + r.stderr)
+        r = ssh('moolux rollback --force && moolux status')
         check('rollback by hand', 'default slot : a' in r.stdout, r.stdout + r.stderr)
         ssh('poweroff')
         vm.term.exited(60)
@@ -1186,6 +1190,16 @@ def install():
         if 'default slot : b' not in out:
             return
         check('data survived the update', ssh('cat /data/f').stdout == 'data-penting\n')
+        # The version before is there to go back to, and back again.
+        r = ssh('cut -c1-2 /run/moolux/previous; moolux rollback; moolux status; moolux rollback; moolux status | grep default')
+        check('rollback goes to the version before, and asked twice it stays there', r.stdout.startswith('a \n') and 'other slot   : a' in r.stdout
+              and r.stdout.count('default slot : a') == 2, r.stdout + r.stderr)
+        ssh('reboot')
+        out = wait_ssh('running slot : a', 'moolux status; cat /run/moolux/previous')
+        check('the version before runs again', 'running slot : a' in out and 'default slot : a' in out and '\nb ' in out, out)
+        ssh('moolux rollback; reboot')
+        out = wait_ssh('running slot : b', 'moolux status')
+        check('and then the newer one', 'running slot : b' in out and 'default slot : b' in out, out)
 
         # An image that carries a key takes only updates signed with it.
         sign_key = WORK + '/update.key'
