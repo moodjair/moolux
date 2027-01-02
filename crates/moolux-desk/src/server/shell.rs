@@ -29,7 +29,8 @@ pub(super) enum Item {
 /// The icon of an open window, told by its title (every MooLux program sets one).
 pub(super) fn window_icon(title: &str) -> &'static str {
     const ENDS: [(&str, &str); 4] = [("Text editor", "edit"), ("Image viewer", "view"), ("Media player", "play"), ("System logs", "logs")];
-    const WHOLE: [(&str, &str); 10] = [
+    const WHOLE: [(&str, &str); 11] = [
+        ("Share on Wi-Fi", "network"),
         ("Terminal", "term"),
         ("Settings", "settings"),
         ("Calculator", "calc"),

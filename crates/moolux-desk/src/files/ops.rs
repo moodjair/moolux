@@ -267,18 +267,8 @@ pub(super) fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-/// The terminal stays when sharing ends, so that a failure can be read.
-pub(super) fn share_command(path: &Path) -> String {
-    format!("echo 'Anyone on this network can fetch it until you close this window.'; moolux share {}; echo; echo Press Enter to close; read x", quote(&path.to_string_lossy()))
-}
-
 /// The command for `sftp://[user@]host[:port][/folder]`. Nothing in it can be taken for
 /// an option or reach the shell unquoted.
-/// A terminal that waits for files from the network, which land in `dir`.
-pub(super) fn receive_command(dir: &Path) -> String {
-    format!("echo 'Anyone on this network can send files here until you close this window.'; moolux share --receive {}; echo; echo Press Enter to close; read x", quote(&dir.to_string_lossy()))
-}
-
 pub(super) fn sftp_command(url: &str) -> Option<String> {
     let rest = url.strip_prefix("sftp://")?;
     let (place, folder) = rest.split_once('/').map_or((rest, ""), |(a, b)| (a, b));

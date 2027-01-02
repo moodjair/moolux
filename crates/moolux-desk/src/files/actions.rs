@@ -262,12 +262,12 @@ impl Files {
             Do::OpenTab(path) => self.new_tab(path),
             Do::ConnectServer => self.typing = Typing::Location("sftp://".into()),
             Do::Receive(dir) => {
-                if let Err(e) = ipc::open(&["term", &receive_command(&dir)]) {
+                if let Err(e) = ipc::open(&["share", "--receive", &dir.to_string_lossy()]) {
                     self.message = e;
                 }
             }
             Do::Share(path) => {
-                if let Err(e) = ipc::open(&["term", &share_command(&path)]) {
+                if let Err(e) = ipc::open(&["share", &path.to_string_lossy()]) {
                     self.message = e;
                 }
             }

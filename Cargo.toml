@@ -21,6 +21,7 @@ members = [
     "crates/moolux-su",
     "crates/moolux-picture",
     "crates/moolux-sound",
+    "crates/moolux-share",
     "crates/moolux-bt",
     "crates/moolux-web",
 ]

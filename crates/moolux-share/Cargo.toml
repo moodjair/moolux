@@ -1,0 +1,8 @@
+[package]
+name = "moolux-share"
+version = "0.1.0"
+edition = "2021"
+description = "Hand files to a phone on the same network (moolux share and the Share window)"
+
+[dependencies]
+libc = { workspace = true }

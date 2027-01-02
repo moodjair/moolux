@@ -29,6 +29,7 @@ mod play;
 mod printdlg;
 mod server;
 mod session;
+mod share;
 mod shortcuts;
 mod settings;
 mod store;
@@ -92,6 +93,7 @@ fn run() -> Result<(), String> {
         Some("view") => app::run(&mut viewer::Viewer::new(args.get(1).map(String::as_str))),
         Some("welcome") => app::run(&mut welcome::Welcome::new()),
         Some("install") => app::run(&mut installer::Installer::new()),
+        Some("share") => share::run(&args[1..]),
         Some("disks") => app::run(&mut disks::Disks::new()),
         Some("logs") => app::run(&mut logs::Logs::new(args.get(1).map(String::as_str))),
         Some("settings") => app::run(&mut settings::Settings::new(args.get(1).map(String::as_str))),

@@ -1705,6 +1705,7 @@ dependencies = [
  "moolux-fetch",
  "moolux-health",
  "moolux-picture",
+ "moolux-share",
  "moolux-sound",
  "moolux-ui",
  "moolux-users",
@@ -1778,6 +1779,7 @@ dependencies = [
  "libc",
  "moolux-fetch",
  "moolux-health",
+ "moolux-share",
  "moolux-users",
  "moolux-vault",
  "rsa",
@@ -1815,6 +1817,13 @@ dependencies = [
  "sha2 0.10.9",
  "tar",
  "zip",
+]
+
+[[package]]
+name = "moolux-share"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

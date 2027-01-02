@@ -679,12 +679,6 @@ mod tests {
     }
 
     #[test]
-    fn receiving_runs_the_share_command_for_the_folder() {
-        let c = receive_command(Path::new("/home/a b/it's"));
-        assert!(c.contains("moolux share --receive '/home/a b/it'\\''s'"), "{}", c);
-    }
-
-    #[test]
     fn smb_addresses_become_a_mount_command() {
         let c = smb_command("smb://nas.local/photos").unwrap();
         assert!(c.contains("moolux mount-smb '//nas.local/photos' '/media/smb-nas.local-photos' 'guest'"), "{}", c);
@@ -764,7 +758,6 @@ mod tests {
         for bad in ["sftp://", "sftp://-oProxy@h", "sftp://u@-h", "sftp://a;b", "sftp://h:0", "sftp://h:x", "http://h"] {
             assert_eq!(super::sftp_command(bad), None, "{}", bad);
         }
-        assert!(super::share_command(std::path::Path::new("/a/it's")).contains("moolux share '/a/it'\\''s'"));
     }
 
     #[test]

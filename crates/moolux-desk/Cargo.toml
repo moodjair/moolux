@@ -14,6 +14,7 @@ moolux-users = { path = "../moolux-users" }
 moolux-vault = { path = "../moolux-vault" }
 moolux-ui = { path = "../moolux-ui" }
 moolux-health = { path = "../moolux-health" }
+moolux-share = { path = "../moolux-share" }
 moolux-picture = { path = "../moolux-picture" }
 drm = "0.14"
 wayland-server = "0.31"

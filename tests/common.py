@@ -80,8 +80,20 @@ class Terminal:
                     p = (args or '1;1').split(';')
                     self.y = int(p[0] or 1) - 1
                     self.x = int(p[1]) - 1 if len(p) > 1 else 0
-                elif kind == 'J' and args in ('2', ''):
+                elif kind == 'J' and args == '2':
                     self.screen_rows = [[' '] * self.cols for _ in range(self.rows)]
+                elif kind == 'J' and args in ('', '0') and self.y < self.rows:
+                    self.screen_rows[self.y][self.x:] = [' '] * (self.cols - self.x)
+                    for row in range(self.y + 1, self.rows):
+                        self.screen_rows[row] = [' '] * self.cols
+                elif kind == 'A':
+                    self.y = max(0, self.y - int(args or 1))
+                elif kind == 'B':
+                    self.y = min(self.rows - 1, self.y + int(args or 1))
+                elif kind == 'C':
+                    self.x = min(self.cols - 1, self.x + int(args or 1))
+                elif kind == 'D':
+                    self.x = max(0, min(self.x, self.cols - 1) - int(args or 1))
                 elif kind == 'K' and self.y < self.rows:
                     start = 0 if args == '2' else self.x
                     self.screen_rows[self.y][start:] = [' '] * (self.cols - start)
@@ -90,16 +102,22 @@ class Terminal:
             if c == '\r':
                 self.x = 0
             elif c == '\n':
-                self.y += 1
-                if self.y >= self.rows:
-                    self.screen_rows.pop(0)
-                    self.screen_rows.append([' '] * self.cols)
-                    self.y = self.rows - 1
+                self._down()
             elif c >= ' ':
+                if self.x >= self.cols:
+                    self.x = 0
+                    self._down()
                 if self.x < self.cols and self.y < self.rows:
                     self.screen_rows[self.y][self.x] = c
                 self.x += 1
             i += 1
+
+    def _down(self):
+        self.y += 1
+        if self.y >= self.rows:
+            self.screen_rows.pop(0)
+            self.screen_rows.append([' '] * self.cols)
+            self.y = self.rows - 1
 
     def key(self, *keys, wait=0.35):
         out = ''

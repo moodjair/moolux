@@ -594,6 +594,77 @@ def tar_options():
         check('tar: ' + script.split(';')[0][:60], r.stdout == want, r.stdout + r.stderr)
 
 
+def wifi_share():
+    """moolux share: an address with a secret, and nothing without it."""
+    print('share')
+    import urllib.error
+    import urllib.request
+    d = folder('share')
+    os.makedirs(d + '/in')
+    write(d + '/a b.txt', 'hello')
+    tool = ROOT + '/build/rootfs/bin/moolux'
+
+    def begin(*args):
+        p = subprocess.Popen([tool, 'share', *args], cwd=d, stdout=subprocess.PIPE, text=True)
+        url = ''
+        while not url.startswith('URL'):
+            url = p.stdout.readline()
+            if not url:
+                return p, ''
+        port, secret = re.search(r':(\d+)/([0-9a-f]{32})/$', url.strip()).groups()
+        return p, 'http://127.0.0.1:%s/%s/' % (port, secret)
+
+    def fetch(url, data=None, headers={}):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=10) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    p, url = begin('a b.txt')
+    try:
+        root = url.rsplit('/', 2)[0] + '/'
+        check('the address with its secret gives the file', fetch(url) == (200, b'hello'), url)
+        check('without it, or with a wrong one: 404',
+              [fetch(root)[0], fetch(root + 'a%20b.txt')[0], fetch(root + '0' * 32 + '/')[0]] == [404] * 3)
+    finally:
+        p.kill()
+    p, url = begin('--receive', 'in')
+    try:
+        body = b'--B\r\nContent-Disposition: form-data; name="file"; filename="../.x.txt"\r\n\r\nhi\r\n--B--\r\n'
+        form = {'Content-Type': 'multipart/form-data; boundary=B'}
+        root = url.rsplit('/', 2)[0] + '/'
+        check('sending without the secret is refused', fetch(root, body, form)[0] == 404 and os.listdir(d + '/in') == [])
+        ok = fetch(url, body, form)[0], fetch(url, body, form)[0]
+        check('files arrive with safe names, and replace nothing',
+              ok == (200, 200) and sorted(os.listdir(d + '/in')) == ['x (1).txt', 'x.txt'], os.listdir(d + '/in'))
+    finally:
+        p.kill()
+
+
+def long_lines():
+    """A command longer than the terminal is wide: one prompt, however it is edited."""
+    print('long lines')
+    d = folder('longlines')
+    app = start(['sh', '-i'], d, cols=40, rows=12)
+    app.key('PS1="P> "\r')
+    app.key('clear\r')
+    text = 'echo ' + ''.join(chr(97 + i % 26) for i in range(90))
+    for c in text:
+        os.write(app.fd, c.encode())
+    app.read(0.8)
+    shown = app.screen()
+    check('a long line wraps under one prompt', shown.count('P>') == 1 and text in shown.replace('\n', '')[3:], shown)
+    app.key('\x01', 'X', '\x1b[3~', '\x05', '\x7f', 'Z')
+    shown = app.screen()
+    want = 'Xcho ' + text[5:-1] + 'Z'
+    check('editing at both ends keeps it so', shown.count('P>') == 1 and want in shown.replace('\n', ''), shown)
+    app.key('\x01', '\x1b[3~', 'e', '\r')
+    shown = app.screen()
+    check('the output begins below the line', shown.replace('\n', '').count(text[5:-1] + 'Z') == 2 and shown.count('P>') == 2, shown)
+    app.kill()
+
+
 def publish_isos():
     """publish-release.sh puts the ISOs of the bundle's version beside it (dry run, in a copy)."""
     print('publish: ISOs')
@@ -647,6 +718,8 @@ if __name__ == '__main__':
         process_substitution()
         text_tools()
         tar_options()
+        wifi_share()
+        long_lines()
         archives()
         user_services()
         open_door()

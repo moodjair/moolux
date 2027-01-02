@@ -3,7 +3,7 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use crate::term::{is_tty_stdin, read_key_timeout, Key, RawModeGuard};
-use crate::unicode::{self, char_width, str_width};
+use crate::unicode::{self, char_width};
 
 const BUILTINS: &[&str] = &[
     "alias", "bg", "break", "cd", "command", "continue", "eval", "exec", "exit", "export", "fg",
@@ -120,20 +120,96 @@ fn next_boundary(buf: &str, at: usize) -> usize {
     }
 }
 
-/// How many columns to move left after printing the line: the screen width of the
-/// text after the cursor (two for each CJK character, none for combining marks).
-fn columns_after(buf: &str, cursor: usize) -> usize {
-    str_width(&buf[cursor..])
+thread_local! {
+    /// How many rows below the start of the prompt the cursor was left.
+    static CURSOR_ROW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn redraw_prompt(prompt: &str, buf: &str, cursor: usize) {
-    let mut out = io::stdout();
-    let back = columns_after(buf, cursor);
-    // Bytes of a name that is not valid UTF-8 show as U+FFFD (same width).
-    let _ = write!(out, "\r\x1b[2K{}{}", prompt, unicode::shown(buf));
-    if back > 0 {
-        let _ = write!(out, "\x1b[{}D", back);
+/// Where the cursor is (row, column) after `text` is printed from there on a screen `cols`
+/// wide. A column equal to `cols` means the next character goes to the next row.
+fn advance((mut row, mut col): (usize, usize), text: &str, cols: usize) -> (usize, usize) {
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\x1b' => {
+                // Colours and the window title: `ESC [ ... letter`, `ESC ] ... BEL`.
+                match chars.next() {
+                    Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
+                    Some(']') => while chars.next().is_some_and(|c| c != '\x07') {},
+                    _ => {}
+                }
+            }
+            '\n' => (row, col) = (row + 1, 0),
+            '\r' => col = 0,
+            c if (c as u32) < 32 => {}
+            c => {
+                let w = char_width(c);
+                if col + w > cols {
+                    (row, col) = (row + 1, 0);
+                }
+                col += w;
+            }
+        }
     }
+    (row, col)
+}
+
+/// Draw the prompt and the line over what was drawn before, however many rows either takes.
+fn redraw_prompt(prompt: &str, buf: &str, cursor: usize) {
+    let cols = crate::term::term_size().0;
+    // Bytes of a name that is not valid UTF-8 show as U+FFFD (same width).
+    let shown = unicode::shown(buf);
+    let after_prompt = advance((0, 0), prompt, cols);
+    let mut end = advance(after_prompt, &shown, cols);
+    let mut at = advance(after_prompt, &unicode::shown(&buf[..cursor]), cols);
+    let mut text = String::new();
+    let up = CURSOR_ROW.get();
+    if up > 0 {
+        text += &format!("\x1b[{}A", up);
+    }
+    text += &format!("\r\x1b[J{}{}", prompt, shown);
+    // At the right edge a terminal waits with the cursor on the last column: the space
+    // makes it go on to the next row.
+    if end.1 == cols {
+        text += " \r";
+        end = (end.0 + 1, 0);
+    }
+    if at.1 == cols {
+        at = (at.0 + 1, 0);
+    }
+    if at != end {
+        if end.0 > at.0 {
+            text += &format!("\x1b[{}A", end.0 - at.0);
+        }
+        text.push('\r');
+        if at.1 > 0 {
+            text += &format!("\x1b[{}C", at.1);
+        }
+    }
+    CURSOR_ROW.set(at.0);
+    let mut out = io::stdout();
+    let _ = out.write_all(text.as_bytes());
+    let _ = out.flush();
+}
+
+/// Show `c`, just typed at the end of `buf`: no need to draw the rest again.
+fn append_char(prompt: &str, buf: &str, c: char) {
+    let cols = crate::term::term_size().0;
+    let at = advance(advance((0, 0), prompt, cols), &unicode::shown(buf), cols);
+    if at.1 == cols || at.0 != CURSOR_ROW.get() || char_width(c) == 0 {
+        return redraw_prompt(prompt, buf, buf.len());
+    }
+    let mut out = io::stdout();
+    let _ = write!(out, "{}", unicode::shown(c.encode_utf8(&mut [0; 4])));
+    let _ = out.flush();
+}
+
+/// Leave the line: what is printed next begins below all of it.
+fn leave_line(prompt: &str, buf: &str, note: &str) {
+    redraw_prompt(prompt, buf, buf.len());
+    CURSOR_ROW.set(0);
+    let mut out = io::stdout();
+    let _ = write!(out, "{}\r\n", note);
     let _ = out.flush();
 }
 
@@ -146,9 +222,7 @@ fn reverse_search(history: &[String]) -> Option<String> {
     loop {
         let shown = hit.map(|i| history[i].as_str()).unwrap_or("");
         let failing = !needle.is_empty() && hit.is_none();
-        let mut out = io::stdout();
-        let _ = write!(out, "\r\x1b[2K({}reverse-i-search)`{}': {}", if failing { "failing " } else { "" }, needle, unicode::shown(shown));
-        let _ = out.flush();
+        redraw_prompt(&format!("({}reverse-i-search)`{}': ", if failing { "failing " } else { "" }, needle), shown, shown.len());
         let Some(key) = read_key_timeout(-1) else { continue };
         match key {
             Key::Char(c) => {
@@ -192,6 +266,7 @@ pub fn read_command_line(prompt: &str, history: &mut Vec<String>) -> ReadOutcome
     let mut hist_idx: usize = history.len();
     let mut saved_draft = String::new();
 
+    CURSOR_ROW.set(0);
     redraw_prompt(prompt, &buf, cursor);
 
     loop {
@@ -200,16 +275,12 @@ pub fn read_command_line(prompt: &str, history: &mut Vec<String>) -> ReadOutcome
         };
         match key {
             Key::Enter => {
-                let mut out = io::stdout();
-                let _ = write!(out, "\r\n");
-                let _ = out.flush();
+                leave_line(prompt, &buf, "");
                 crate::history::record(history, &buf);
                 return ReadOutcome::Line(buf);
             }
             Key::Ctrl('c') => {
-                let mut out = io::stdout();
-                let _ = write!(out, "^C\r\n");
-                let _ = out.flush();
+                leave_line(prompt, &buf, "^C");
                 return ReadOutcome::Interrupted;
             }
             Key::Ctrl('d') => {
@@ -236,6 +307,7 @@ pub fn read_command_line(prompt: &str, history: &mut Vec<String>) -> ReadOutcome
                 let mut out = io::stdout();
                 let _ = write!(out, "\x1b[2J\x1b[H");
                 let _ = out.flush();
+                CURSOR_ROW.set(0);
                 redraw_prompt(prompt, &buf, cursor);
             }
             Key::Ctrl('a') | Key::Home => {
@@ -325,8 +397,8 @@ pub fn read_command_line(prompt: &str, history: &mut Vec<String>) -> ReadOutcome
                             buf.replace_range(start..end, &lcp);
                             cursor = start + lcp.len();
                         } else {
+                            leave_line(prompt, &buf, "");
                             let mut out = io::stdout();
-                            let _ = write!(out, "\r\n");
                             for c in &cands {
                                 let _ = write!(out, "{}  ", c.trim());
                             }
@@ -340,7 +412,11 @@ pub fn read_command_line(prompt: &str, history: &mut Vec<String>) -> ReadOutcome
             Key::Char(ch) => {
                 buf.insert(cursor, ch);
                 cursor += ch.len_utf8();
-                redraw_prompt(prompt, &buf, cursor);
+                if cursor == buf.len() {
+                    append_char(prompt, &buf, ch);
+                } else {
+                    redraw_prompt(prompt, &buf, cursor);
+                }
             }
             _ => {}
         }
@@ -367,12 +443,13 @@ mod tests {
     }
 
     #[test]
-    fn columns_after_the_cursor() {
-        let s = "ls café-日本.txt";
-        assert_eq!(columns_after(s, s.len()), 0);
-        assert_eq!(columns_after(s, 3), 13);
-        let at = s.find('日').unwrap();
-        assert_eq!(columns_after(s, at), 8);
+    fn long_lines_wrap() {
+        assert_eq!(advance((0, 0), "ls café-日本.txt", 80), (0, 16));
+        assert_eq!(advance((0, 0), "\x1b[1;32mab\x1b[0m$ ", 80), (0, 4), "colours take no room");
+        assert_eq!(advance((0, 8), "abcd", 10), (1, 2));
+        assert_eq!(advance((0, 8), "ab", 10), (0, 10), "still waiting at the edge");
+        assert_eq!(advance((0, 9), "日", 10), (1, 2), "a wide character is not split");
+        assert_eq!(advance((0, 0), "one\ntwo", 10), (1, 3));
     }
 
     #[test]
