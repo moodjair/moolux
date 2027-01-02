@@ -23,6 +23,8 @@ MooLux pairs a mainline Alpine LTS/Virt Linux kernel (`bzImage`) with a single s
 | --- | --- | --- |
 | ![Login screen](docs/img/login.png) | ![Start menu](docs/img/menu.png) | ![File manager](docs/img/files.png) |
 
+![Settings in the Nord, Slate, Kopi and Light themes](docs/img/themes.png)
+
 *Screenshots of MooLux 7.1.8 on a real machine (Intel NUC), taken over `desk remote`; the top strip with the viewer notice is cut off.*
 
 ## Small and fast

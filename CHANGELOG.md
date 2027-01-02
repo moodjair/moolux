@@ -4,6 +4,30 @@ All notable changes to **MooLux OS** are documented in this file.
 
 ## [Unreleased]
 
+## [7.2.0] - 2027-01-02
+
+### Highlights
+- **Share your screen in a video call** from Chromium: choose *Entire Screen*, then answer MooLux's own question. A red notice ends it at any time, and a locked screen is never shown. Single windows and the computer's sound cannot be shared yet.
+- **Windows move:** they grow in when opened, go into their button when minimized, glide when maximized or snapped, and workspaces slide. Settings → Appearance turns it off.
+- **New themes:** Nord, Slate and Kopi, on a Settings page of their own (Appearance) with a small picture of each.
+- **Share on Wi-Fi** has its own window with the QR code. The address now holds a secret, files sent from a phone never replace one that is there, and large files no longer fill the memory.
+- **Go back to the version before** from Settings → Update.
+
+### Added
+- `ps --sort`, `-o`, `-p`, `-u`, `-C` and the `%CPU` column; `umask`, `ulimit`, `times`, and `type`, `command` and `hash` as bash has them; process substitution `<(command)` and `>(command)`.
+- `sysctl`, `useradd`, `userdel`, `chpasswd`, `mkswap`, `swapon`, `swapoff`, `cal`, `ethtool`, `fdisk -l`, `blockdev`, `losetup -a`; names from other systems that MooLux does not have (`iptables`, `mkfs`, `iw`, `crontab`) say what to use instead.
+- `printf` with every number format, and many common options of `kill`, `tr`, `xargs`, `chmod`, `chown`, `free`, `cut`, `realpath`, `file`, `ls`, `uniq`, `basename` and `tar`.
+- `moolux status` shows the version in the other slot.
+
+### Fixed
+- **Wi-Fi:** an access point that lets the computer in but carries nothing is left after 45 seconds instead of three minutes, and another one of the same network is tried first.
+- `moolux rollback` during a trial went to the new version instead of the one before; a version that failed its trial is no longer taken without `--force`.
+- A command longer than the terminal is wide no longer repeats the prompt at every key.
+- Labels on coloured buttons are readable with every theme and accent.
+- Empty card reader slots no longer raise "the system disk reported errors".
+- Two quick `netctl dhcp renew` no longer leave two processes renewing the same address.
+- `tar` refuses `--transform`, `--mode` and `--exclude-vcs` instead of ignoring them.
+
 ### Changed
 - The desktop toolkit is its own crate (`moolux-ui`); the compositor, Files and the shell are split into smaller files.
 
