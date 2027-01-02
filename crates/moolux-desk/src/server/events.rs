@@ -132,7 +132,7 @@ impl State {
             }
             return;
         }
-        if down && code == 0x110 && (self.portal_click(x, y) || self.update_click(x, y)) {
+        if down && code == 0x110 && (self.cast_click(x, y) || self.portal_click(x, y) || self.update_click(x, y)) {
             return;
         }
         if !down {

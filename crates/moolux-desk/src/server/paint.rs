@@ -249,6 +249,7 @@ impl State {
         self.draw_tip(c);
         self.draw_drag(c);
         self.draw_remote(c);
+        self.draw_cast(c);
         self.draw_software_pointer(c);
     }
 

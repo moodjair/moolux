@@ -75,6 +75,7 @@ pub struct Extra {
     pub battery: super::battery::Battery,
     pub clock: super::clocktools::ClockTools,
     pub privacy: super::privacy::Privacy,
+    pub cast: super::screencast::Cast,
     pub shortcuts: Vec<crate::shortcuts::Shortcut>,
     pub search: super::search::Search,
     pub activation: super::activation::Activation,

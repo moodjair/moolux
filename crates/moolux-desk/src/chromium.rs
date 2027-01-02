@@ -13,6 +13,8 @@ use std::process::Command;
 
 use crate::browser::{mount, own};
 
+/// The number of the X display that is the screen to share, inside the sandbox.
+const SCREEN: u32 = 77;
 pub const ROOT: &str = "/data/chromium";
 pub const CHROME: &str = "/data/google-chrome";
 /// The home inside for a root session, whose browser is nobody. Made anew at every start;
@@ -428,6 +430,22 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
             .and_then(|_| std::fs::set_permissions(&socket, std::os::unix::fs::PermissionsExt::from_mode(0o660)))
             .map_err(|e| format!("{}: {}", socket, e))?;
     }
+    // Sharing the screen in a call: the desktop's little X server (server/screencast.rs),
+    // which asks the person first. Without it there is the browser's own tab sharing.
+    let screen = crate::server::screencast::socket(session_uid);
+    let shares = Path::new(&screen).exists() && (|| -> Result<(), String> {
+        if session_uid == 0 {
+            std::os::unix::fs::chown(&screen, None, Some(AUDIO_GROUP)).map_err(|e| e.to_string())?;
+            std::fs::set_permissions(&screen, std::os::unix::fs::PermissionsExt::from_mode(0o660)).map_err(|e| e.to_string())?;
+        }
+        let inside = at(&format!("/tmp/.X11-unix/X{}", SCREEN));
+        dir(&at("/tmp/.X11-unix"))?;
+        let _ = std::fs::remove_file(&inside);
+        std::fs::File::create(&inside).map_err(|e| e.to_string())?;
+        mount(&screen, &inside, "none", libc::MS_BIND)
+    })()
+    .map_err(|e| eprintln!("desk: {}: no screen sharing: {}", command, e))
+    .is_ok();
     std::fs::File::create(at("/run/wayland-0")).map_err(|e| e.to_string())?;
     mount(&socket, &at("/run/wayland-0"), "none", libc::MS_BIND)?;
     if browser == Browser::Chrome {
@@ -456,7 +474,9 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         .env("PATH", "/usr/bin:/bin")
         .env("LANG", "C.UTF-8")
         .env("XDG_RUNTIME_DIR", "/tmp")
-        .env("XDG_SESSION_TYPE", "wayland")
+        // What the browser takes the picture of a screen from; its windows are Wayland's
+        // whatever this says (`--ozone-platform`).
+        .env("XDG_SESSION_TYPE", if shares { "x11" } else { "wayland" })
         .env("XDG_CURRENT_DESKTOP", "GNOME")
         .env("XDG_DATA_DIRS", "/usr/share")
         .env("GDK_BACKEND", "wayland")
@@ -467,6 +487,9 @@ pub fn run(browser: Browser, url: Option<&str>) -> Result<(), String> {
         .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .env("DBUS_SYSTEM_BUS_ADDRESS", "disabled:")
         .env("CUPS_SERVER", moolux_desk::print::cups::SOCKET_IN);
+    if shares {
+        c.env("DISPLAY", format!(":{}", SCREEN));
+    }
     if tracing {
         // The browser's side of a drag (see `server::dnd::trace`): every Wayland message.
         c.env("WAYLAND_DEBUG", "1");

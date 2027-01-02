@@ -26,6 +26,7 @@ mod kdedeco;
 mod leave;
 mod menu;
 mod motion;
+pub mod screencast;
 mod osk;
 mod cliphist;
 mod cursors;
@@ -538,6 +539,7 @@ impl State {
         self.portal_tick();
         self.update_tick();
         self.privacy_tick();
+        self.cast_tick();
         self.clock_tools_tick();
     }
 
@@ -553,6 +555,7 @@ impl State {
         let wait = if self.fade.is_some() || self.motion.active() { wait.min(16) } else if self.starting.is_some() { wait.min(120) } else { wait };
         let wait = if self.recording.is_some() { wait.min(100) } else { wait };
         let wait = self.resize_wait().map_or(wait, |t| t.min(wait));
+        let wait = self.cast_wait().map_or(wait, |t| t.min(wait));
         let wait = if self.menu_fading() || self.popup_fading() { wait.min(16) } else { wait };
         let wait = if self.frames_due { wait.min(FRAME.saturating_sub(self.framed.elapsed()).as_millis() as i32 + 1) } else { wait };
         let wait = match self.osd {
@@ -1176,7 +1179,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
         // The pointer goes on the cursor plane unless someone watches from afar, who would
         // not see it there.
         // The cursor plane is not in the picture: a recording has the pointer drawn into it.
-        let side = output.pointer_side().filter(|_| !remote.connected() && state.recording.is_none());
+        let side = output.pointer_side().filter(|_| !remote.connected() && state.recording.is_none() && !state.ext.cast.active());
         let image = side.and_then(|side| state.pointer_image(side));
         let hw = match image {
             Some((image, hot)) => output.pointer(image, hot, (state.pointer.0 - hot.0, state.pointer.1 - hot.1), state.warm),
@@ -1244,6 +1247,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
                 && state.shot.is_none()
                 && !remote.connected()
                 && state.recording.is_none()
+                && !state.ext.cast.active()
                 && !state.ext.quick.overview
                 && state.fullscreen().is_some_and(|i| {
                     state.windows[i]
@@ -1285,6 +1289,7 @@ pub fn run(autostart: &[String], boot: bool) -> Result<(), String> {
             state.send_frames();
         }
         state.frames_tick();
+        state.cast_frame(&back, drew);
         if drew || remote.waiting() {
             remote.frame(&back, (screen.0 as usize, screen.1 as usize));
         }

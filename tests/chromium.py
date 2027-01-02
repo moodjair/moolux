@@ -129,10 +129,12 @@ def chromium():
         vm.send('passwd budi\r', until=r'New password')
         vm.send('rahasia123\r', until=r'Retype')
         vm.send('rahasia123\r')
+        # No welcome window over what is clicked below, clicks counted in pixels, and no lock
+        # while something is being downloaded.
+        vm.run('echo welcome=done >> /etc/desk.conf; echo pointer_accel=off >> /etc/desk.conf; echo lock=0 >> /etc/desk.conf')
         vm.send('desk --boot 2>/tmp/desk.log &\r')
         until(vm, 'ls /run/desk', 'modes', 60)
         time.sleep(3)
-        key('tab')
         type_text('rahasia123\n', 4)
         expect(vm, 'login opens a session', 'ls /run/user/1000', 'desk.sock')
         home = '/data/home/budi'
@@ -148,15 +150,15 @@ def chromium():
         from_menu('software', 8 * SLOW)
         type_text('rahasia123', 1 * SLOW)
         screen('software')
-        click(656, 93, 2)                  # Chromium: Install
+        click(643, 124, 2)                 # Chromium: Install
         out = until(vm, 'cat /data/chromium/moolux-version', 'deb', 600)
         check('Software installs Chromium from Downloads', 'deb' in out, out + vm.run('tail /tmp/desk.log'))
         time.sleep(10 * SLOW)
-        click(656, 137, 3 * SLOW)          # Google Chrome: Install shows the terms first
+        click(643, 168, 3 * SLOW)          # Google Chrome: Install shows the terms first
         screen('software-terms')
         out = vm.run('ls /data/google-chrome /data/.addon-new 2>/dev/null | wc -l')
         check('nothing of Chrome is fetched before the second click', out.split()[:1] == ['0'], out)
-        click(656, 137, 2)
+        click(643, 168, 2)
         out = until(vm, 'cat /data/google-chrome/version 2>/dev/null', '.0.', 1200)
         check('Software installs Google Chrome from Google', out[:1].isdigit(), out)
         time.sleep(10 * SLOW)
@@ -178,6 +180,8 @@ def chromium():
         check('desk chromium URL loads the page', reported('visits=1'), vm.run('tail -40 /tmp/desk.log'))
         time.sleep(3 * SLOW)
         shows_page('page')
+        # The new window may have taken the last keys meant for the terminal.
+        key('ctrl-a', wait=0.5)
         type_text('halo', 3 * SLOW)
         check('typing reaches the page', reported('typed=halo', 20), str(reports))
         sandboxed(vm, 'Chromium', '/usr/lib/chromium/chromium')
